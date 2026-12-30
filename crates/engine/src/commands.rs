@@ -216,6 +216,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("file.close", "Close file", FILE, Some(Shortcut::cmd("W")), Document, "close"),
     c("file.close_all", "Close all", FILE, Some(Shortcut::cmd_shift("W")), Document, "close"),
     c("file.revert", "Revert", FILE, None, Undo, "rotate_ccw"),
+    c("file.restore_original", "Restore original", FILE, None, Document, "rotate_ccw"),
     c("print.dialog", "Print…", FILE, Some(Shortcut::cmd("P")), Printing, "printer"),
     c("file.properties", "Document properties…", FILE, Some(Shortcut::cmd("D")), Document, "info"),
     c("file.word_count", "Word count…", FILE, None, Copying, "hash"),

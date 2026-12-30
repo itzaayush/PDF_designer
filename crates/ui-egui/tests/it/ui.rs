@@ -2180,14 +2180,8 @@ fn host_app(jobs: std::sync::Arc<dyn craft::host::Jobs>, intake: craft::platform
     use craft::platform::watch::FileWatch;
     let info = AppInfo { id: "pdfcraft", name: "PDFount", version: "0" };
     let host = Host::builder(info).jobs(jobs).files(std::sync::Arc::new(ScriptedFiles::new())).build();
-    let services = pdfcraft_ui_egui::AppServices::new(
-        Wake::none(),
-        Clipboard::new(SystemClipboard::new()),
-        None,
-        None,
-        intake,
-        FileWatch::new(Wake::none()).inline(),
-    );
+    let services =
+        pdfcraft_ui_egui::AppServices::new(Wake::none(), Clipboard::new(SystemClipboard::new()), None, intake, FileWatch::new(Wake::none()).inline());
     crate::support::app_over(std::sync::Arc::new(host), services)
 }
 

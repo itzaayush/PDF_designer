@@ -6589,7 +6589,6 @@ version = "1.0.0"
 dependencies = [
  "craft",
  "craft-nightly",
- "craft-update",
  "eframe",
  "egui",
  "egui_kittest",
@@ -7127,7 +7126,6 @@ dependencies = [
  "craft-menu",
  "craft-quit",
  "craft-ui",
- "craft-update",
  "edit-session",
  "eframe",
  "egui",

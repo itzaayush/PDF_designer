@@ -192,6 +192,7 @@ pub const BATCH_LABELS: &[&str] = &[
     field_table::COPY_LABEL,
     "Style",
     crate::find_replace::REPLACE_ALL,
+    crate::session::save::RESTORE,
 ];
 
 impl Edit {
