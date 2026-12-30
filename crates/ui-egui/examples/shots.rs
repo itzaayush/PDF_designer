@@ -200,6 +200,7 @@ fn stage(shot: &Shot, file: Option<&Path>, samples: &[PathBuf]) -> Stage {
         let spec = craft::ui::InstallSpec::new(craft::host::target::ShellInfo::default(), Arc::new(craft::window::system::NoWindows)).frame(frame);
         let fonts = pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN);
         craft::ui::shell::embed::install(&cc.egui_ctx, spec, &fonts).expect("the runtime installs on a fresh context");
+        pdfcraft_ui_egui::fonts::even_weight(&cc.egui_ctx);
         craft::ui::testing::windows::set_os(&cc.egui_ctx, craft::host::target::Os::Windows);
         let mut app = new_app();
         for (key, value) in [("language", "en"), ("theme", theme)] {

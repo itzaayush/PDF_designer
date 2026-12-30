@@ -152,6 +152,7 @@ impl PdfCraftApp {
     /// [`Self::new`] reading the files to open from `intake` (another launch's, the Apple events').
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_intake(ctx: &egui::Context, intake: FileIntake) -> Self {
+        crate::fonts::even_weight(ctx);
         let services = AppServices::system(ctx, intake);
         let (files, panels) = craft::dialogs::service::FileService::new(services.wake.clone());
         // An agent's request in the open window reaches only the agent folders, also through the window's own saves.
