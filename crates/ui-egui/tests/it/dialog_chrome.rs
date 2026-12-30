@@ -92,8 +92,8 @@ fn page_hover_cursors_stay_off_while_a_dialog_is_open() {
             let mut app = crate::control::new_app();
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-            // Large enough that the drop-down sits outside the dialog.
-            app.set_option(&egui::Context::default(), "zoom", "300").unwrap();
+            // Large enough that the drop-down sits outside the dialog, and above the bar at the page's foot.
+            app.set_option(&egui::Context::default(), "zoom", "250").unwrap();
             app
         }
     });

@@ -63,11 +63,11 @@ fn settle(h: &mut Harness<'static, PdfCraftApp>) {
     h.run_steps(2);
 }
 
-/// Which of the toolbar (the command search), the menu (the menu bar's File menu) and the window
-/// controls (the rail's fit button) are on screen.
+/// Which of the toolbar (the deck, by its Undo), the menu (the menu bar's File menu) and the window
+/// controls (the page and zoom bar's fit button) are on screen.
 fn shown(h: &Harness<'static, PdfCraftApp>) -> (bool, bool, bool) {
     (
-        h.query_by_label("Find tools and commands").is_some(),
+        h.query_by_role_and_label(egui::accesskit::Role::Button, "Undo").is_some(),
         h.query_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some("File")).is_some(),
         h.query_by_label("Toggle fit").is_some(),
     )
@@ -78,15 +78,12 @@ fn a_document_that_hides_the_interface_opens_without_it_and_f8_brings_it_back() 
     let mut h = harness(|_| {}, &["", HIDE_ALL]);
     assert_eq!(shown(&h), (false, false, false), "the toolbar, menu and rail are hidden");
     assert_eq!(h.state().hidden_interface(), HiddenInterface::ALL);
-    // The floating tool rail stays on the pages, as in production.
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::Toolbar, "Toolbar").is_some());
     // The tab strip stays: the tabs and Home are still there.
     h.get_by_label("Home");
 
     h.key_press(egui::Key::F8);
     h.run_steps(3);
     assert_eq!(shown(&h), (true, true, true), "F8 shows them");
-    h.get_by_role_and_label(egui::accesskit::Role::Toolbar, "Toolbar");
     h.key_press(egui::Key::F8);
     h.run_steps(3);
     assert_eq!(shown(&h), (false, false, false), "and hides them again");
@@ -149,7 +146,7 @@ fn each_preference_hides_its_own_part() {
     let h = harness(|_| {}, &["/ViewerPreferences << /HideToolbar false /HideMenubar false /HideWindowUI false >>"]);
     assert_eq!(shown(&h), (true, true, true));
     let with_bar = top(&h);
-    // With both the tools and the menu hidden, the mode bar goes and the document moves up.
+    // With the tools hidden the deck goes and the document moves up.
     let h = harness(|_| {}, &["/ViewerPreferences << /HideToolbar true /HideMenubar true >>"]);
     assert_eq!(shown(&h), (false, false, true));
     assert!(top(&h) < with_bar, "{} against {with_bar}", top(&h));
@@ -168,19 +165,19 @@ fn hiding_the_window_controls_leaves_the_document_the_whole_width() {
 }
 
 #[test]
-fn document_hiding_window_ui_keeps_the_floating_quick_tools() {
+fn a_document_hiding_the_window_controls_keeps_the_tools() {
     let h = harness(|_| {}, &["/ViewerPreferences << /HideWindowUI true >>"]);
-    assert!(h.query_by_label("Select").is_some(), "the floating toolbar remains available");
+    assert!(h.query_by_label("Highlight text").is_some(), "the tools remain available");
 }
 
 #[test]
-fn expanded_all_tools_does_not_cover_the_grid_with_the_quick_toolbar() {
+fn nothing_floats_over_the_expanded_list_of_all_tools() {
     let mut h = harness(|_| {}, &[""]);
-    assert!(h.query_by_label("Select").is_some(), "the quick toolbar starts visible");
+    assert!(h.query_by_label("Toggle fit").is_some(), "the page and zoom bar starts visible");
     h.get_by_label("Expand all tools").click();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
-    assert!(h.query_by_label("Select").is_none(), "the expanded catalogue keeps the toolbar out of its way");
+    assert!(h.query_by_label("Toggle fit").is_none(), "the expanded catalogue keeps the bar out of its way");
 }
 
 #[test]

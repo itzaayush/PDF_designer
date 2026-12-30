@@ -540,12 +540,12 @@ fn file_menu_and_print_accept_clicks_on_an_offset_portrait_display() {
     viewport.monitor_size = Some(egui::vec2(1080., 1920.));
     h.run_steps(4);
 
-    h.get_by_role_and_label(Role::Button, "Hand").click();
-    h.run_steps(2);
-    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Hand);
-    h.get_by_role_and_label(Role::Button, "Select").click();
-    h.run_steps(2);
-    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select);
+    use pdfcraft_ui_egui::{QuickTool, comments::CommentTool};
+    for (button, tool) in [("Highlight text", CommentTool::Highlight), ("Underline text", CommentTool::Underline)] {
+        h.get_by_role_and_label(Role::Button, button).click();
+        h.run_steps(2);
+        assert_eq!(h.state().quick_tool, QuickTool::Comment(tool));
+    }
 
     let file = crate::support::menu_row(&h, "File").rect();
     crate::support::open_menu(&mut h, "File");
@@ -1317,15 +1317,16 @@ fn print_restricted_documents_say_so_before_the_dialog() {
     assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("The document's security settings don't allow printing"));
 }
 
-/// With no document open the top bar's Print button is disabled too, but not for security
+/// With no document open File ▸ Print is disabled too, but not for security
 /// reasons: its tooltip must not blame the document's settings (#2669).
 #[test]
 fn print_without_a_document_does_not_blame_security() {
     let mut h = rig_on(ScriptedFiles::new(), |_| {});
     h.ctx.set_os(egui::os::OperatingSystem::Windows);
     h.run_steps(4);
-    assert!(h.get_by_label("Print…").accesskit_node().is_disabled());
-    h.get_by_label("Print…").hover();
+    crate::support::open_menu(&mut h, "File");
+    assert!(crate::support::menu_row(&h, "Print…").accesskit_node().is_disabled());
+    crate::support::menu_row(&h, "Print…").hover();
     h.run_steps(30);
     assert!(h.query_by_label_contains("don't allow printing").is_none());
     assert!(!h.is_open());

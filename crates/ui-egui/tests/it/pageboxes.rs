@@ -76,8 +76,13 @@ fn the_crop_tool_crops_to_the_dragged_rectangle_then_returns_to_select() {
 }
 
 #[test]
-fn quick_toolbar_crop_is_hidden_on_home_and_in_read_mode() {
+fn the_crop_tool_is_hidden_on_home_and_in_read_mode() {
     let mut h = harness();
+    // Room for every tool of the mode beside the switch.
+    h.set_size(egui::vec2(2000.0, 900.0));
+    h.set_option("mode", "pages").unwrap();
+    h.run_steps(3);
+    h.get_by_label("Crop pages");
     h.execute("view.read_mode");
     h.run_steps(3);
     assert!(h.query_by_label("Crop pages").is_none());
@@ -123,7 +128,7 @@ fn drag_middle_half(h: &mut Harness<'static, PdfCraftApp>) {
 }
 
 /// The gap the dialog keeps between its body and its footer at the app's density; the body is clipped above it.
-const FOOTER_GAP: f32 = 16.0;
+const FOOTER_GAP: f32 = 18.0;
 
 /// A 1920x1080 window.
 const FULL_HD: egui::Vec2 = egui::vec2(1920.0, 1080.0);

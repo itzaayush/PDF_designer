@@ -152,13 +152,9 @@ fn card_says(h: &Harness<'static, PdfCraftApp>, text: &str) -> bool {
     h.query_by_label_contains(text).is_some()
 }
 
-/// Click the calculation notice's Undo link even when the main toolbar also offers Undo.
+/// Click the calculation notice's Undo, a link: the deck's own is a button.
 fn undo_calculation_card(h: &Harness<'static, PdfCraftApp>) {
-    let toolbar = h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-    let mut buttons = h.query_all_by_role_and_label(Role::Link, "Undo").filter(|button| !toolbar.contains_rect(button.rect()));
-    let button = buttons.next().expect("the calculation notice offers Undo");
-    assert!(buttons.next().is_none(), "only one calculation notice offers Undo");
-    button.click();
+    h.get_by_role_and_label(Role::Link, "Undo").click();
 }
 
 fn text_center_near(h: &Harness<'static, PdfCraftApp>, label: &str, expected: Pos2) -> Option<Pos2> {

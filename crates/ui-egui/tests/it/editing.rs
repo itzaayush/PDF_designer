@@ -297,10 +297,10 @@ fn organize_page_range_rejects_invalid_input_and_escape_cancels_without_clearing
 fn organize_opens_on_the_current_page() {
     let mut h = harness(60, |_| {});
     let in_view = |h: &Harness<'static, PdfCraftApp>, page: usize| {
-        let viewport = h.state().views[0].viewport_rect();
-        let label = format!("Page {}", page + 1);
-        // A tile aligned with the viewport edge can differ by a fraction of a pixel after layout rounding.
-        h.query_by_label(&label).is_some_and(|n| viewport.expand(0.001).contains_rect(n.rect()))
+        // A tile the grid's edge cuts off is reported only as far as it shows, so less high than the others.
+        let grid = h.get_by_role_and_label(Role::ListBox, "Pages");
+        let whole = grid.query_all_by_role(Role::ListItem).map(|n| n.rect().height()).fold(0.0, f32::max);
+        grid.query_by_label(&format!("Page {}", page + 1)).is_some_and(|n| n.rect().height() >= whole - 0.5)
     };
     // From a middle page.
     h.state_mut().views[0].go_to_page(30);

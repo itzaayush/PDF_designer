@@ -673,7 +673,9 @@ fn link_tip_stays_off_while_the_palette_is_open() {
     let mut h = open(link_pdf(), "300", false);
     h.state_mut().palette_open = true;
     h.run_steps(4);
-    let palette = h.query_all_by_label("Find tools and commands").map(|n| n.rect()).reduce(|a, b| a.union(b)).expect("palette shown");
+    // The title bar's search, which opens it, has the same name.
+    let named = h.query_all_by_label("Find tools and commands").map(|n| n.rect()).filter(|r| r.top() > 48.0);
+    let palette = named.reduce(|a, b| a.union(b)).expect("palette shown");
     let beside = [60.0, 100.0, 150.0, 200.0, 240.0]
         .into_iter()
         .flat_map(|x| [305.0, 325.0, 345.0].map(|y| at(&h, x, y)))
@@ -1690,7 +1692,7 @@ fn a_shift_click_where_two_pages_touch_keeps_what_it_selected() {
         );
     }
     h.run_steps(4);
-    assert!(h.query_by_label_contains("1 object").is_some(), "the line is selected");
+    assert_eq!(crate::support::objects_selected(&h), 1, "the line is selected");
 }
 
 /// With Prepare open on a document that can't be changed, a right-click on a field selects nothing
@@ -1818,7 +1820,7 @@ fn a_drag_from_a_link_lets_the_picked_picture_go() {
     assert!(h.state().views[0].session.picked_image.is_none(), "the drag lets it go");
 }
 
-/// With the Edit panel open and the Note tool, a click on added text is the added text's: no note is
+/// In the Edit mode with the Note tool, a click on added text is the added text's: no note is
 /// started under it, as before.
 #[test]
 fn a_note_tool_click_on_added_text_starts_no_note() {

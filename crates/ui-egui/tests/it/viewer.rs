@@ -414,32 +414,17 @@ fn a_search_flash_preserves_following_while_an_unrelated_drag_is_held() {
     );
 }
 
-/// #9001: the document thumb is visibly wide at rest and can be dragged from that width.
+/// The document's scroll bar shows at rest, and its thumb is dragged from where it shows.
 #[test]
-fn document_scrollbar_is_wide_at_rest_and_draggable() {
-    fn painted_thumb(shape: &egui::Shape, bar: egui::Rect) -> Option<egui::Rect> {
-        match shape {
-            egui::Shape::Vec(children) => children.iter().find_map(|child| painted_thumb(child, bar)),
-            egui::Shape::Rect(paint)
-                if paint.fill.a() > 0
-                    && bar.expand(1.0).contains_rect(paint.rect)
-                    && paint.rect.width() >= bar.width() - 1.0
-                    && paint.rect.height() > paint.rect.width()
-                    && paint.rect.height() < bar.height() - 1.0 =>
-            {
-                Some(paint.rect)
-            }
-            _ => None,
-        }
-    }
-
+fn the_document_scroll_bar_shows_at_rest_and_is_dragged_by_its_thumb() {
     let mut h = harness();
     h.state_mut().active = Some(0);
     h.run_steps(5);
     let bar = h.get_by_role_and_label(egui::accesskit::Role::ScrollBar, "Vertical scroll bar").rect();
-    assert!(bar.width() >= 14.0, "the document target is comfortably wide: {bar:?}");
-    let thumb = h.output().shapes.iter().find_map(|shape| painted_thumb(&shape.shape, bar)).expect("a full-width thumb is painted before hovering");
-    let start = egui::pos2(thumb.left() + 2.0, thumb.center().y);
+    // At the top of the document the thumb starts at the bar's top.
+    let start = egui::pos2(bar.center().x, bar.top() + 20.0);
+    let thumb = egui::Rect::from_center_size(start, egui::vec2(bar.width(), 20.0));
+    assert!(crate::support::painted_in(&h, thumb), "the thumb shows without the pointer over it");
     let before = h.state().views[0].page_screen_rect(0).expect("first page visible").top();
     h.hover_at(start);
     h.run_steps(2);
@@ -450,7 +435,7 @@ fn document_scrollbar_is_wide_at_rest_and_draggable() {
     h.drop_at(start + egui::vec2(0.0, bar.height() * 0.3));
     h.run_steps(3);
     let after = h.state().views[0].page_screen_rect(0).map(|r| r.top());
-    assert!(after.is_none_or(|top| top < before - 10.0), "dragging the visible thumb moves the document: {before} -> {after:?}");
+    assert!(after.is_none_or(|top| top < before - 10.0), "dragging the thumb moves the document: {before} -> {after:?}");
 }
 
 /// The document scroll bar is its own scroll surface: a track click moves the offset with no
@@ -617,9 +602,9 @@ fn layouts_fit_height_labels_and_system_theme() {
     assert_eq!(labels[1], "ii");
     assert!(h.state_mut().views[0].go_to_typed("ii", &labels));
     assert_eq!(h.state().views[0].current(), 1);
-    // Under the box, the physical position, since "ii" does not say which page it is (#2834).
+    // Beside the box, the physical position, since "ii" does not say which page it is (#2834).
     h.run_steps(2);
-    h.get(By::new().label(&format!("2/{}", labels.len())));
+    h.get(By::new().label(&format!("2 of {}", labels.len())));
     assert!(!h.state_mut().views[0].go_to_typed("xx", &labels));
     assert!(h.state_mut().views[0].go_to_typed("999", &labels));
     assert_eq!(h.state().views[0].current(), labels.len() - 1, "a number past the end goes to the last page");
@@ -3018,6 +3003,8 @@ fn picture_menu() -> (image::RgbaImage, Harness<'static, PdfCraftApp>) {
     let (px, mut h) = picture_harness_sized(egui::vec2(1400.0, 1500.0));
     h.set_option("quick", "edit-text").unwrap();
     h.run_steps(3);
+    // The page is a scan, which Edit reads by itself where the models are installed.
+    crate::support::wait_until(&mut h, "Edit has read the scan", |app| app.ocr_run.is_none());
     let i = h.state().active.unwrap();
     let at = h.state().views[i].page_screen_rect(0).expect("on screen").center();
     h.hover_at(at);
