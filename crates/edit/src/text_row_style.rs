@@ -46,12 +46,18 @@ pub(super) fn dominant_size(row: &[usize], lines: &[TextLine]) -> Option<f64> {
 pub(super) fn compatible(previous: &[usize], next: &[usize], lines: &[TextLine]) -> bool {
     let representative =
         |row: &[usize]| row.iter().filter_map(|index| lines.get(*index)).max_by(|a, b| (a.rect[2] - a.rect[0]).total_cmp(&(b.rect[2] - b.rect[0])));
+    let ends = previous.last().zip(next.first()).and_then(|(end, start)| lines.get(*end).zip(lines.get(*start)));
     match (representative(previous), representative(next)) {
         (Some(previous), Some(next)) => {
             // A row in one of the generated fallback faces holds characters the paragraph's own
             // font lacks; the edit chose that face, so it is no change of family.
+            // A row can also start in another font, as a heading that runs into its text does, and end in the one the next
+            // row goes on in.
             previous.size.min(next.size) >= previous.size.max(next.size) * 0.65
-                && (previous.face.is_some() || next.face.is_some() || family(previous) == family(next))
+                && (previous.face.is_some()
+                    || next.face.is_some()
+                    || family(previous) == family(next)
+                    || ends.is_some_and(|(end, start)| family(end) == family(start) && (end.size - start.size).abs() < 0.01))
         }
         _ => false,
     }

@@ -98,3 +98,29 @@ fn a_box_painted_through_a_clip_grows_with_its_paragraph() {
     let after = grown(before);
     assert_eq!(covered(&after)[0], [640, 6720 - 144, 5440, 7160]);
 }
+
+/// Two columns of running text have rows at the same height now and then. They are no table: only the column that is edited
+/// moves.
+#[test]
+fn a_column_of_text_does_not_move_for_the_one_beside_it() {
+    let column = |x: f64| {
+        let rows =
+            ["A paragraph that takes four rows of", "the column it stands in, so that the", "column is known as one of text, and", "ends here."];
+        let body: String = rows.iter().enumerate().map(|(i, text)| row(x, 700.0 - 14.4 * i as f64, text)).collect();
+        let items: String = (1..=4).map(|n| row(x, 640.0 - 20.0 * f64::from(n), &format!("{n}. Item number {n} of the list"))).collect();
+        body + &items
+    };
+    let mut doc = text_page(&(column(72.0) + &column(330.0)));
+    let blocks = text_blocks(&doc, 0).unwrap();
+    let item = blocks.iter().position(|b| b.text.starts_with("2. ")).unwrap();
+    let draft = blocks[item].editor_text.replace("of the list", "of the list, which now says so much more that it takes another row");
+    let others =
+        |doc: &Document| text_lines(doc, 0).unwrap().iter().filter(|l| l.rect[0] > 320.0).map(|l| (l.text.clone(), l.rect)).collect::<Vec<_>>();
+    let before = others(&doc);
+    rewrite_block(&mut doc, 0, item, Some(&draft), &BlockStyle::default()).unwrap();
+    let after = reopen(&doc);
+    assert_eq!(others(&after), before);
+    let own = text_lines(&after, 0).unwrap();
+    let third = own.iter().find(|l| l.text.starts_with("3. ") && l.rect[0] < 100.0).unwrap();
+    assert!(third.origin_baseline() < 579.0, "the item below makes way: {}", third.origin_baseline());
+}

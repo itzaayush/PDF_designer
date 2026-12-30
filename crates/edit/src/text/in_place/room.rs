@@ -406,6 +406,23 @@ impl Room<'_> {
                 None => lines.push(vec![row]),
             }
         }
+        // What stands at the edge of running text is a row of its column, not a cell. Two columns have rows at one height
+        // too. A table in a column can start at its edge.
+        let page = self.around.page;
+        let mut columns: Vec<f64> = Vec::new();
+        for block in (0..self.around.blocks.len()).filter(|b| self.around.blocks.get(*b).is_some_and(|b| b.rows.len() >= 4)) {
+            let bounds = self.bounds(Thing::Block(block));
+            if bounds[2] - bounds[0] > (page[2] - page[0]) * 0.25 {
+                columns.push(rows.iter().filter(|r| r.block == block && r.along).map(|r| r.start).fold(f64::INFINITY, f64::min));
+            }
+        }
+        let cell = |r: &&super::setting::TextRow| !columns.iter().any(|left| (left - r.start).abs() < 1.5);
+        for line in &mut lines {
+            line.sort_by(|a, b| a.start.total_cmp(&b.start));
+            let first = line.iter().position(cell).unwrap_or(line.len());
+            let mut at = 1..;
+            line.retain(|r| at.next() == Some(first) || cell(r));
+        }
         lines.retain(|line| line.len() > 1);
         let mut ours = false;
         for pair in lines.windows(2) {

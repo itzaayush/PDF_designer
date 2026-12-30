@@ -543,3 +543,82 @@ fn separates_numbered_entries() {
     let prose = ["It took place in version", "3.2 of the text, and in", "3.5 of the other one too"];
     assert_eq!(rows(&prose), [prose.join("\n")]);
 }
+
+/// Rows in Courier, letters 7.2 points wide, 14.4 points apart from `y` down.
+fn typed_rows(font: &str, y: f64, rows: &[(f64, &str)]) -> String {
+    let row = |(i, (x, text)): (usize, &(f64, &str))| {
+        let text = text.replace('(', "\\(").replace(')', "\\)");
+        format!("BT /{font} 12 Tf {x} {:.1} Td ({text}) Tj ET ", y - 14.4 * i as f64)
+    };
+    rows.iter().enumerate().map(row).collect()
+}
+
+/// Paragraphs told apart by the indent of their first row, as in books and forms.
+#[test]
+fn an_indented_first_row_belongs_to_the_rows_below_it() {
+    let rows = [
+        (72.0, "This paragraph fills three of the rows"),
+        (72.0, "that this column has, and the last one"),
+        (72.0, "is as full as those above it have been"),
+        (96.0, "This one starts further in. It is so"),
+        (72.0, "short."),
+        (96.0, "Here is one more, with two full rows"),
+        (72.0, "and then a last row that ends early, as"),
+        (72.0, "most do."),
+        (96.0, "One row."),
+        (96.0, "Another."),
+    ];
+    let joined = |range: std::ops::Range<usize>| rows[range].iter().map(|(_, text)| *text).collect::<Vec<_>>().join("\n");
+    assert_eq!(editor_texts(&typed_rows("F2", 700.0, &rows)), [joined(0..3), joined(3..5), joined(5..8), joined(8..10)]);
+    // A numbered one too, though its text goes on at the margin.
+    let rows = [
+        (72.0, "By signing the form you do all of this"),
+        (90.0, "1. Certify that the number is right (or"),
+        (72.0, "that you wait for one);"),
+        (90.0, "2. Certify that you are not subject to"),
+        (72.0, "it; and"),
+    ];
+    let texts = editor_texts(&typed_rows("F2", 700.0, &rows));
+    assert_eq!(texts[1..], ["1. Certify that the number is right (or\nthat you wait for one);", "2. Certify that you are not subject to\nit; and"]);
+}
+
+/// What stands further in than the row below it, but had room for its first word, is a text of its own.
+#[test]
+fn a_short_row_further_in_stays_apart_from_the_text_below_it() {
+    let rows = [(120.0, "A short title"), (72.0, "The text below it goes over the width of"), (72.0, "the column.")];
+    assert_eq!(editor_texts(&typed_rows("F2", 700.0, &rows)), ["A short title", "The text below it goes over the width of\nthe column."]);
+}
+
+/// A heading that runs into its text, in another cut of the font: whether it is the longer part of the row or not.
+#[test]
+fn joins_a_run_in_heading_to_its_text() {
+    let content = "BT /F1 12 Tf 72 700 Td (Residents who become something else entirely. ) Tj /F2 12 Tf (Only a) Tj ET \
+                   BT /F2 12 Tf 72 685.6 Td (resident may use the terms of this text) Tj ET";
+    assert_eq!(editor_texts(content), ["Residents who become something else entirely. Only a\nresident may use the terms of this text"]);
+}
+
+/// A row that wraps before a number is no list item: the edit says that it only wrapped.
+#[test]
+fn a_row_that_wraps_before_a_number_stays_in_its_paragraph() {
+    let rows = [(72.0, "Check the box of the person whose name is"), (72.0, "on line 1. Check only one box on line 3a.")];
+    let mut doc = page(&typed_rows("F2", 700.0, &rows), "Courier");
+    let draft = text::text_blocks(&doc, 0).unwrap()[0].editor_text.replace("on line 1.", "entered here by the person on a new line 1.");
+    text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
+    let after = text::text_blocks(&reopen(&doc), 0).unwrap();
+    assert!(after[0].editor_text.contains("\n1. Check"), "the number starts a row: {:?}", after[0].editor_text);
+    assert_eq!(after.len(), 1, "{after:?}");
+}
+
+/// An edit marks the paragraph it changes. What stands above it is grouped as before.
+#[test]
+fn an_edited_paragraph_leaves_the_headings_above_it_apart() {
+    let content = "BT /F1 12 Tf 72 700 Td (Specific Instructions) Tj /F1 9 Tf 0 -17.5 Td (Line 1) Tj /F1 8 Tf 0 -12.5 Td \
+                   (You must enter one of the following on this line; do not leave) Tj 0 -9 Td (it blank.) Tj 0 -9 Td (Another.) Tj ET";
+    let mut doc = page(content, "Helvetica");
+    let texts = |doc: &Document| text::text_blocks(doc, 0).unwrap().into_iter().map(|b| b.editor_text).collect::<Vec<_>>();
+    let before = texts(&doc);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let draft = before[2].replace("line;", "lane;");
+    text::rewrite_block(&mut doc, 0, 2, Some(&draft), &text::BlockStyle::default()).unwrap();
+    assert_eq!(texts(&reopen(&doc)), [before[0].clone(), before[1].clone(), draft]);
+}

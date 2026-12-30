@@ -11,10 +11,15 @@ fn same_scale(a: f64, b: f64) -> bool {
 }
 
 fn same_plane(a: &TextLine, b: &TextLine) -> bool {
+    a.scope == b.scope && same_ground(a, b)
+}
+
+/// [`same_plane`] whatever regions the lines are marked as. An edit marks the paragraph it changes, which is no reason to
+/// group the rows above it in another way than before.
+fn same_ground(a: &TextLine, b: &TextLine) -> bool {
     let at = Matrix(a.origin.tm).then(&Matrix(a.origin.ctm));
     let bt = Matrix(b.origin.tm).then(&Matrix(b.origin.ctm));
-    a.scope == b.scope
-        && a.paint == b.paint
+    a.paint == b.paint
         && a.containers == b.containers
         && [0, 2].iter().all(|axis| {
             let ax = at.0.get(*axis).copied().unwrap_or(0.0);
@@ -335,11 +340,24 @@ fn heading_over_body(above: &[usize], row: &[usize], next: Option<&Vec<usize>>, 
     let scale = gap.abs().max(leading.abs());
     body < heading * 0.9
         && body.min(following) >= body.max(following) * 0.9
-        && same_plane(first, nfirst)
+        && same_ground(first, nfirst)
         && (nframe[0] - frame[0]).abs() < heading.max(1.0)
         && leading > body * 0.8
         && leading < body * 2.05
         && (leading - gap).abs() > scale * 0.08 + 0.5
+}
+
+/// Whether the first word of `row` had room in the row above it, which ends at `end`: the rows around `row_at` that start at
+/// `left` say how far a row of the column goes.
+fn room_for(row: &[usize], end: f64, left: f64, row_at: usize, rows: &[Vec<usize>], lines: &[TextLine]) -> bool {
+    const AROUND: usize = 12;
+    let near = rows.iter().skip(row_at.saturating_sub(AROUND)).take(AROUND * 2 + 1).filter_map(|row| frame_row_rect(row, lines));
+    let edge = near.filter(|r| (r[0] - left).abs() < 1.0).map(|r| r[2]).fold(end, f64::max);
+    let Some(first) = row.iter().filter_map(|i| lines.get(*i)).find(|line| !line.text.trim().is_empty()) else { return true };
+    let [start, _, stop, _] = first.frame_rect();
+    let letters = first.text.trim_end().chars().count().max(1) as f64;
+    let word = first.text.split_whitespace().next().map_or(0.0, |word| word.chars().count() as f64 / letters * (stop - start));
+    end + first.size * 0.25 + word < edge
 }
 
 /// Whether two pieces of a row that touch are one text, not two labels. Word draws every word as a text object of its own,
@@ -510,7 +528,8 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // A bullet of its own opens a list item (#2564): such a row is a new paragraph, and
             // letting it join is what made an edit of the row above delete this item and the ones
             // after it.
-            if starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
+            // A row an edit marked as wrapped goes on with the one above it, whatever it starts with.
+            if !first.soft_break && starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
                 return false;
             }
             let Some(prev_row) = block.rows.last() else { return false };
@@ -525,10 +544,27 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let hanging = frame[0] > pr[0]
                 && frame[0] - pr[0] <= tol * 3.0
                 && block.lines.first().and_then(|&i| lines.get(i)).is_some_and(|l| opens_with_marker(l.text.trim_start()));
+            // Rows that all start at one edge, below a first one that may stand further in, and then one further in: that
+            // opens the next paragraph, however full the row above it is.
+            let left = |row: &Vec<usize>| frame_row_rect(row, lines).map(|r| r[0]);
+            let steady = block.rows.len() > 1 && block.rows.iter().skip(1).all(|row| left(row).is_some_and(|x| (x - pr[0]).abs() < 1.0));
+            let steady = steady && (block.rows.len() > 2 || block.rows.first().and_then(left).is_some_and(|x| (x - pr[0]).abs() < 1.0));
+            let indent = frame[0] - pr[0];
+            if steady && !hanging && indent > tol * 0.8 && indent <= tol * 5.0 {
+                let centred = ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < 1.0;
+                let back = rows.get(row_at.saturating_add(1)).and_then(left).is_some_and(|x| (x - pr[0]).abs() < 1.0);
+                if back || !centred {
+                    return false;
+                }
+            }
+            // The first row of a paragraph stands further in than the others. It is one when it had no room left for the
+            // first word of the row below it.
+            let indented = || block.rows.len() == 1 && (1.0..=tol * 5.0).contains(&-indent) && !room_for(row, pr[2], frame[0], row_at, &rows, lines);
             let aligned = (pr[0] - frame[0]).abs() < tol
                 || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
                 || (pr[2] - frame[2]).abs() < tol
-                || hanging;
+                || hanging
+                || indented();
             // Once a paragraph has two rows, its own leading is the measured baseline gap. A
             // blank line is about twice that, so a wider gap is the next paragraph (#2517). A
             // single row uses the text object's TL when it has one: a gap equal to that TL
@@ -576,7 +612,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 let nfirst = next.first().and_then(|i| lines.get(*i))?;
                 let nframe = frame_row_rect(next, lines)?;
                 let ngap = first.frame_origin().1 - nfirst.frame_origin().1;
-                let same = same_plane(first, nfirst)
+                let same = same_ground(first, nfirst)
                     && (mixed || same_style(first, nfirst))
                     && first.size.min(nfirst.size) >= first.size.max(nfirst.size) * 0.4
                     && (nframe[0] - frame[0]).abs() < tol;
@@ -589,7 +625,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let following = rows.get(row_at.saturating_add(1)).and_then(|next| {
                 let nfirst = next.first().and_then(|i| lines.get(*i))?;
                 let ngap = first.frame_origin().1 - nfirst.frame_origin().1;
-                (same_plane(first, nfirst) && ngap > tol * 0.8 && ngap < tol * 2.05).then_some(ngap)
+                (same_ground(first, nfirst) && ngap > tol * 0.8 && ngap < tol * 2.05).then_some(ngap)
             });
             let max_gap = own_leading
                 .filter(|lead| *lead > tol * 0.4)
