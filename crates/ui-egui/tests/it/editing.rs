@@ -4677,8 +4677,7 @@ fn text_is_one_click_away_after_adding_text_in_edit() {
         match finish {
             "the button" => h.get_by_label("Done adding text").click(),
             "the keys" => h.key_press_modifiers(Modifiers::COMMAND, Key::Enter),
-            // On what shows of the page: its foot is below the window.
-            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.7, 0.35)),
+            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.5, 0.9)),
         }
         h.run_steps(3);
         let s = h.state();
