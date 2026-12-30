@@ -57,7 +57,7 @@ Open the [latest finished build](https://github.com/itzaayush/PDF_designer/actio
 1. Download **PDFount-Windows** and unzip it.
 2. Run `PDFount-Setup.exe`. Windows shows *Windows protected your PC* the first time, because the app has no paid publisher signature. Choose **More info**, then **Run anyway**. No administrator password is needed.
 
-`PDFount-Portable.zip` is the same app without installing: unzip it anywhere, and it keeps its settings beside itself.
+**PDFount-Windows-Portable** is the same app without installing: unzip it anywhere, and it keeps its settings beside itself.
 
 **Mac with Apple Silicon (M1 or newer), macOS 11 or later**
 

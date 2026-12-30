@@ -37,9 +37,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: PDFount-Windows
-          path: |
-            dist/PDFount-Setup.exe
-            dist/PDFount-Portable.zip
+          path: dist/PDFount-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PDFount-Windows-Portable
+          path: dist/PDFount-Portable.zip
           if-no-files-found: error
 
   mac:
