@@ -397,7 +397,7 @@ pub struct PageSession {
     pub(crate) pending_text_open: Option<(usize, pdfcraft_engine::BlockKey, Option<[f64; 2]>)>,
     pub(crate) text_background: crate::edit_text_ui::TextBackground,
     pub(crate) move_background: crate::content_ui::MoveBackground,
-    pub(crate) objects: crate::object_ui::ObjectSelection,
+    pub objects: crate::object_ui::ObjectSelection,
     pub image_selection: Option<crate::edit_text_ui::ImageSelection>,
     /// Tells each picture preview cut for a gesture from the one before it under the same name.
     pub(crate) image_serials: craft::ui::primitives::Serials,

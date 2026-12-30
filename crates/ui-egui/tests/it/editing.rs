@@ -5636,7 +5636,7 @@ fn the_format_panel_toggles_superscript_and_subscript_on_selection() {
     assert_eq!(h.state().views[0].session.content.draft.as_ref().map(|d| d.text.as_str()), Some("H2O"));
 }
 
-/// Horizontal scale and Character spacing take any value in their ranges, not only the listed
+/// Letter width and Letter spacing take any value in their ranges, not only the listed
 /// ones: values between the listed ones and beyond them, typed in Format text, reach the saved
 /// file as the engine writes them.
 #[test]
@@ -5671,13 +5671,13 @@ fn the_format_panel_takes_any_scale_and_character_spacing() {
     };
     let extras = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].session.line_editor.as_ref().map(|e| (e.extras.scale, e.extras.char_spacing));
     // Between the listed values (50…200 %, −1…5 pt) and beyond them, within what was always allowed.
-    type_in(&mut h, "Horizontal scale", "80");
+    type_in(&mut h, "Letter width", "80");
     assert_eq!(extras(&h), Some((80.0, 0.0)));
-    type_in(&mut h, "Horizontal scale", "250");
+    type_in(&mut h, "Letter width", "250");
     assert_eq!(extras(&h), Some((250.0, 0.0)));
-    type_in(&mut h, "Character spacing", &crate::support::typed_decimal(0.25, 2));
+    type_in(&mut h, "Letter spacing", &crate::support::typed_decimal(0.25, 2));
     assert_eq!(extras(&h), Some((250.0, 0.25)));
-    type_in(&mut h, "Character spacing", "-2");
+    type_in(&mut h, "Letter spacing", "-2");
     assert_eq!(extras(&h), Some((250.0, -2.0)));
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Edit text"));
     // Saved and reopened, the paragraph is as wide as the engine draws it with those values.
@@ -6008,7 +6008,7 @@ fn paragraph_edges_and_frames_are_caught_without_aiming_for_the_hairline() {
     assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Move, "the pointer shows the frame takes hold");
     click_at(&mut h, p);
     assert!(h.state().views[0].session.line_editor.is_none());
-    h.get_by_label("1 object selected");
+    assert_eq!(crate::support::objects_selected(&h), 1);
     // Once the text is changed, a press on the frame doesn't take the box (selecting it would
     // drop the typing): it applies the typing like any click off the text, so the pointer doesn't
     // offer the move arrow there either.
@@ -6023,7 +6023,7 @@ fn paragraph_edges_and_frames_are_caught_without_aiming_for_the_hairline() {
     click_at(&mut h, p);
     let id = h.state().views[0].id;
     assert_eq!(h.state().session.get(id).unwrap().text_blocks(0)[0].text, "Page one", "the click applies the typing, as any click off the text does");
-    assert!(h.query_all_by_label_contains("object selected").next().is_none(), "and doesn't take the box");
+    assert_eq!(crate::support::objects_selected(&h), 0, "and doesn't take the box");
 }
 
 /// Leaving Edit a PDF, picked from the list of all tools, for another tool applies the paragraph still
@@ -6232,17 +6232,11 @@ fn paragraph_drag_points(h: &Harness<'static, PdfCraftApp>, text: &str, offset: 
 
 fn drag_paragraph(h: &mut Harness<'static, PdfCraftApp>, text: &str, offset: [f64; 2]) {
     let (from, to) = paragraph_drag_points(h, text, offset);
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
     assert!(h.state().views[0].session.line_editor.is_none());
     drag(h, from, to);
     assert!(h.state().views[0].session.line_editor.is_none(), "a body drag must not open the typing editor");
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
 }
 
 fn assert_dragged_paragraphs(actual: &[pdfcraft_engine::TextBlock], expected: &[pdfcraft_engine::TextBlock]) {
@@ -6552,14 +6546,14 @@ fn a_refused_delete_keeps_the_object_selection() {
     // An area selection from empty page space around the paragraph.
     let (center, _) = paragraph_drag_points(&h, "Clipping text", [0.0, 0.0]);
     drag(&mut h, center - egui::vec2(60.0, 25.0), center + egui::vec2(60.0, 25.0));
-    h.get_by_label("1 object selected");
+    assert_eq!(crate::support::objects_selected(&h), 1);
     h.key_press(Key::Delete);
     h.run_steps(4);
     let doc = h.state().session.get(id).unwrap();
     assert_eq!((doc.edit_generation(), &doc.bytes), (generation, &bytes), "the refused delete changed nothing");
     assert!(doc.can_undo().is_none());
     assert!(support::shown_notice(&h).is_some(), "the refusal is reported");
-    h.get_by_label("1 object selected");
+    assert_eq!(crate::support::objects_selected(&h), 1);
 }
 
 #[test]
@@ -12026,7 +12020,7 @@ fn a_paragraph_selected_by_its_frame_deletes_with_one_key() {
         press(&mut h, Modifiers::NONE, key);
         assert!(blocks(&h).is_empty(), "{key:?} deletes the whole paragraph: {:?}", blocks(&h));
         assert!(h.state().views[0].session.line_editor.is_none(), "no empty editor is left behind");
-        assert!(h.query_all_by_label_contains("object selected").next().is_none(), "the deleted paragraph is no longer selected");
+        assert_eq!(crate::support::objects_selected(&h), 0, "the deleted paragraph is no longer selected");
         assert_eq!(h.state().session.get(id).unwrap().text_blocks(1)[0].text, "Page 2", "the next page keeps its text");
         assert_eq!(h.state().session.get(id).unwrap().info.pages.len(), 2, "Delete removed the paragraph, not a page");
         support::open_menu(&mut h, "Edit");
@@ -12162,7 +12156,7 @@ fn escape_in_an_open_paragraph_selects_its_box_for_delete() {
         }
         press(&mut h, Modifiers::NONE, Key::Escape);
         assert!(h.state().views[0].session.line_editor.is_none(), "Esc leaves the text");
-        h.get_by_label("1 object selected");
+        assert_eq!(crate::support::objects_selected(&h), 1);
         assert_eq!(blocks(&h)[0].text, "Page 1", "the draft {draft:?} is discarded");
         press(&mut h, Modifiers::NONE, Key::Delete);
         assert!(blocks(&h).is_empty(), "Esc then Delete removes the paragraph: {:?}", blocks(&h));

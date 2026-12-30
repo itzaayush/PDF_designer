@@ -349,7 +349,7 @@ fn typing_moving_styling_and_deleting_added_content() {
     let mut h = harness();
     assert!(h.execute("edit.text"));
     h.run_steps(2);
-    assert!(h.query_all_by_label("Edit a PDF").next().is_some(), "the panel is titled");
+    assert!(h.query_by_label("New text").is_some(), "the panel is titled");
     let p = at(&h, 40.0, 300.0);
     click(&mut h, p);
     assert!(h.state().views[0].session.content.draft.is_some(), "the editor opened");
@@ -976,13 +976,13 @@ fn the_text_editor_aligns_a_narrow_box_to_its_own_edge() {
     );
 }
 
-/// Added text takes character spacing from Format text (#4245), typed into its field in points.
+/// Added text takes letter spacing from Format text (#4245), typed into its field in points.
 #[test]
 fn format_text_sets_character_spacing_for_added_text() {
     let mut h = harness();
     assert!(h.execute("edit.text"));
     h.run_steps(3);
-    h.get_by_label("Character spacing").click();
+    h.get_by_label("Letter spacing").click();
     h.run_steps(2);
     h.event(egui::Event::Text(crate::support::typed_decimal(2.5, 1)));
     h.run_steps(1);

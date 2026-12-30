@@ -295,6 +295,16 @@ pub fn outside_menus<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &str) -> e
     h.get_by(move |n| n.role() != egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(label.as_str()))
 }
 
+/// How many things of the page in front are selected together in Edit. The inspector says so from two on.
+pub fn objects_selected(h: &Harness<'static, PdfCraftApp>) -> usize {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let view = h.state().active.expect("a document in front");
+    let count = h.state().views[view].session.objects.count();
+    let said = h.query_all_by_label_contains("items selected").next().and_then(|n| n.accesskit_node().label());
+    assert_eq!(said, (count > 1).then(|| format!("{count} items selected")), "what the inspector says");
+    count
+}
+
 /// The colours of PDFount's own theme in `mode`, at standard contrast and the density the app has.
 pub fn theme_colors(mode: craft::theme::Mode) -> craft::theme::ColorTokens {
     let file = craft::theme::format::parse(include_bytes!("../../../src/look/verdigris.json")).expect("the theme reads");

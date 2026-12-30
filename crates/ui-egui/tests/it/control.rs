@@ -2240,28 +2240,31 @@ fn control_collapses_and_expands_a_pinned_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Every control of Format text has a name: for the text about to be added, and for a paragraph, which takes line and
+/// paragraph spacing and a letter width too.
 #[test]
-fn accessible_labels_on_format_text_and_pin_dialog() {
+fn accessible_labels_on_format_text() {
     let (mut h, c) = harness();
+    let added = [("Font", "ComboBox"), ("Font size", "SpinButton"), ("Letter spacing", "SpinButton")];
+    let paragraph = [("Line spacing", "ComboBox"), ("Paragraph spacing", "SpinButton"), ("Letter width", "SpinButton")];
+    let named = |h: &mut Harness<'static, PdfCraftApp>, (name, role): (&str, &str)| {
+        let found = ok(h, &c, "ui.inspect", json!({"query": name, "role": role}));
+        assert!(found["count"].as_u64().unwrap() >= 1, "a {role} named {name}: {found}");
+    };
 
-    // Open Add Text so Format text panel is visible
     ok(&mut h, &c, "ui.command", json!({"id": "edit.text"}));
     h.run_steps(3);
+    added.into_iter().for_each(|control| named(&mut h, control));
 
-    let font_combo = ok(&mut h, &c, "ui.inspect", json!({"query": "Font", "role": "ComboBox"}));
-    assert!(font_combo["count"].as_u64().unwrap() >= 1, "format-font has accessible label: {font_combo}");
-
-    let size_combo = ok(&mut h, &c, "ui.inspect", json!({"query": "Font size"}));
-    assert!(size_combo["count"].as_u64().unwrap() >= 1, "format-size has accessible label: {size_combo}");
-
-    let line_spacing_combo = ok(&mut h, &c, "ui.inspect", json!({"query": "Line spacing", "role": "ComboBox"}));
-    assert!(line_spacing_combo["count"].as_u64().unwrap() >= 1, "format-line-spacing has accessible label: {line_spacing_combo}");
-
-    let scale_spin = ok(&mut h, &c, "ui.inspect", json!({"query": "Horizontal scale", "role": "SpinButton"}));
-    assert!(scale_spin["count"].as_u64().unwrap() >= 1, "horizontal scale spin button has accessible label: {scale_spin}");
-
-    let char_spin = ok(&mut h, &c, "ui.inspect", json!({"query": "Character spacing", "role": "SpinButton"}));
-    assert!(char_spin["count"].as_u64().unwrap() >= 1, "character spacing spin button has accessible label: {char_spin}");
+    ok(&mut h, &c, "ui.command", json!({"id": "edit.edit_text"}));
+    h.run_steps(2);
+    // "Page 1" stands at (20, 150) of 200 × 300.
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let at = page.min + egui::vec2(40.0 / 200.0, (300.0 - 158.0) / 300.0) * page.size();
+    ok(&mut h, &c, "ui.click", json!({"x": at.x, "y": at.y}));
+    h.run_steps(3);
+    assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph is open");
+    added.into_iter().chain(paragraph).for_each(|control| named(&mut h, control));
 }
 
 /// Format text's size field keeps room for its value in the inspector at its default width, beside the colour well, the list

@@ -366,7 +366,7 @@ fn mouse_click_on_format_text_keeps_the_paragraph_open() {
     // Control for the tap below.
     let mut h = open(text_pdf());
     edit_paragraph(&mut h);
-    let spacing = h.get_by_value("Auto").rect().center();
+    let spacing = h.get_by_value("As it is").rect().center();
     mouse_click(&mut h, spacing);
     assert_eq!(line_spacing(&h), Some(0.0), "a click opens the Line spacing list and leaves the paragraph open");
     let double = h.get_by_label("2").rect().center();
@@ -378,7 +378,7 @@ fn mouse_click_on_format_text_keeps_the_paragraph_open() {
 fn touch_tap_on_format_text_keeps_the_paragraph_open() {
     let mut h = open(text_pdf());
     edit_paragraph(&mut h);
-    let spacing = h.get_by_value("Auto").rect().center();
+    let spacing = h.get_by_value("As it is").rect().center();
     touch_tap(&mut h, spacing);
     assert_eq!(line_spacing(&h), Some(0.0), "a tap opens the Line spacing list and leaves the paragraph open, as a click does");
     let double = h.get_by_label("2").rect().center();
