@@ -90,7 +90,10 @@ pub fn stand_in(wanted: &Wanted, ch: char) -> Option<StandIn> {
 pub fn bundled(base_font: &str) -> Option<&'static EmbeddedFace> {
     let key = crate::embedding::face_key(base_font);
     let regular = |f: &&EmbeddedFace| f.style == "Regular" && crate::embedding::face_key(f.family) == key;
-    DOCUMENT_FONTS.iter().find(|f| crate::embedding::face_key(&f.name()) == key).or_else(|| DOCUMENT_FONTS.iter().find(regular))
+    let named = |f: &&EmbeddedFace| crate::embedding::face_key(&f.name()) == key || (f.style == "Regular" && crate::embedding::face_key(&format!("{}Regular", f.family)) == key);
+    let known = DOCUMENT_FONTS.iter().find(named).or_else(|| DOCUMENT_FONTS.iter().find(regular));
+    // The interface's own fonts are bundled too, and documents are set in them.
+    known.or_else(|| [false, true].into_iter().flat_map(document_latin_fonts).find(|f| named(f) || regular(f)))
 }
 
 #[cfg(test)]

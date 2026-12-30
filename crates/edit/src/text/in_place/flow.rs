@@ -24,10 +24,11 @@ pub(super) struct Setting {
     /// The edges text is set between.
     pub(super) left: f64,
     pub(super) right: f64,
-    /// The farthest the right edge can be, for all the breaks of the paragraph say: a row up to there needs no other
-    /// break than it had.
-    pub(super) bound: f64,
-    /// How far past the edges, into the padding of its cell, a single row or a long word may go before it breaks.
+    /// How much wider than that the room can be, for all the breaks of the paragraph say: a row up to there needs no
+    /// other break than it had.
+    pub(super) loose: f64,
+    /// How far past the edges, into the padding of its cell or room nothing uses, a single row or a long word may go
+    /// before it breaks.
     pub(super) spare: f64,
     /// Where a row starts that continues the one above.
     pub(super) body: f64,
@@ -61,6 +62,8 @@ pub(super) struct Typed {
     pub(super) text: String,
     /// The operator it is drawn in, whose style it takes: an index into [`Paragraph::shows`].
     pub(super) show: usize,
+    /// The operator whose font it takes: another one only after a space that has a font of its own.
+    pub(super) face: usize,
     /// None for a gap.
     pub(super) glyphs: Vec<NewGlyph>,
     /// How far it moves the pen and how wide it looks, in points.
@@ -143,7 +146,9 @@ pub(super) fn set(par: &Paragraph, items: &[Item], setting: &Setting) -> Layout 
             Some(first..ink.next_back().unwrap_or(first) + 1)
         })
         .collect();
-    Flow { par, items, setting, at, ink, breaks: breaks(par, items), spaces: Spaces::of(par, setting.align == Align::Justify) }.rows()
+    let blank = |c: usize| par.clusters.get(c).is_some_and(|c| c.blank);
+    let trails = par.rows.iter().skip(1).zip(setting.hard.iter().skip(1)).any(|(row, hard)| !hard && row.clusters.start > 0 && blank(row.clusters.start - 1));
+    Flow { par, items, setting, at, ink, breaks: breaks(par, items), spaces: Spaces::of(par, setting.align == Align::Justify), trails }.rows()
 }
 
 struct Flow<'a> {
@@ -157,6 +162,8 @@ struct Flow<'a> {
     /// Whether a row may start at each item.
     breaks: Vec<bool>,
     spaces: Spaces,
+    /// Rows that wrap end in the space they wrapped at.
+    trails: bool,
 }
 
 impl Flow<'_> {
@@ -330,9 +337,9 @@ impl Flow<'_> {
             let from_left = matches!(self.setting.align, Align::Left | Align::Justify);
             let small = (new - was).abs() <= new.max(was) * SMALL_CHANGE;
             let slack = match (small, self.setting.align) {
-                (false, _) => self.setting.bound - self.setting.right,
+                (false, _) => self.setting.loose,
                 (true, Align::Justify) => room * SMALL_CHANGE,
-                (true, _) => (room * SMALL_CHANGE).min(size * OVERHANG).max(self.setting.bound - self.setting.right),
+                (true, _) => (room * SMALL_CHANGE).min(size * OVERHANG).max(self.setting.loose),
             };
             let fits = new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
             let word = (next..stop).take_while(|i| !self.blank(*i)).last().map_or(0.0, |last| self.width(next..last + 1));
@@ -401,8 +408,9 @@ impl Flow<'_> {
         };
         let row = out.rows.len();
         let mut x = start;
+        let gone = |i: usize| matches!((end, self.items.get(i)), (End::Wrap, Some(Item::Typed(_)))) && !self.trails && last.is_some_and(|last| i > last);
         for i in items.clone() {
-            if i < from {
+            if i < from || gone(i) {
                 continue;
             }
             if let Some(slot) = out.places.get_mut(i) {

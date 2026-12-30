@@ -84,6 +84,14 @@ pub(super) struct Around<'a> {
 /// Two places meant to be the same, in points.
 const SAME: f64 = 0.7;
 
+/// The room the rows of a paragraph have, and how sure that is.
+struct Frame {
+    left: f64,
+    right: f64,
+    /// Told by more than the paragraph's own rows.
+    sure: bool,
+}
+
 impl Around<'_> {
     pub(super) fn setting(&self) -> Setting {
         let par = self.par;
@@ -92,44 +100,136 @@ impl Around<'_> {
         let own_left = par.rows.iter().map(|r| r.start).fold(f64::INFINITY, f64::min);
         let own_right = par.rows.iter().map(|r| r.end).fold(f64::NEG_INFINITY, f64::max);
         let cell = self.cell(own_left, own_right, size);
-        let next_text = self.text_beside(own_right, size);
-        let page_right = self.page[2] - 6.0;
-        let wall = [cell.map(|c| c[1]), next_text.map(|x| x - size * 0.35)].into_iter().flatten().fold(page_right, f64::min).max(own_right);
+        let [floor, wall] = self.limits(own_left, own_right, cell, size);
+        let widest = par.rows.iter().map(|r| r.end - r.start).fold(0.0, f64::max);
 
         // A row wrapped where the next word would have run past the longest row.
-        let word = |r: usize| self.first_word(r);
-        let reach = |r: usize| Some(par.rows.get(r)?.end + space + word(r + 1)?);
         let marked = |r: usize| self.break_mark(r);
-        let wraps = |r: usize, right: f64| marked(r).unwrap_or_else(|| reach(r - 1).is_none_or(|reach| reach > right + 0.5));
-        let least = (1..par.rows.len()).filter(|r| wraps(*r, own_right)).filter_map(|r| reach(r - 1)).fold(f64::INFINITY, f64::min);
-        let align = self.align(own_right, size, &|r| wraps(r, own_right), cell);
+        let reach = |r: usize| Some(par.rows.get(r)?.end + space + self.first_word(r + 1)?);
+        let wrapped = |r: usize| r < par.rows.len() && marked(r).unwrap_or_else(|| reach(r - 1).is_none_or(|reach| reach > own_right + 0.5));
+        let align = self.align(own_right, size, &wrapped, cell);
+        let anchored = matches!(align, Align::Center | Align::Right);
+        // Rows set from the middle or the right say how wide the frame is, not where it ends.
+        let wide = |r: usize| if anchored { par.rows.get(r).and_then(|row| Some(row.end - row.start + space + self.first_word(r + 1)?)) } else { reach(r) };
+        let wraps = |r: usize, most: f64| marked(r).unwrap_or_else(|| wide(r - 1).is_none_or(|wide| wide > most + 0.5));
+        let own = if anchored { widest } else { own_right };
+        let least = (1..par.rows.len()).filter(|r| wraps(*r, own)).filter_map(|r| wide(r - 1)).fold(f64::INFINITY, f64::min);
         let inner = cell.map(|[left, right]| {
-            let pad = match align {
-                Align::Right => right - own_right,
-                _ => own_left - left,
-            };
-            [left + pad.clamp(0.5, 24.0), right - pad.clamp(0.5, 24.0)]
+            let pad = if align == Align::Right { right - own_right } else { own_left - left }.clamp(0.5, 24.0);
+            [left + pad, right - pad]
         });
-        let (right, sure) = match align {
-            // The rows that wrap end at the edge.
-            Align::Right | Align::Justify => (own_right, true),
-            _ => self.right_edge(own_left, own_right, least, inner.map(|i| i[1]), size),
-        };
-        let right = right.min(wall).max(own_right);
-        let bound = if sure || !least.is_finite() { right } else { (least - 0.1).min(wall).max(right) };
-        let page_left = self.page_left(own_left);
-        let left = match align {
-            Align::Left | Align::Justify => own_left,
+        let margin = self.margin();
+        let [page_left, page_right] = [self.page[0] + margin, self.page[2] - margin];
+        // The room in the column of the page or the table.
+        let [column_left, column_right] = inner.unwrap_or([page_left, page_right]);
+        let middle = (own_left + own_right) / 2.0;
+        // The frame when `least` is what the shortest row that wrapped would have needed for its next word.
+        let frame = |least: f64| match align {
+            Align::Justify => Frame { left: own_left, right: own_right, sure: true },
+            Align::Left => {
+                let (right, sure) = self.right_edge(own_left, own_right, least, inner.map(|i| i[1]), size);
+                Frame { left: own_left, right: right.min(wall), sure }
+            }
             Align::Center | Align::Right => {
-                let text = self.beside(size).filter(|r| r.end < own_left + size * 0.2).map(|r| r.end + size * 0.5);
-                text.chain(inner.map(|i| i[0])).fold(page_left, f64::max).min(own_left)
+                let room = if align == Align::Center {
+                    2.0 * (middle - column_left.max(floor)).min(column_right.min(wall) - middle)
+                } else {
+                    own_right - column_left.max(floor)
+                };
+                // Its rows wrap in all the room there is, or in a frame as wide as the widest.
+                let sure = room < least;
+                let room = if sure { room.max(widest) } else { widest };
+                let right = if align == Align::Center { middle + room / 2.0 } else { own_right };
+                Frame { left: right - room, right, sure }
             }
         };
-        let spare = cell.map_or(0.0, |[a, b]| if align == Align::Right { left - a } else { b - right } - size * 0.12).max(0.0);
-        let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, right)).collect();
+        let most = |frame: &Frame| if anchored { frame.right - frame.left } else { frame.right };
+        let open = frame(f64::INFINITY);
+        let typed = align != Align::Justify && least + 0.5 < most(&open) && self.typed(widest, space);
+        let frame = if typed { open } else { frame(least) };
+        let [left, right] = [frame.left.min(own_left), frame.right.max(own_right)];
+        let loose = if frame.sure || !least.is_finite() { 0.0 } else { least - 0.1 - if anchored { right - left } else { right } };
+        // A cell's padding, or all the room there is when nothing tells where the frame ends.
+        let past = if frame.sure { cell.map_or([0.0; 2], |[a, b]| [left - a - size * 0.12, b - right - size * 0.12]) } else { [left - floor, wall - right] };
+        let spare = match align {
+            Align::Left | Align::Justify => past[1],
+            Align::Right => past[0],
+            Align::Center => past[0].min(past[1]),
+        };
+        let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, if anchored { right - left } else { right })).collect();
         let body = self.body(&hard, size);
-        let apart = size / 2.0;
-        Setting { align, left, right, bound, spare, body, wall, lead: self.lead(&hard, size), apart, hard, one_line: false }
+        let lead = self.lead(&hard, size);
+        let apart = self.apart(&hard, lead, size);
+        Setting { align, left, right, loose: loose.clamp(0.0, (wall - right).max(0.0)), spare: spare.max(0.0), body, wall, lead, apart, hard, one_line: false }
+    }
+
+    /// The places on both sides that nothing may be printed past: the walls of the cell, other text and pictures at
+    /// this height, the edges of the page.
+    fn limits(&self, left: f64, right: f64, cell: Option<[f64; 2]>, size: f64) -> [f64; 2] {
+        let pictures = self.scene.pictures.iter().map(|p| p.bounds).filter(|b| self.crosses(b) && b[2] - b[0] < (self.page[2] - self.page[0]) * 0.8);
+        let beside: Vec<[f64; 2]> = self.beside(size).map(|r| [r.start, r.end]).chain(pictures.map(|b| [b[0], b[2]])).collect();
+        let [mut low, mut high] = cell.unwrap_or([f64::NEG_INFINITY, f64::INFINITY]);
+        low = beside.iter().filter(|b| b[1] < left + size * 0.3).map(|b| b[1] + size * 0.35).fold(low.max(self.page[0] + 6.0), f64::max);
+        high = beside.iter().filter(|b| b[0] > right - size * 0.3).map(|b| b[0] - size * 0.35).fold(high.min(self.page[2] - 6.0), f64::min);
+        [low.min(left), high.max(right)]
+    }
+
+    /// Whether the breaks of the paragraph were typed, as the lines of an address are, though each row could have
+    /// wrapped at the end of the longest: how likely rows typed one by one look like that, and start as these do.
+    fn typed(&self, widest: f64, space: f64) -> bool {
+        let text = |r: usize| {
+            let clusters = self.par.rows.get(r).map_or(0..0, |row| row.clusters.clone()).filter_map(|c| self.par.clusters.get(c));
+            clusters.filter_map(|c| self.par.text.get(c.text.clone())).flatten().copied()
+        };
+        let mut odds = 1.0;
+        for r in 1..self.par.rows.len() {
+            match self.break_mark(r) {
+                Some(true) => return false,
+                Some(false) => continue,
+                None => {}
+            }
+            let start = text(r).find(|c| c.is_alphanumeric()).unwrap_or(' ');
+            let ended = text(r - 1).filter(|c| !c.is_whitespace()).last().is_some_and(|c| matches!(c, '.' | '!' | '?' | ':'));
+            odds *= ((space + self.first_word(r).unwrap_or(widest)) / widest.max(1.0)).min(1.0);
+            odds *= match start {
+                c if c.is_lowercase() => 0.1,
+                c if (c.is_uppercase() || c.is_numeric()) && !ended => 3.6,
+                _ => 1.0,
+            };
+        }
+        odds > 1.0
+    }
+
+    /// The space a paragraph started by the edit gets above it: that of the paragraph's own typed breaks, else half its
+    /// size, or less where the paragraphs around it stand closer.
+    fn apart(&self, hard: &[bool], lead: f64, size: f64) -> f64 {
+        let rows = &self.par.rows;
+        let mut own: Vec<f64> = rows.windows(2).zip(hard.iter().skip(1)).filter(|(_, hard)| **hard).filter_map(|(pair, _)| Some(pair.first()?.across - pair.get(1)?.across - lead)).collect();
+        own.sort_by(f64::total_cmp);
+        if let Some(middle) = own.get(own.len() / 2) {
+            return middle.clamp(0.0, size * 2.0);
+        }
+        let Some((first, last)) = rows.first().zip(rows.last()) else { return size / 2.0 };
+        let like = |r: &&TextRow| r.block != self.block && r.along && (r.size - size).abs() < size * 0.02 && (r.start - first.start).abs() <= SAME;
+        let below = self.rows.iter().filter(like).filter(|r| r.across < last.across).map(|r| last.across - r.across).min_by(f64::total_cmp);
+        let above = self.rows.iter().filter(like).filter(|r| r.across > first.across).map(|r| r.across - first.across).min_by(f64::total_cmp);
+        [below, above].into_iter().flatten().map(|step| step - lead).find(|gap| *gap >= -0.5).map_or(size / 2.0, |gap| gap.clamp(0.0, size / 2.0))
+    }
+
+    /// Whether something painted between the rows lies over one of them. The older rewrite draws them all after it.
+    pub(super) fn covered(&self) -> bool {
+        let par = self.par;
+        let last = par.shows.iter().map(|s| s.op).max().unwrap_or(0);
+        par.rows.iter().any(|row| {
+            let ops = par.clusters.get(row.clusters.clone()).unwrap_or_default().iter().filter_map(|c| par.shows.get(par.show_of(c)?)).map(|s| s.op);
+            let Some(drawn) = ops.max() else { return false };
+            let place = [row.start, row.across, row.end, row.across + row.size * 0.5];
+            let over = |b: Box4| {
+                let shared = (b[2].min(place[2]) - b[0].max(place[0])).max(0.0) * (b[3].min(place[3]) - b[1].max(place[1])).max(0.0);
+                shared > (place[2] - place[0]) * (place[3] - place[1]) * 0.6
+            };
+            self.scene.shapes.iter().any(|s| s.filled && (drawn..last).contains(&s.ops.start) && over(s.bounds))
+        })
     }
 
     /// What the text says of the break before row `r`: whether it only wrapped, as an earlier edit marked it.
@@ -152,12 +252,6 @@ impl Around<'_> {
         self.rows.iter().filter(move |r| r.block != self.block && self.par.rows.iter().any(|own| near(own.across, r)))
     }
 
-    /// Where text to the right of the paragraph starts.
-    fn text_beside(&self, right: f64, size: f64) -> Option<f64> {
-        let pictures = self.scene.pictures.iter().map(|p| p.bounds).filter(|b| self.crosses(b) && b[2] - b[0] < (self.page[2] - self.page[0]) * 0.8);
-        let starts = self.beside(size).map(|r| r.start).chain(pictures.map(|b| b[0]));
-        starts.filter(|start| *start > right - size * 0.3).min_by(f64::total_cmp)
-    }
 
     /// Whether `b` stands at the height of the paragraph.
     fn crosses(&self, b: &Box4) -> bool {
@@ -197,10 +291,14 @@ impl Around<'_> {
         (found.iter().all(|x| x.is_finite()) && near).then_some(found)
     }
 
-    /// Where the text of the page starts on the left.
-    fn page_left(&self, own: f64) -> f64 {
-        let starts = self.rows.iter().filter(|r| r.along).map(|r| r.start);
-        starts.fold(own, f64::min).max(self.page[0] + 6.0)
+    /// How far the text of the page stays from its edges: as it starts on the left, else as it ends on the right. Text
+    /// that starts well into the page says nothing of its margins.
+    fn margin(&self) -> f64 {
+        let along = || self.rows.iter().filter(|r| r.along);
+        let left = along().map(|r| r.start).fold(f64::INFINITY, f64::min) - self.page[0];
+        let right = self.page[2] - along().filter(|r| r.block != self.block).map(|r| r.end).fold(f64::NEG_INFINITY, f64::max);
+        let most = (self.page[2] - self.page[0]) * 0.2;
+        [left, right].into_iter().find(|m| (6.0..=most).contains(m)).unwrap_or(most.min(54.0))
     }
 
     /// The edge the paragraph's rows wrap at: not before `own`, its longest row, and before `least`, what its shortest
@@ -211,7 +309,7 @@ impl Around<'_> {
             return (inner, true);
         }
         // The same distance from the page's right edge as the text has from its left one.
-        let mirrored = self.page[2] - (self.page_left(left) - self.page[0]);
+        let mirrored = self.page[2] - self.margin();
         // Paragraphs of the same column, and what their own breaks say of its edge.
         let mut reached = own;
         let mut bound = least;
@@ -262,7 +360,11 @@ impl Around<'_> {
             if !full.is_empty() && flush == full.len() {
                 let stretched = full.iter().any(|r| self.stretched(r));
                 let shared = self.rows.iter().filter(|r| r.block != self.block && (r.end - right).abs() <= SAME * 0.6 && self.wrapped_row(r)).count();
-                if (flush > 1 && (stretched || flush > 2)) || (stretched && shared > 0) || (shared > 1 && flush == 1) {
+                // Only the last row of justified text has the spaces its font sets.
+                let last = rows.last().filter(|_| !wraps(rows.len())).and_then(|last| self.space(last));
+                let wider = |r: &&&super::read::Row| self.space(r).zip(last).is_some_and(|(space, last)| (space / last - 1.0).abs() > 0.025);
+                let uneven = !full.is_empty() && full.iter().filter(wider).count() == full.len();
+                if (flush > 1 && (stretched || flush > 2)) || (stretched && shared > 0) || (shared > 1 && flush == 1) || uneven {
                     return Align::Justify;
                 }
             }
@@ -291,14 +393,32 @@ impl Around<'_> {
             return Align::Right;
         }
         // Alone in its column: a cell's text, or a title, can stand in the middle, or at the right edge.
-        let [left, right] = cell.unwrap_or([self.page[0], self.page[2]]);
-        let (before, after) = (row.start - left, right - row.end);
-        let tolerance = if cell.is_some() { 0.8 } else { 2.0 };
-        if (before - after).abs() <= tolerance && before > size * 0.8 && (cell.is_none() || before > size * 0.8) {
-            return if cell.is_none() && self.rows.iter().any(|r| r.block != self.block && (r.start - row.start).abs() <= SAME) { Align::Left } else { Align::Center };
+        if let Some([left, right]) = cell {
+            let (before, after) = (row.start - left, right - row.end);
+            return if (before - after).abs() <= 0.8 && before > size * 0.8 { Align::Center } else { Align::Left };
         }
-        let margin = self.page_left(row.start) - self.page[0];
-        if cell.is_none() && (self.page[2] - margin - row.end).abs() <= 1.5 && row.start > self.page_left(row.start) + size * 4.0 { Align::Right } else { Align::Left }
+        let others = || self.rows.iter().filter(|r| r.block != self.block && r.along);
+        if others().any(|r| (r.start - row.start).abs() <= SAME) {
+            return Align::Left;
+        }
+        let page = (self.page[0] + self.page[2]) / 2.0;
+        if (centre - page).abs() < size && row.start - self.page[0] > self.margin() + size {
+            return Align::Center;
+        }
+        // At the right margin of the page, or level with other text that ends there.
+        let margin = self.page[2] - row.end;
+        let shared = others().filter(|r| (r.end - row.end).abs() <= SAME).count() > 1;
+        let usual = [self.margin(), 36.0, 54.0, 56.7, 70.9, 72.0, 90.0].iter().any(|m| (m - margin).abs() <= 1.5);
+        if (shared || usual) && row.start > page { Align::Right } else { Align::Left }
+    }
+
+    /// The middle one of the spaces of a row, in sizes of its text.
+    fn space(&self, row: &super::read::Row) -> Option<f64> {
+        let at = |c: usize| self.par.clusters.get(c);
+        let step = |c: usize| at(c).filter(|c| c.blank).zip(at(c + 1)).filter(|(a, b)| a.row == b.row && !b.blank).map(|(a, b)| b.start - a.start);
+        let mut steps: Vec<f64> = row.clusters.clone().filter_map(step).collect();
+        steps.sort_by(f64::total_cmp);
+        steps.get(steps.len() / 2).map(|step| step / row.size.max(1.0)).filter(|step| *step > 0.0)
     }
 
     /// Whether the spaces of a row are wider or narrower than its font sets them.

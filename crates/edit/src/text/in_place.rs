@@ -8,9 +8,10 @@
 //! ([`super::rewrite`]): changes of formatting, hidden text, text right to left.
 
 use super::blocks::{BlockStyle, TextBlock, row_break};
-use super::interp::{Carry, interpret, to_frame};
+use super::interp::{Carry, TextState, interpret, to_frame};
 use super::letters::{FontLetters, Letter, Place, RunFont};
-use super::lines::{content_streams, joined, page_dict, rewritten_contents, splice};
+use super::lines::{content_streams, joined, page_dict, rewritten_contents};
+use super::regions::{draft_sources, paragraph_marker, splice_with_marker};
 use super::rewrite::{LineEdit, coincident_ops};
 use super::{Dict, Document, EditError, HashMap, Object, Op, TextLine};
 use crate::font_check::FontMatch;
@@ -33,6 +34,8 @@ struct Draft {
     matches: FontMatch,
     /// The font typed letters are drawn in, when it is not the text's own.
     face: Option<String>,
+    /// The letters another font draws, each with the text's own.
+    missing: Vec<(RunFont, char)>,
 }
 
 /// Writes `draft` as the text of paragraph `block` of `page`. `None`: nothing was changed, and the paragraph has to be
@@ -53,9 +56,13 @@ pub(super) fn edit(
     }
     let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
     members.iter().try_for_each(|line| line.ensure_editable())?;
-    // Text drawn twice, one copy over the other, has to change in both.
+    if !style.sources.is_empty() {
+        draft_sources(b, draft, style)?;
+    }
+    // Text drawn twice, one copy over the other, has to change in both. A font that draws Indic text in visual order
+    // takes it in that order.
     let own: std::collections::HashSet<usize> = members.iter().flat_map(|l| l.ops.iter().copied()).collect();
-    if members.iter().any(|l| l.hides) || !coincident_ops(lines, &members).is_subset(&own) {
+    if members.iter().any(|l| l.hides || l.visual_order) || !coincident_ops(lines, &members).is_subset(&own) {
         return Ok(None);
     }
     let p = page_dict(doc, page)?;
@@ -74,9 +81,15 @@ pub(super) fn edit(
     let [x0, y0, x1, y1] = p.crop(doc);
     let visible = scene::bounds(par.dir, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
     let around = setting::Around { par: &par, lines, blocks, block, rows: &rows, scene: &scene, page: visible };
+    if around.covered() {
+        return Ok(None);
+    }
     let setting = around.setting();
     let letters = FontLetters::open(doc, page)?;
     let Some(text) = (Builder { par: &par, lines, letters: &letters, setting: &setting, draft: &draft, style }).build()? else { return Ok(None) };
+    if !style.allow_substitute {
+        text.missing.iter().try_for_each(|(font, ch)| letters.check_reduced(font, *ch))?;
+    }
     let layout = flow::set(&par, &text.items, &setting);
 
     let mut fonts = resources.get(b"Font").and_then(|f| doc.dict(f)).unwrap_or_default();
@@ -107,9 +120,16 @@ pub(super) fn edit(
             }
         }
     }
-    let Some(mut patches) = write::patches(&ops, &stands, changes) else { return Ok(None) };
-    let data = splice(&pieces, &ops, |i| patches.remove(&i).map_or((Vec::new(), true), |ops| (ops, false)));
-    let contents = rewritten_contents(doc, &streams, data)?;
+    let Some(patches) = write::patches(&ops, &stands, changes) else { return Ok(None) };
+    let patched = patches.keys().copied().collect();
+    let spliced = |marker| splice_with_marker(&pieces, &ops, marker, usize::MAX, Vec::new(), &patched, |i, _| patches.get(&i).cloned().unwrap_or_default());
+    // The marker keeps the paragraph one for later edits. It may end in a stream that can't be changed.
+    let marker = paragraph_marker(b, lines, &ops);
+    let marked = marker.is_some().then(|| rewritten_contents(doc, &streams, spliced(marker)));
+    let contents = match marked {
+        Some(Ok(contents)) => contents,
+        _ => rewritten_contents(doc, &streams, spliced(None))?,
+    };
     let typed = text.items.iter().any(|item| matches!(item, Item::Typed(_) | Item::Soft { space: Some(_), .. }));
     if typed {
         resources.set(b"Font".to_vec(), Object::Dict(fonts));
@@ -159,7 +179,7 @@ impl Builder<'_> {
             }
         }
         let spaces = Spaces::of(par, self.setting.align == Align::Justify);
-        let mut out = Draft { items: Vec::new(), matches: FontMatch::Exact, face: None };
+        let mut out = Draft { items: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new() };
         let mut i = 0;
         while let Some(ch) = self.draft.get(i) {
             let source = from.get(i).copied().flatten();
@@ -182,12 +202,12 @@ impl Builder<'_> {
                 i += text.len();
                 continue;
             }
-            let show = self.host(i, &from, &out.items);
+            let (show, face) = self.host(i, &from, &out.items);
             let rest = self.draft.get(i..).unwrap_or_default();
             let len = rest.iter().position(|c| c.is_whitespace()).unwrap_or(rest.len());
             let word = rest.get(..len).unwrap_or_default();
             if word.iter().any(|c| read::joins(*c)) {
-                let Some(typed) = self.word(&word.iter().collect::<String>(), show, &mut out) else { return Ok(None) };
+                let Some(typed) = self.word(&word.iter().collect::<String>(), (show, face), &mut out) else { return Ok(None) };
                 out.items.push(Item::Typed(typed));
                 i += len;
                 continue;
@@ -196,10 +216,26 @@ impl Builder<'_> {
             if ch.is_control() && !ch.is_whitespace() {
                 continue;
             }
-            let Some(typed) = self.letter(*ch, show, &spaces, &mut out) else { return Ok(None) };
+            let Some(typed) = self.letter(*ch, (show, face), &spaces, &mut out) else { return Ok(None) };
             out.items.push(Item::Typed(typed));
         }
-        Ok(Some(out))
+        Ok(self.spaces_read(&out.items).then_some(out))
+    }
+
+    /// Whether the spaces typed read back as they were. Where the font has none, a gap or another font's space reads
+    /// as one space between words, but spaces side by side, or at the start or the end of the text, get lost.
+    fn spaces_read(&self, items: &[Item]) -> bool {
+        let shows_text = |item: Option<&Item>| match item {
+            Some(Item::Kept(c)) => self.par.clusters.get(*c).is_some_and(|c| !c.blank),
+            Some(Item::Typed(t)) => !t.blank,
+            Some(Item::Soft { .. }) => true,
+            Some(Item::Hard { .. }) | None => false,
+        };
+        items.iter().enumerate().all(|(i, item)| {
+            let Item::Typed(t) = item else { return true };
+            let alone = || i > 0 && shows_text(items.get(i - 1)) && shows_text(items.get(i + 1));
+            !t.blank || self.font(t.show).is_some_and(|font| self.letters.letter(&font, ' ').is_some()) || alone()
+        })
     }
 
     /// The break before `row`, where the text only wrapped, and the space it stands for.
@@ -232,9 +268,9 @@ impl Builder<'_> {
         }
     }
 
-    /// The operator that text typed at character `i` of the draft is drawn in: that of the text it replaces, else of the
-    /// text before it, else after it.
-    fn host(&self, i: usize, from: &[Option<usize>], items: &[Item]) -> usize {
+    /// The operator that text typed at character `i` of the draft is drawn in, and the one whose font it takes: those of
+    /// the text it replaces, else of the text before it, else after it.
+    fn host(&self, i: usize, from: &[Option<usize>], items: &[Item]) -> (usize, usize) {
         let par = self.par;
         let show_at = |p: usize| {
             let c = par.clusters.partition_point(|c| c.text.end <= p);
@@ -248,7 +284,7 @@ impl Builder<'_> {
             let before = from.get(..i).unwrap_or_default().iter().rev().find_map(|p| *p).map_or(0, |p| p + 1);
             let in_line = |s: &usize| par.shows.get(*s).is_some_and(|show| Some(show.line) == line);
             if let Some(show) = show_at(before).filter(in_line).or_else(|| (0..par.shows.len()).find(in_line)) {
-                return show;
+                return (show, show);
             }
         }
         let before = from.get(..i).unwrap_or_default().iter().rposition(Option::is_some);
@@ -258,15 +294,27 @@ impl Builder<'_> {
         let gone = last.map_or(0, |p| p + 1)..next;
         let replaced = gone.clone().find(|p| par.text.get(*p).is_some_and(|c| !c.is_whitespace()));
         let typed = items.iter().rev().find_map(|item| match item {
-            Item::Typed(t) => Some(t.show),
+            Item::Typed(t) => Some((t.show, t.face)),
             _ => None,
         });
         match (replaced, last) {
             // The letters typed one after the other stay together.
-            _ if before.is_none_or(|b| b + 1 < i) && typed.is_some() => typed.unwrap_or(0),
-            (Some(p), _) => show_at(p).unwrap_or(0),
-            (None, Some(p)) => show_at(p).unwrap_or(0),
-            (None, None) => show_at(0).unwrap_or(0),
+            _ if before.is_none_or(|b| b + 1 < i) && typed.is_some() => typed.unwrap_or_default(),
+            (Some(p), _) => show_at(p).map_or((0, 0), |show| (show, show)),
+            (None, Some(p)) => {
+                let own = show_at(p).unwrap_or(0);
+                // A space can be drawn in a font of its own, which is not the one the words around it are in.
+                let letter = |p: &usize| par.text.get(*p).is_some_and(|c| !c.is_whitespace());
+                let state = |s: usize| par.shows.get(s).map(|s| TextState::of(&s.state));
+                let (left, right) = ((0..p).rev().find(letter).and_then(show_at), (p + 1..par.text.len()).find(letter).and_then(show_at));
+                let Some(left) = left.filter(|left| !letter(&p) && state(*left) != state(own) && right.is_none_or(|right| state(right) != state(own))) else { return (own, own) };
+                let mut painted = state(own);
+                if let Some(painted) = &mut painted {
+                    painted.font = state(left).and_then(|s| s.font);
+                }
+                (if painted == state(left) { own } else { left }, left)
+            }
+            (None, None) => show_at(0).map_or((0, 0), |show| (show, show)),
         }
     }
 
@@ -292,7 +340,10 @@ impl Builder<'_> {
 
     fn space(&self, show: usize, spaces: &Spaces) -> Typed {
         let (em, spacing) = self.scale(show);
-        let found = self.font(show).and_then(|font| self.letters.letter(&font, ' '));
+        let space_of = |show: usize| self.font(show).and_then(|font| self.letters.letter(&font, ' '));
+        // Where its font has none, as the paragraph draws its other spaces, if it draws them.
+        let drawn = || self.par.clusters.iter().filter(|c| c.blank).find_map(|c| self.par.show_of(c)).and_then(space_of);
+        let found = space_of(show).or_else(drawn);
         let (glyphs, advance) = match found {
             Some(Letter { advance, place, .. }) => {
                 let glyph = NewGlyph { place, text: " ".into(), x: 0.0, y: 0.0, advance };
@@ -300,24 +351,28 @@ impl Builder<'_> {
             }
             None => (Vec::new(), spaces.typical),
         };
-        Typed { text: " ".into(), show, glyphs, advance, width: advance, blank: true }
+        Typed { text: " ".into(), show, face: show, glyphs, advance, width: advance, blank: true }
     }
 
-    fn letter(&self, ch: char, show: usize, spaces: &Spaces, out: &mut Draft) -> Option<Typed> {
+    fn letter(&self, ch: char, (show, face): (usize, usize), spaces: &Spaces, out: &mut Draft) -> Option<Typed> {
         if ch.is_whitespace() {
-            return Some(Typed { text: ch.to_string(), ..self.space(show, spaces) });
+            return Some(Typed { text: ch.to_string(), face, ..self.space(show, spaces) });
         }
-        let letter = self.letters.letter(&self.font(show)?, ch).filter(|l| l.place != Place::Outlines)?;
+        let font = self.font(face)?;
+        let letter = self.letters.letter(&font, ch).filter(|l| l.place != Place::Outlines)?;
         self.note(&letter, out);
+        if letter.matches != FontMatch::Exact {
+            out.missing.push((font, ch));
+        }
         let (em, spacing) = self.scale(show);
         let glyph = NewGlyph { place: letter.place, text: ch.to_string(), x: 0.0, y: 0.0, advance: letter.advance };
         let width = letter.advance * em;
-        Some(Typed { text: ch.to_string(), show, glyphs: vec![glyph], advance: width + spacing + flow::tracking(self.par, show), width, blank: false })
+        Some(Typed { text: ch.to_string(), show, face, glyphs: vec![glyph], advance: width + spacing + flow::tracking(self.par, face), width, blank: false })
     }
 
     /// A word whose letters depend on their neighbours, shaped as a whole.
-    fn word(&self, text: &str, show: usize, out: &mut Draft) -> Option<Typed> {
-        let shaper = self.letters.shaper(&self.font(show)?, text)?;
+    fn word(&self, text: &str, (show, face): (usize, usize), out: &mut Draft) -> Option<Typed> {
+        let shaper = self.letters.shaper(&self.font(face)?, text)?;
         let run = pdfcraft_fonts::source_shaping::shape(shaper.bytes, text).ok()?;
         let (em, _) = self.scale(show);
         let glyphs = run.glyphs.iter().map(|g| {
@@ -328,7 +383,7 @@ impl Builder<'_> {
         let glyphs: Vec<NewGlyph> = glyphs.collect::<Option<_>>()?;
         self.note(&Letter { matches: shaper.matches, face: shaper.face, advance: run.advance, place: Place::Outlines }, out);
         let width = run.advance * em;
-        Some(Typed { text: text.to_owned(), show, glyphs, advance: width, width, blank: false })
+        Some(Typed { text: text.to_owned(), show, face, glyphs, advance: width, width, blank: false })
     }
 }
 

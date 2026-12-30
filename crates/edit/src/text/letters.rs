@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use pdfcraft_cos::ObjRef;
-use pdfcraft_fonts::embedding::{self, Cut, Program};
+use pdfcraft_fonts::embedding::{self, Cut, Program, ProgramInFile};
 use pdfcraft_fonts::stand_in::{Wanted, stand_in};
 
 use super::fallback::{encode_typed, source_family, type3_faces};
@@ -68,15 +68,15 @@ struct Used {
 enum Bytes {
     /// Installed or bundled.
     Outside(&'static [u8]),
-    /// The document's own, by its descriptor.
-    InFile(ObjRef, Arc<Vec<u8>>),
+    /// The document's own.
+    InFile(Arc<ProgramInFile>),
 }
 
 impl Bytes {
     fn get(&self) -> &[u8] {
         match self {
             Bytes::Outside(bytes) => bytes,
-            Bytes::InFile(_, bytes) => bytes,
+            Bytes::InFile(file) => &file.bytes,
         }
     }
 }
@@ -184,6 +184,24 @@ impl FontLetters {
             return Some(letter);
         }
         let widths = |c: char| self.own(font).find_map(|(_, m)| encode_typed(m, c.encode_utf8(&mut [0; 4])).map(|code| width(m, &code)));
+        if let Some((used, matches, face)) = self.stand_in(font, ch, &widths) {
+            return named(used, matches, Some(display(face)));
+        }
+        let faces = type3_faces(text, source_family(&font.base_font), font.bold).map(|(faces, _)| faces).unwrap_or_default();
+        let (face, outline) = faces.into_iter().find_map(|face| Some((face, japanese_glyph_from(face, ch).ok()?)))?;
+        Some(Letter { matches: FontMatch::Substitute, face: Some(face.family.to_owned()), advance: outline.width, place: Place::Outlines })
+    }
+
+
+    /// Refuses a letter that saving left out of a font the person loaded: that font has to be there again, no other
+    /// takes its place unasked.
+    pub(crate) fn check_reduced(&self, font: &RunFont, ch: char) -> Result<(), EditError> {
+        let dict = self.fonts.get(font.resource.as_bytes()).and_then(|f| self.doc.dict(f));
+        dict.map_or(Ok(()), |dict| crate::loaded_fonts::check_shown(&self.doc, &dict, ch.encode_utf8(&mut [0; 4])))
+    }
+
+    /// The bundled font that draws `ch` in place of `font`, how close it is, and its name for people.
+    fn stand_in(&self, font: &RunFont, ch: char, advance: &dyn Fn(char) -> Option<f64>) -> Option<(Used, FontMatch, &'static pdfcraft_fonts::EmbeddedFace)> {
         let family = source_family(&font.base_font);
         let wanted = Wanted {
             base_font: &font.base_font,
@@ -191,20 +209,15 @@ impl FontLetters {
             mono: family == Family::Courier,
             bold: font.bold,
             italic: font.italic,
-            advance: &widths,
+            advance,
         };
-        if let Some(found) = stand_in(&wanted, ch) {
-            let matches = if found.same_widths { FontMatch::Close } else { FontMatch::Substitute };
-            let used = Used {
-                bytes: Bytes::Outside(found.face.bytes),
-                name: found.face.name().replace(' ', "-").replacen("-Regular", "", 1),
-                stands_in_for: Some(font.base_font.clone()),
-            };
-            return named(used, matches, Some(display(found.face)));
-        }
-        let faces = type3_faces(text, family, font.bold).map(|(faces, _)| faces).unwrap_or_default();
-        let (face, outline) = faces.into_iter().find_map(|face| Some((face, japanese_glyph_from(face, ch).ok()?)))?;
-        Some(Letter { matches: FontMatch::Substitute, face: Some(face.family.to_owned()), advance: outline.width, place: Place::Outlines })
+        let found = stand_in(&wanted, ch)?;
+        let used = Used {
+            bytes: Bytes::Outside(found.face.bytes),
+            name: found.face.name().replace(' ', "-").replacen("-Regular", "", 1),
+            stands_in_for: Some(font.base_font.clone()),
+        };
+        Some((used, if found.same_widths { FontMatch::Close } else { FontMatch::Substitute }, found.face))
     }
 
     /// The page's fonts that are the text's own: the one it is in, then other subsets of it.
@@ -258,7 +271,7 @@ impl FontLetters {
     fn program_in_file(&self, resource: &str) -> Option<Bytes> {
         let read = || {
             let font = self.doc.dict(self.fonts.get(resource.as_bytes())?)?;
-            embedding::program_in_file(&self.doc, &font).map(|(descriptor, bytes)| Bytes::InFile(descriptor, Arc::new(bytes)))
+            embedding::program_in_file(&self.doc, &font).map(|file| Bytes::InFile(Arc::new(file)))
         };
         self.in_file.borrow_mut().entry(resource.to_owned()).or_insert_with(read).clone()
     }
@@ -295,24 +308,9 @@ impl FontLetters {
             let used = Used { bytes: Bytes::Outside(bytes), name: font.base_font.clone(), stands_in_for: None };
             return Some(Shaper { matches: FontMatch::Exact, face: None, program: self.program(used), bytes });
         }
-        let family = source_family(&font.base_font);
-        let wanted = Wanted {
-            base_font: &font.base_font,
-            serif: family == Family::Times,
-            mono: family == Family::Courier,
-            bold: font.bold,
-            italic: font.italic,
-            advance: &|_| None,
-        };
         let first = text.chars().find(|c| !c.is_whitespace() && !c.is_ascii())?;
-        let found = stand_in(&wanted, first).filter(|f| covers(&f.face.bytes))?;
-        let used = Used {
-            bytes: Bytes::Outside(found.face.bytes),
-            name: found.face.name().replace(' ', "-").replacen("-Regular", "", 1),
-            stands_in_for: Some(font.base_font.clone()),
-        };
-        let program = self.program(used);
-        Some(Shaper { matches: FontMatch::Substitute, face: Some(display(found.face)), program, bytes: found.face.bytes })
+        let (used, matches, face) = self.stand_in(font, first, &|_| None).filter(|(.., face)| covers(&face.bytes))?;
+        Some(Shaper { matches, face: Some(display(face)), program: self.program(used), bytes: face.bytes })
     }
 
     /// Puts what the `glyphs` need (each with the text it reads as) into `fonts`, the page's
@@ -343,7 +341,7 @@ impl FontLetters {
             let cuts: Vec<ObjRef> = self.others().iter().filter(|(name, ..)| name.starts_with("PC")).map(|(_, object, _)| *object).collect();
             let program = match &used.bytes {
                 Bytes::Outside(bytes) => Program::Outside(bytes),
-                Bytes::InFile(descriptor, bytes) => Program::InFile { descriptor: *descriptor, bytes },
+                Bytes::InFile(file) => Program::InFile(file),
             };
             let cut = Cut { program, name: &used.name, stands_in_for: used.stands_in_for.as_deref() };
             let (resource, codes) = embedding::embed_cut(doc, fonts, &cuts, &cut, &asked).map_err(EditError::Invalid)?;

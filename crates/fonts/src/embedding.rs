@@ -233,15 +233,25 @@ pub enum Program<'a> {
     /// A complete font from outside the document, installed or bundled: the glyphs in use go in.
     Outside(&'static [u8]),
     /// The program a font of the document already holds, which has more glyphs than that font has
-    /// codes for: `descriptor` is its `/FontDescriptor`. Nothing of the program is written again.
-    InFile { descriptor: ObjRef, bytes: &'a [u8] },
+    /// codes for. Nothing of the program is written again.
+    InFile(&'a ProgramInFile),
+}
+
+/// The TrueType program a font of the document embeds ([`program_in_file`]).
+#[derive(Clone, Debug)]
+pub struct ProgramInFile {
+    /// Its `/FontFile2`.
+    pub stream: ObjRef,
+    /// The font's `/FontDescriptor`, as the font has it.
+    pub descriptor: Object,
+    pub bytes: Vec<u8>,
 }
 
 impl<'a> Program<'a> {
     fn bytes(self) -> &'a [u8] {
         match self {
             Program::Outside(bytes) => bytes,
-            Program::InFile { bytes, .. } => bytes,
+            Program::InFile(file) => &file.bytes,
         }
     }
 }
@@ -311,8 +321,8 @@ fn written_cut(doc: &Document, object: &Object, cut: &Cut) -> Option<WrittenCut>
             let described = doc.dict(&Object::Ref(descriptor))?;
             Some(described.reference(b"FontFile2").or_else(|| described.reference(b"FontFile3"))?)
         }
-        Program::InFile { descriptor: shared, .. } => {
-            if descriptor != shared {
+        Program::InFile(file) => {
+            if doc.dict(&Object::Ref(descriptor))?.reference(b"FontFile2") != Some(file.stream) {
                 return None;
             }
             None
@@ -418,7 +428,10 @@ fn write_cut(doc: &mut Document, cut: &Cut, name: &str, glyphs: &[(String, u16)]
     let mut id = Dict::new();
     let (tagged, descriptor) = match cut.program {
         // The document's own program, under the name it has there.
-        Program::InFile { descriptor, .. } => (cut.name.to_owned(), descriptor),
+        Program::InFile(file) => {
+            let written = known.as_ref().map(|k| k.descriptor).or(file.descriptor.as_ref());
+            (cut.name.to_owned(), written.unwrap_or_else(|| doc.add(file.descriptor.clone())))
+        }
         Program::Outside(program) => {
             let ids: std::collections::BTreeSet<u16> = glyphs.iter().map(|(_, id)| *id).collect();
             let (length, hash) = program_id(program);
@@ -494,18 +507,18 @@ fn subset_tag(program: &[u8], glyphs: &std::collections::BTreeSet<u16>) -> Strin
     tag
 }
 
-/// The program and descriptor of a font of the document, when it embeds a TrueType one that maps
-/// characters to glyphs itself: it can have glyphs its font has no codes for.
-pub fn program_in_file(doc: &Document, font: &Dict) -> Option<(ObjRef, Vec<u8>)> {
+/// The program of a font of the document, when it embeds a TrueType one that maps characters to
+/// glyphs itself: it can have glyphs its font has no codes for.
+pub fn program_in_file(doc: &Document, font: &Dict) -> Option<ProgramInFile> {
     let descendant = font.get(b"DescendantFonts").and_then(|d| doc.resolve(d).as_array().and_then(|a| a.first().and_then(|f| doc.dict(f))));
-    let descriptor = descendant.as_ref().unwrap_or(font).reference(b"FontDescriptor")?;
-    let described = doc.dict(&Object::Ref(descriptor))?;
-    let bytes = match doc.resolve(described.get(b"FontFile2")?).as_ref() {
+    let descriptor = descendant.as_ref().unwrap_or(font).get(b"FontDescriptor")?.clone();
+    let stream = doc.dict(&descriptor)?.reference(b"FontFile2")?;
+    let bytes = match doc.resolve(&Object::Ref(stream)).as_ref() {
         Object::Stream(s) => s.decoded_within(16 << 20).ok()?,
         _ => return None,
     };
     let usable = FontRef::new(&bytes).is_ok_and(|f| f.glyf().is_ok() && f.hmtx().is_ok() && f.charmap().mappings().next().is_some());
-    usable.then_some((descriptor, bytes))
+    usable.then_some(ProgramInFile { stream, descriptor, bytes })
 }
 
 /// Whether a TrueType `program` maps `ch` to a glyph it has an outline for: a subsetter leaves the

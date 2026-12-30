@@ -231,8 +231,10 @@ fn redraw(stand: &Stand, pieces: &[Piece], now: Move, fresh: bool, follows: bool
     let mut rise = 0.0;
     let mut text: Vec<Object> = Vec::new();
     let flush = |text: &mut Vec<Object>, out: &mut Vec<Op>| {
-        if !text.is_empty() {
-            out.push(Op::new("TJ", vec![Object::Array(std::mem::take(text))]));
+        match std::mem::take(text) {
+            text if text.is_empty() => {}
+            text if matches!(text.as_slice(), [Object::String(_)]) => out.push(Op::new("Tj", text)),
+            text => out.push(Op::new("TJ", vec![Object::Array(text)])),
         }
     };
     for piece in pieces {
@@ -414,16 +416,16 @@ mod tests {
         let split = apply("BT 72 700 Td (abc) Tj (z) Tj ET", |at, c| {
             c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a'), piece(12.0, 0.0, b'b'), piece(0.0, -14.0, b'c')]);
         });
-        assert_eq!(split, "BT 72 700 Td [(a) -200 (b)] TJ 0 -14 Td [(c)] TJ 0 14 Td [-3000] TJ (z) Tj ET");
+        assert_eq!(split, "BT 72 700 Td [(a) -200 (b)] TJ 0 -14 Td (c) Tj 0 14 Td [-3000] TJ (z) Tj ET");
         // Nothing relies on the pen after the last text of a line.
         let last = apply("BT 72 700 Td (abc) Tj ET", |at, c| drop(c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a')])));
-        assert_eq!(last, "BT 72 700 Td [(a)] TJ ET");
+        assert_eq!(last, "BT 72 700 Td (a) Tj ET");
     }
 
     #[test]
     fn a_letter_of_another_font_leaves_the_font_as_it_was() {
         let other = Piece { font: Some("PCCut0".into()), code: vec![0, 1], advance: 7.0, ..piece(10.0, 0.0, 0) };
         let out = apply("BT /F1 10 Tf 72 700 Td (ab) Tj ET", |at, c| drop(c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a'), other, piece(17.0, 0.0, b'b')])));
-        assert_eq!(out, "BT /F1 10 Tf 72 700 Td [(a)] TJ /PCCut0 10 Tf [<0001>] TJ /F1 10 Tf [(b)] TJ ET");
+        assert_eq!(out, "BT /F1 10 Tf 72 700 Td (a) Tj /PCCut0 10 Tf <0001> Tj /F1 10 Tf (b) Tj ET");
     }
 }

@@ -2044,21 +2044,6 @@ fn assign_subset_space_fonts(row: &mut [(char, usize, String)], metrics: &std::c
     underline_style
 }
 
-/// Operator index of the paragraph's first text object, and of the next line's text object
-/// when one follows.
-fn paragraph_span(block: &TextBlock, lines: &[TextLine]) -> Option<(usize, Option<usize>)> {
-    let belongs: std::collections::HashSet<usize> = block.lines.iter().copied().collect();
-    let start = block.lines.iter().filter_map(|i| lines.get(*i)).map(|line| line.origin.bt_op).min()?;
-    let end =
-        block.lines.iter().filter_map(|i| lines.get(*i)).flat_map(|line| line.ops.iter().copied().chain(std::iter::once(line.origin.bt_op))).max()?;
-    let next = lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !belongs.contains(index))
-        .filter_map(|(_, line)| (line.origin.bt_op > end).then_some(line.origin.bt_op))
-        .min();
-    Some((start, next))
-}
 
 /// The scope shared by every line of the paragraph, when each one is in the same marked region.
 fn shared_scope(block: &TextBlock, lines: &[TextLine]) -> Option<usize> {
@@ -2070,8 +2055,8 @@ fn shared_scope(block: &TextBlock, lines: &[TextLine]) -> Option<usize> {
 /// The operators an extra `/P` marker goes around: it opens before the first one and closes after
 /// the last.
 ///
-/// The marker is omitted when the paragraph is already one marked region and the next line is
-/// in a different one. Otherwise it holds the paragraph's text objects whole, so `BT` and `ET`
+/// The marker is omitted when the paragraph already is a marked region of its own. Otherwise it
+/// holds the paragraph's text objects whole, so `BT` and `ET`
 /// stay matched and a kept source row is inside it. Text of another paragraph in the same text
 /// object would be taken in as well: the marker then sits inside the object, around the
 /// paragraph's own rows.
@@ -2079,17 +2064,14 @@ fn shared_scope(block: &TextBlock, lines: &[TextLine]) -> Option<usize> {
 /// Either way it has to nest with the marked content that is there (see [`nested_range`]). It is
 /// omitted when it can't, or when it would hold another paragraph's text: the rows are then
 /// grouped by their geometry, as they were before the edit.
-fn paragraph_marker(block: &TextBlock, lines: &[TextLine], ops: &[Op]) -> Option<std::ops::Range<usize>> {
-    let (start, next) = paragraph_span(block, lines)?;
-    if let Some(region) = shared_scope(block, lines)
-        && let Some(at) = next
-    {
-        let next_scope = lines.iter().find(|line| line.origin.bt_op == at).map(|line| line.scope);
-        if next_scope != Some(Some(region)) {
-            return None;
-        }
-    }
+pub(crate) fn paragraph_marker(block: &TextBlock, lines: &[TextLine], ops: &[Op]) -> Option<std::ops::Range<usize>> {
+    let start = block.lines.iter().filter_map(|i| lines.get(*i)).map(|line| line.origin.bt_op).min()?;
     let belongs: std::collections::HashSet<usize> = block.lines.iter().copied().collect();
+    if let Some(region) = shared_scope(block, lines)
+        && !lines.iter().enumerate().any(|(index, line)| line.scope == Some(region) && !belongs.contains(&index))
+    {
+        return None;
+    }
     let others = |range: &std::ops::Range<usize>| {
         lines.iter().enumerate().any(|(index, line)| !belongs.contains(&index) && line.ops.iter().any(|op| range.contains(op)))
     };
@@ -2371,7 +2353,7 @@ fn push_row_break_marker(block_ops: &mut Vec<Op>, row_soft: &[bool], row_gap: &[
 /// marker around that range of operators. Its close is appended past the stream's last operator
 /// when the range ends there, since `splice`'s callback never visits `ops.len()`. A dropped
 /// operator `i` leaves `left_behind(i, keep)` in its place: its line move, spacing and advance.
-fn splice_with_marker(
+pub(crate) fn splice_with_marker(
     pieces: &Pieces,
     ops: &[Op],
     marker: Option<std::ops::Range<usize>>,
@@ -2413,7 +2395,7 @@ fn splice_with_marker(
 
 /// The source run each part of the draft is styled from: the ones given, which must cover the draft
 /// in order, on character boundaries, from the block's runs, or else the edit's own.
-fn draft_sources(block: &TextBlock, draft: &str, style: &BlockStyle) -> Result<Vec<(std::ops::Range<usize>, usize)>, EditError> {
+pub(crate) fn draft_sources(block: &TextBlock, draft: &str, style: &BlockStyle) -> Result<Vec<(std::ops::Range<usize>, usize)>, EditError> {
     if style.sources.is_empty() {
         return Ok(block.edited_spans(draft));
     }
