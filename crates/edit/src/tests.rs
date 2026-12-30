@@ -11605,7 +11605,7 @@ fn explicit_editor_rows_survive_single_run_edit_and_reopen() {
     let blocks = text::text_blocks(&reopen(&doc), 0).unwrap();
     assert_eq!(blocks[0].editor_text, text);
     assert_eq!(blocks[0].rows.len(), 3);
-    assert_eq!(Some(blocks[0].rect), layout.draft_rect);
+    assert_same_box(layout.draft_rect.unwrap(), blocks[0].rect);
 }
 
 #[test]
@@ -13556,7 +13556,7 @@ fn turned_single_row_wraps_at_the_page_margin() {
     let blocks = text::text_blocks(&reopened, 0).unwrap();
     assert_eq!(blocks.len(), 1, "wrapped turned rows stay one paragraph: {blocks:?}");
     assert_eq!(blocks[0].text, draft);
-    assert_eq!(layout.draft_rect, Some(blocks[0].rect));
+    assert_same_box(layout.draft_rect.unwrap(), blocks[0].rect);
 
     // Reading downwards (90° CW) from y = 200: bottom margin is at y = 36.
     let mut doc = text_page("BT /F1 12 Tf 0 -1 1 0 300 200 Tm (A single turned row) Tj ET");
@@ -13970,6 +13970,56 @@ fn a_subset_program_draws_only_new_characters_it_has_and_the_error_names_the_cha
     assert_eq!(page_content_bytes(&doc, 0), before);
 }
 
+/// The same box, but for how numbers are rounded when they are written.
+fn assert_same_box(a: [f64; 4], b: [f64; 4]) {
+    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4), "{a:?} is not {b:?}");
+}
+
+/// Checks that the draft `text` of paragraph `block` shows what applying it draws: the same rows, every letter where the
+/// saved page has it and in the font it has there, and the box around them. Returns the layout and the saved page.
+fn assert_draft_is_drawn(doc: &Document, block: usize, text: &str) -> (text::TextEditLayout, Document) {
+    let layout = text::text_edit_layout(doc, 0, block, text, &text::BlockStyle::default()).unwrap();
+    let letters = layout.letters.as_ref().expect("edited in place");
+    let mut applied = doc.clone();
+    text::rewrite_block(&mut applied, 0, block, Some(text), &text::BlockStyle::default()).unwrap();
+    let saved = reopen(&applied);
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let blocks = text::text_blocks(&saved, 0).unwrap();
+    let after = blocks.iter().position(|b| words(&b.text) == words(text)).unwrap_or_else(|| panic!("{text:?} is not in {blocks:?}"));
+
+    let chars: Vec<char> = text.chars().collect();
+    let part = |range: &std::ops::Range<usize>| chars[range.clone()].iter().collect::<String>();
+    let rows: Vec<String> = letters.rows.iter().map(|row| words(&part(&row.chars))).collect();
+    assert_eq!(rows, blocks[after].editor_text.lines().map(words).collect::<Vec<_>>(), "{text:?}: the rows");
+    assert_eq!(letters.rows.iter().map(|row| row.chars.len()).sum::<usize>(), chars.len(), "every character is in a row");
+
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let drawn = text::drawn(&saved, 0, after);
+    let pieces = letters.rows.iter().flat_map(|row| letters.pieces[row.pieces.clone()].iter().map(move |piece| (row, piece)));
+    let pieces: Vec<_> = pieces.filter(|(_, piece)| !piece.blank).collect();
+    assert_eq!(pieces.len(), drawn.len(), "{text:?}: {drawn:?}");
+    for ((row, piece), (shown, [start, end, across], font)) in pieces.iter().zip(&drawn) {
+        assert_eq!(&part(&piece.chars), shown, "{text:?}");
+        let at = near(piece.start, *start) && near(piece.start + piece.width, *end) && near(row.baseline + piece.raised, *across);
+        assert!(at, "{text:?}: {shown:?} is drawn from {start} to {end} at {across}, not {piece:?} on {}", row.baseline);
+        match &piece.font {
+            text::DraftFont::Page(name) => assert_eq!(name, font, "{text:?}: {shown:?}"),
+            // A complete font stands for the cut of it in the file, for a font the file doesn't have, and shapes words.
+            text::DraftFont::Face(face) => {
+                let own = ["F1", "F2", "F3", "F4"].contains(&font.as_str()) && page_font_programs(&saved)[0].1.is_some();
+                assert!(!own || !shown.is_ascii(), "{text:?}: {shown:?} is in {font}");
+                assert!(pdfcraft_fonts::embedding::covers(letters.faces[*face].bytes(), shown), "{shown:?} in {:?}", letters.faces[*face]);
+            }
+        }
+    }
+    let lines = text::text_lines(&saved, 0).unwrap();
+    let ink = |l: &text::TextLine| [l.rect[0], l.rect[1], l.ink.iter().map(|i| i[2]).fold(f64::NEG_INFINITY, f64::max), l.rect[3]];
+    let around = blocks[after].lines.iter().map(|i| ink(&lines[*i])).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    let (shown, around) = (layout.draft_rect.unwrap(), around.unwrap());
+    assert!(shown.iter().zip(around).all(|(a, b)| near(*a, b)), "{text:?}: the box is {around:?}, not {shown:?}");
+    (layout, saved)
+}
+
 #[test]
 fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
     let content = "BT /F1 12 Tf 14 TL 72 700 Td (A first paragraph of words) Tj T* (with a second row) Tj ET \
@@ -13978,25 +14028,109 @@ fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
     let block = text::text_blocks(&doc, 0).unwrap().into_iter().position(|b| b.text.starts_with("A first")).unwrap();
     let source = text::text_blocks(&doc, 0).unwrap()[block].clone();
     for draft in [
+        source.editor_text.clone(),
         source.editor_text.replacen("words", "many more words than before", 1),
         source.editor_text.replacen(" of words", "", 1),
+        source.editor_text.replacen("second row", "sécond row", 1),
         format!("{}\nand a third row", source.editor_text),
     ] {
-        let layout = text::text_edit_layout(&doc, 0, block, &draft, &text::BlockStyle::default()).unwrap();
-        // Apply the same edit and measure every run that isn't one of the page's other runs.
-        let mut applied = doc.clone();
-        text::rewrite_block(&mut applied, 0, block, Some(&draft), &text::BlockStyle::default()).unwrap();
-        let others: Vec<_> =
-            text::text_lines(&doc, 0).unwrap().into_iter().enumerate().filter(|(i, _)| !source.lines.contains(i)).map(|(_, l)| l.rect).collect();
-        let drawn = text::text_lines(&applied, 0)
-            .unwrap()
-            .into_iter()
-            .map(|l| l.rect)
-            .filter(|r| !others.contains(r))
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
-        assert_eq!(layout.draft_rect, drawn, "{draft:?}");
+        let (layout, _) = assert_draft_is_drawn(&doc, block, &draft);
         assert_eq!(layout.source_rect, source.rect);
+        assert_eq!(layout.letters.unwrap().beneath, 0, "nothing else moves");
     }
+    // Rows as they are typed: a break at the end starts one that the page doesn't get.
+    let letters = text::text_edit_layout(&doc, 0, block, &format!("{}\n", source.editor_text), &Default::default()).unwrap().letters.unwrap();
+    let [_, second, last] = &letters.rows[..] else { panic!("{:?}", letters.rows) };
+    assert!(second.broken && last.chars.is_empty() && last.baseline < second.baseline - 14.0 + 0.01, "{:?}", letters.rows);
+    let letters = text::text_edit_layout(&doc, 0, block, "", &Default::default()).unwrap().letters.unwrap();
+    assert_eq!((letters.rows.len(), letters.rows[0].baseline, letters.rows[0].start), (1, 700.0, 72.0), "the caret of an empty paragraph");
+}
+
+/// The rows of justified text end at the edge in the draft as on the page, whatever is typed.
+#[test]
+fn a_draft_of_a_justified_paragraph_is_drawn_as_it_shows() {
+    let wide = |row: &str| {
+        let line = text::text_lines(&text_page(&format!("BT /F1 10 Tf 72 700 Td ({row}) Tj ET")), 0).unwrap().remove(0);
+        line.rect[2] - line.rect[0]
+    };
+    let row = |row: &str| {
+        let words: Vec<&str> = row.split(' ').collect();
+        let gap = (160.0 - wide(row)) / (words.len() - 1) as f64;
+        format!("[({})] TJ 0 -12 Td", words.join(&format!(") {} ( ", -gap * 100.0)))
+    };
+    let rows = ["The quick brown fox jumps over", "the lazy dog and runs far away", "to the end of the long road"].map(row).join(" ");
+    let doc = text_page(&format!("BT /F1 10 Tf 72 700 Td {rows} (by the sea.) Tj ET BT /F1 10 Tf 72 630 Td (Below it) Tj ET"));
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    assert_eq!(source.lines().count(), 4, "{source:?}");
+    for (from, to) in [("quick", "quack"), ("lazy ", ""), ("fox", "fox and hare and"), ("sea.", "sea. The sea was calm and the road was long that day.")] {
+        let (layout, _) = assert_draft_is_drawn(&doc, 0, &source.replacen(from, to, 1));
+        let rows = layout.letters.unwrap().rows;
+        assert!(rows.iter().rev().skip(1).all(|row| (row.end - 232.0).abs() < 0.1), "{to:?}: the rows end at 232: {rows:?}");
+        assert!(rows.last().unwrap().end < 230.0, "but the last: {rows:?}");
+    }
+}
+
+/// Text typed into a cell of a table wraps inside it; the cell beside it stays, and what is below moves in the page beneath
+/// the draft as on the saved page.
+#[test]
+fn a_draft_of_a_table_cell_and_the_page_beneath_it_are_drawn_as_they_show() {
+    let rules = "0.5 w 72 680 100 24 re S 172 680 100 24 re S 72 656 100 24 re S 172 656 100 24 re S";
+    let doc = text_page(&format!(
+        "{rules} BT /F1 10 Tf 76 688 Td (Paper) Tj 100 0 Td (12 boxes) Tj -100 -24 Td (Ink) Tj 100 0 Td (3 jars) Tj ET BT /F1 10 Tf 72 630 Td (After the table) Tj ET"
+    ));
+    let find = |doc: &Document, text: &str| text::text_blocks(doc, 0).unwrap().iter().position(|b| b.text == text).unwrap();
+    let paper = find(&doc, "Paper");
+    let (small, _) = assert_draft_is_drawn(&doc, paper, "Papers");
+    assert_eq!((small.letters.as_ref().unwrap().pushed, small.letters.unwrap().beneath), (0.0, 0));
+    let typed = "Paper for the new printer in the hall";
+    let (layout, saved) = assert_draft_is_drawn(&doc, paper, typed);
+    let letters = layout.letters.unwrap();
+    assert!(letters.rows.len() > 1 && letters.rows.iter().all(|row| row.end < 172.0), "inside the cell: {:?}", letters.rows);
+    assert!(letters.pushed > 5.0 && letters.beneath != 0, "{} {}", letters.pushed, letters.beneath);
+
+    let mut beneath = doc.clone();
+    text::show_beneath(&mut beneath, 0, paper, typed).unwrap();
+    let beneath = reopen(&beneath);
+    let others = |doc: &Document, own: &str| -> Vec<(String, [i64; 2])> {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let place = |l: &text::TextLine| l.baseline().map(|v| (v * 100.0).round() as i64);
+        let own: Vec<usize> = text::text_blocks(doc, 0).unwrap().iter().filter(|b| b.text == own).flat_map(|b| b.lines.clone()).collect();
+        lines.iter().enumerate().filter(|(i, l)| !own.contains(i) && !l.text.trim().is_empty()).map(|(_, l)| (l.text.trim().to_owned(), place(l))).collect()
+    };
+    assert_eq!(others(&beneath, typed), others(&saved, typed), "all but the text, where the saved page has it");
+    assert_eq!(others(&beneath, "").len(), 4, "the text itself is not there: {:?}", others(&beneath, ""));
+    let boxes = |doc: &Document| page_content(doc).split_whitespace().collect::<Vec<_>>().windows(5).filter(|w| w[4] == "re").map(|w| w.join(" ")).collect::<Vec<_>>();
+    assert_eq!(boxes(&beneath), boxes(&saved), "the cells are as tall as on the saved page");
+    assert_ne!(boxes(&saved), boxes(&doc));
+
+    // With no room left on the page the draft says so, and is refused.
+    let full = "Paper for the new printer in the hall ".repeat(60);
+    assert!(text::text_edit_layout(&doc, 0, paper, full.trim(), &Default::default()).unwrap().letters.unwrap().no_room);
+    assert!(text::rewrite_block(&mut doc.clone(), 0, paper, Some(full.trim()), &Default::default()).is_err());
+}
+
+/// Letters the file lacks show in the font the page gets them from, and a Hindi word is shaped as a whole.
+#[test]
+fn a_draft_shows_letters_from_other_fonts_and_hindi_words_as_they_are_drawn() {
+    let doc = text::subset_page("ABCDEF+ArialMT", "Total for the north\nand the south");
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    let (layout, _) = assert_draft_is_drawn(&doc, 0, &source.replacen("north", "quick north", 1));
+    let letters = layout.letters.unwrap();
+    let font = |ch: usize| letters.pieces.iter().find(|p| p.chars.contains(&ch)).unwrap().font.clone();
+    assert_eq!(font(0), text::DraftFont::Page("F1".into()));
+    let text::DraftFont::Face(face) = font("Total for the ".len()) else { panic!("the q is not in the file: {:?}", letters.pieces) };
+    assert_eq!(pdfcraft_fonts::embedding::names(letters.faces[face].bytes()).unwrap().0, "Liberation Sans");
+
+    // कम दाम यह नया / का काम
+    let doc = shaped_indic_page("Mangal", "BT /F1 12 Tf 72 700 Td (FI MEI D NDE) Tj 0 -16 Td (FE FEI) Tj ET");
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    let typed = source.replacen("\u{0926}\u{093e}\u{092e}", "\u{0915}\u{093f}\u{0924}\u{093e}\u{092c} \u{0915}\u{094d}\u{0937}\u{092e}\u{093e}", 1);
+    assert_ne!(typed, source);
+    let (layout, _) = assert_draft_is_drawn(&doc, 0, &typed);
+    let letters = layout.letters.unwrap();
+    let words = typed.split_whitespace().count();
+    assert_eq!(letters.pieces.iter().filter(|p| !p.blank).count(), words, "a word is one piece: {:?}", letters.pieces);
+    assert!(letters.pieces.iter().filter(|p| !p.blank).all(|p| matches!(p.font, text::DraftFont::Face(_))), "shaped by a complete font");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! What a page draws besides text, measured along and across the lines of one paragraph.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::super::interp::to_frame;
 use super::super::{Dict, Document, HashMap, HashSet, Matrix, Object, Op};
@@ -50,7 +50,7 @@ pub(super) struct Shape {
     /// Half the width of its line, in points.
     pub(super) half: f64,
     /// The clips it is drawn in, indexes into [`Scene::shapes`].
-    pub(super) under: Rc<Vec<usize>>,
+    pub(super) under: Arc<Vec<usize>>,
 }
 
 impl Shape {
@@ -72,7 +72,7 @@ pub(super) struct Picture {
     pub(super) op: usize,
     pub(super) ctm: Matrix,
     pub(super) bounds: Box4,
-    pub(super) under: Rc<Vec<usize>>,
+    pub(super) under: Arc<Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -80,7 +80,7 @@ pub(super) struct Scene {
     pub(super) shapes: Vec<Shape>,
     pub(super) pictures: Vec<Picture>,
     /// For each operator that shows text: the clips (indexes into [`Scene::shapes`]) it is drawn in.
-    pub(super) clips: HashMap<usize, Rc<Vec<usize>>>,
+    pub(super) clips: HashMap<usize, Arc<Vec<usize>>>,
     /// The operators that show running headers and footers.
     pub(super) running: HashSet<usize>,
 }
@@ -116,7 +116,7 @@ impl Scene {
         let objects = super::super::resource_dict(doc, resources, b"XObject", &mut held).unwrap_or(&none);
         let mut held_states = None;
         let states = super::super::resource_dict(doc, resources, b"ExtGState", &mut held_states).unwrap_or(&none);
-        let mut now: (Matrix, f64, Rc<Vec<usize>>) = (Matrix::IDENTITY, 1.0, Rc::default());
+        let mut now: (Matrix, f64, Arc<Vec<usize>>) = (Matrix::IDENTITY, 1.0, Arc::default());
         let mut saved = Vec::new();
         let mut path = Path::default();
         // For each open marked-content sequence, whether it is a running header or footer.
@@ -190,7 +190,7 @@ impl Scene {
                         under: now.2.clone(),
                     };
                     if shape.clips {
-                        Rc::make_mut(&mut now.2).push(scene.shapes.len());
+                        Arc::make_mut(&mut now.2).push(scene.shapes.len());
                     }
                     scene.shapes.push(shape);
                 }

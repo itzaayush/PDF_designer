@@ -102,20 +102,23 @@ impl Follow<'_> {
         Some(rows.into_iter().map(|(n, (a, b))| [a + before, b + after, across(n)]).collect())
     }
 
+    /// The shapes `own` whose text is elsewhere now, each with the stretches it covers.
+    pub(super) fn moved(&self, own: &[(usize, usize)]) -> Vec<(usize, Vec<[f64; 3]>)> {
+        let moved = |(s, row): &(usize, usize)| {
+            let [from, _, to, _] = self.around.scene.shapes.get(*s)?.bounds;
+            let rows = self.stretch(*row, from, to)?;
+            let stays = matches!(rows.as_slice(), [[a, b, across]] if (a - from).abs() < 0.01 && (b - to).abs() < 0.01 && across.abs() < 0.01);
+            (!stays).then_some((*s, rows))
+        };
+        own.iter().filter_map(moved).collect()
+    }
+
     /// Redraws the underlines and highlights of the paragraph's text where that text is now.
     pub(super) fn shapes(&self, own: &[(usize, usize)], ops: &[Op], changes: &mut Changes) -> Option<()> {
         let dir = self.around.par.dir;
-        for (s, row) in own {
-            let shape = self.around.scene.shapes.get(*s)?;
+        for (s, rows) in self.moved(own) {
+            let shape = self.around.scene.shapes.get(s)?;
             let [from, _, to, _] = shape.bounds;
-            let Some(rows) = self.stretch(*row, from, to) else { continue };
-            if let [only] = rows.as_slice()
-                && (only[0] - from).abs() < 0.01
-                && (only[1] - to).abs() < 0.01
-                && only[2].abs() < 0.01
-            {
-                continue;
-            }
             let back = shape.ctm.invert()?;
             let mut out = Vec::new();
             for [start, end, across] in rows {

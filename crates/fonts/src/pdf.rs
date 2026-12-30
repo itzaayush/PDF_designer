@@ -199,6 +199,12 @@ fn legacy_indic_font(base_font: &str) -> bool {
         || ["aps-", "dv-"].iter().any(|p| name.starts_with(p))
 }
 
+/// How far up and down text of a font reaches that claims `ascent` and `descent`, in ems: fonts often claim 0, or
+/// more than any letter takes.
+pub(crate) fn text_heights(ascent: f64, descent: f64) -> (f64, f64) {
+    (if ascent > 0.3 { ascent.min(1.5) } else { 0.9 }, if descent < -0.05 { descent.max(-0.6) } else { -0.25 })
+}
+
 /// A source PDF's sfnt program for an in-memory editor. Never a bundled font or an export
 /// fallback. Type 1/Type 3 programs cannot be consumed by an sfnt text renderer.
 pub fn embedded_sfnt(doc: &Document, font: &Dict) -> Option<Vec<u8>> {
@@ -1403,13 +1409,12 @@ impl Metrics {
             // they are in glyph space and go through its font matrix, while a descriptor's
             // /Ascent and /Descent are optional for Type 3 (Table 120) and read here as 1000-unit
             // values, whatever the matrix.
+            let (up, down) = text_heights(ascent.unwrap_or(0.0) / 1000.0, descent.unwrap_or(0.0) / 1000.0);
             if (ascent.is_some() && !type3_measured) || subtype != b"Type3" {
-                let a = ascent.unwrap_or(0.0) / 1000.0;
-                m.ascent = if a > 0.3 { a.min(1.5) } else { 0.9 };
+                m.ascent = up;
             }
             if (descent.is_some() && !type3_measured) || subtype != b"Type3" {
-                let de = descent.unwrap_or(0.0) / 1000.0;
-                m.descent = if de < -0.05 { de.max(-0.6) } else { -0.25 };
+                m.descent = down;
             }
         }
         m

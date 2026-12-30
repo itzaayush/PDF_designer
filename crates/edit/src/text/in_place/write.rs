@@ -101,6 +101,14 @@ fn places(op: &Op) -> bool {
     matches!(op.op.as_slice(), b"Td" | b"TD" | b"Tm" | b"T*")
 }
 
+/// Whether what operator `op` shows can go elsewhere or be written again, as [`patches`] does.
+pub(super) fn changeable(ops: &[Op], stands: &HashMap<usize, Stand>, op: usize) -> bool {
+    let Some(begin) = ops.get(..op).and_then(|before| before.iter().rposition(|op| op.is("BT"))) else { return false };
+    let end = ops.iter().skip(op).position(|op| op.is("ET")).map_or(ops.len(), |i| op + i);
+    let plain = ops.get(begin..end).is_some_and(|ops| !ops.iter().any(|op| op.is("q") || op.is("Q") || op.is("cm")));
+    plain && stands.get(&op).is_some_and(|s| s.pen().is_some() && s.inward((0.0, 0.0)).is_some())
+}
+
 /// The operators written instead of each changed one, or `None` when the page draws its text in a way this
 /// can't change.
 pub(super) fn patches(ops: &[Op], stands: &HashMap<usize, Stand>, changes: Changes) -> Option<HashMap<usize, Vec<Op>>> {

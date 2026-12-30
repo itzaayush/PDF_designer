@@ -95,6 +95,8 @@ pub(super) struct Placed {
 /// A row after the edit.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct NewRow {
+    /// Its pieces of the text, the break it ends in included. The rows' together are all there are.
+    pub(super) items: Range<usize>,
     pub(super) across: f64,
     /// Its text from the first to the last glyph that isn't a space.
     pub(super) start: f64,
@@ -192,9 +194,10 @@ impl Flow<'_> {
                 && let Some(next) = self.unchanged(r)
                 && !self.pulls(r, next)
             {
-                self.follow(r, out.rows.len(), across, (wrapped, fresh), &mut out);
                 there = matches!(self.items.get(next), Some(Item::Hard { .. }));
-                (i, old, above, wrapped) = (next + usize::from(there), Some(r + 1), Some(r), !there);
+                let after = next + usize::from(there);
+                self.follow(r, i..after, across, (wrapped, fresh), &mut out);
+                (i, old, above, wrapped) = (after, Some(r + 1), Some(r), !there);
                 continue;
             }
             let (to, end, same) = self.end(i, old, wrapped);
@@ -282,9 +285,10 @@ impl Flow<'_> {
         self.width(new) <= room - CLOSE && b.end - a.start > room
     }
 
-    /// Places source row `r` as it was, at `across`.
-    fn follow(&self, r: usize, n: usize, across: f64, (wrapped, fresh): (bool, bool), out: &mut Layout) {
+    /// Places source row `r`, which `items` are, as it was, at `across`.
+    fn follow(&self, r: usize, items: Range<usize>, across: f64, (wrapped, fresh): (bool, bool), out: &mut Layout) {
         let Some(row) = self.par.rows.get(r) else { return };
+        let n = out.rows.len();
         for c in row.clusters.clone() {
             if let Some(cluster) = self.par.clusters.get(c)
                 && let Some(slot) = self.at.get(c).copied().flatten().and_then(|i| out.places.get_mut(i))
@@ -292,7 +296,7 @@ impl Flow<'_> {
                 *slot = Some(Placed { row: n, start: cluster.start });
             }
         }
-        out.rows.push(NewRow { across, start: row.start, end: row.end, source: Some(r), wrapped, fresh });
+        out.rows.push(NewRow { items, across, start: row.start, end: row.end, source: Some(r), wrapped, fresh });
     }
 
     /// The room for a row, given the source row it is and whether it continues the one above.
@@ -421,8 +425,9 @@ impl Flow<'_> {
             }
         }
         let start = start + indent;
+        let items = items.start..items.end + usize::from(matches!(end, End::Hard));
         let end = last.and_then(|i| Some(out.places.get(i).copied()??.start + self.ink_width(i))).unwrap_or(start);
-        out.rows.push(NewRow { across, start, end, source: None, wrapped, fresh });
+        out.rows.push(NewRow { items, across, start, end, source: None, wrapped, fresh });
     }
 
     /// From the start of item `i` to the start of the one after it, in the same row, which ends before item `end`.

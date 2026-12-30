@@ -27,6 +27,13 @@ pub(super) struct Shift {
     pub(super) taller: HashMap<usize, f64>,
 }
 
+impl Shift {
+    /// Whether anything goes anywhere: a paragraph can also grow into room it has.
+    pub(super) fn moves(&self) -> bool {
+        self.down > 0.0 && !(self.blocks.is_empty() && self.pictures.is_empty() && self.notes.is_empty() && self.shapes.is_empty() && self.taller.is_empty())
+    }
+}
+
 /// Things that move together.
 #[derive(Clone, Debug)]
 struct Unit {

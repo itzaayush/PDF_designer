@@ -1,6 +1,6 @@
 use super::fallback::is_type3_fallback;
 use super::rewrite::vertical_advance;
-use super::{Dict, Document, EditError, HashMap, Matrix, Metrics, Object, Op, Rc};
+use super::{Arc, Dict, Document, EditError, HashMap, Matrix, Metrics, Object, Op};
 
 /// Text and graphics state captured for rewriting.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +132,7 @@ pub(super) struct Paint {
     layers: Vec<Vec<u8>>,
     gs: Gs,
     /// The clipping paths in force; text in different clips (table cells) is never one paragraph.
-    shape: Rc<Shape>,
+    shape: Arc<Shape>,
 }
 
 /// One point of a clipping path: the byte of the operator that added it (`m`, `l`, `c`, `v`, `y`, `re`
@@ -403,7 +403,7 @@ pub(super) fn shows(r: [f64; 4], region: &Region) -> bool {
 pub(super) struct Ts {
     pub(super) ctm: Matrix,
     /// The shapes of the clipping paths in force, which keep text of different table cells apart.
-    pub(super) shape: Rc<Shape>,
+    pub(super) shape: Arc<Shape>,
     /// The clip in force, if any, as what it leaves visible: the intersection of every
     /// rectangular content-stream clip (`re` `W`/`W*` `n`, ISO 32000-2 §8.5.4) and every enclosing
     /// form's `/BBox` ([`super::lines`]), each in the shape its matrix gives it. `q`/`Q` save and
@@ -411,7 +411,7 @@ pub(super) struct Ts {
     pub(super) clip: Option<Clip>,
     /// The operators that set the current fill colour (`g`, `rg`, `k`, or `cs` + `sc`/`scn`).
     pub(super) fill: Vec<Op>,
-    pub(super) font: Option<(Vec<u8>, Rc<Metrics>)>,
+    pub(super) font: Option<(Vec<u8>, Arc<Metrics>)>,
     /// Which font object `font` is (see [`FontId`]).
     pub(super) font_id: Option<FontId>,
     /// The Japanese or Hebrew fallback face the font subsets, when the font is one (see [`is_type3_fallback`]).
@@ -430,7 +430,7 @@ pub(super) struct Ts {
     pub(super) vertical: Option<f64>,
     /// Why the font's writing mode couldn't be read (a broken or cyclic CMap). Its text is then
     /// listed as horizontal, but the lines in it are refused for editing.
-    pub(super) unreadable: Option<Rc<str>>,
+    pub(super) unreadable: Option<Arc<str>>,
     /// The operators that set the current stroke colour (`G`, `RG`, `K`, or `CS` + `SC`/`SCN`).
     pub(super) stroke: Vec<Op>,
     /// The line width a `w` or an ExtGState's `/LW` set (`None`: the initial 1.0).
@@ -712,7 +712,7 @@ pub(super) struct Carry {
     pub(super) layers: Vec<Option<Vec<u8>>>,
     /// Bytes of glyph text the rest of the page may still produce (see [`MAX_PAGE_TEXT`]).
     pub(super) text_left: usize,
-    pub(super) containers: Rc<super::containers::Containers>,
+    pub(super) containers: Arc<super::containers::Containers>,
     /// The operator indices of the `Do`s, from the page down, that draw these operators.
     pub(super) at: Vec<usize>,
     /// Whether the last run ended in a space read from a gap, with the next operator a `Tj` or
@@ -730,7 +730,7 @@ impl Carry {
         let ts = Ts {
             ctm: Matrix::IDENTITY,
             clip: None,
-            shape: Rc::default(),
+            shape: Arc::default(),
             fill: Vec::new(),
             font: None,
             font_id: None,
@@ -757,7 +757,7 @@ impl Carry {
             marked: Vec::new(),
             layers: Vec::new(),
             text_left: MAX_PAGE_TEXT,
-            containers: Rc::default(),
+            containers: Arc::default(),
             at: Vec::new(),
             gap_space: false,
         }
@@ -766,7 +766,7 @@ impl Carry {
 
 /// A font resource's metrics, fallback face and vertical advance (see [`Ts`]), read once per page.
 /// The advance is an error message when the font's writing mode can't be read.
-type CachedFont = (Rc<Metrics>, Option<String>, Result<Option<f64>, String>, FontId);
+type CachedFont = (Arc<Metrics>, Option<String>, Result<Option<f64>, String>, FontId);
 
 /// Which font a run is drawn in: its indirect object, or, for a font dictionary written inline, a
 /// hash of that dictionary as written, so every read of the page, and every scope that uses the
@@ -1297,7 +1297,7 @@ pub(super) fn interpret(
             b"W*" => shape_pending = Some(true),
             b"n" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => {
                 if let (Some(even_odd), Some(b)) = (shape_pending, path_box) {
-                    let shape = Rc::make_mut(&mut ts.shape);
+                    let shape = Arc::make_mut(&mut ts.shape);
                     shape.bounds = Some(shape.bounds.map_or(b, |c| [c[0].max(b[0]), c[1].max(b[1]), c[2].min(b[2]), c[3].min(b[3])]));
                     // A path already in force cannot change the clip, so setting it again keeps the shape.
                     let new_path = (even_odd, std::mem::take(&mut path_pts));
@@ -1346,7 +1346,7 @@ pub(super) fn interpret(
                         let vertical = dict.as_ref().map_or(Ok(None), |d| vertical_advance(doc, d).map_err(|e| e.to_string()));
                         let face = dict.filter(is_type3_fallback).map(|_| metrics.base_font.clone());
                         let id = font.map_or_else(|| FontId::inline(fonts_res.get(name)), FontId::Object);
-                        let built: CachedFont = (Rc::new(metrics), face, vertical, id);
+                        let built: CachedFont = (Arc::new(metrics), face, vertical, id);
                         if let Some(r) = font {
                             by_font.insert(r, built.clone());
                         }
@@ -1359,7 +1359,7 @@ pub(super) fn interpret(
                     // horizontal and record why, so editing its lines is refused (not the page).
                     match vertical {
                         Ok(v) => (ts.vertical, ts.unreadable) = (*v, None),
-                        Err(e) => (ts.vertical, ts.unreadable) = (None, Some(Rc::from(e.as_str()))),
+                        Err(e) => (ts.vertical, ts.unreadable) = (None, Some(Arc::from(e.as_str()))),
                     }
                 }
             }

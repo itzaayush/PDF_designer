@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use super::super::interp::{Carry, Pen, Shown, Ts, direction, interpret, to_frame};
+use super::super::letters::RunFont;
 use super::super::{Dict, Document, EditError, HashMap, Matrix, Object, Op, TextBlock, TextLine};
 
 /// A glyph as it is drawn.
@@ -32,6 +33,14 @@ pub(super) struct Show {
     pub(super) glyphs: Range<usize>,
     /// The `BDC` whose `/ActualText` says what it reads as.
     pub(super) span: Option<usize>,
+}
+
+impl Show {
+    pub(super) fn font(&self) -> Option<RunFont> {
+        let (name, m) = self.state.font.as_ref()?;
+        let base_font = m.stands_in_for.clone().unwrap_or_else(|| m.base_font.clone());
+        Some(RunFont { resource: String::from_utf8_lossy(name).into_owned(), base_font, bold: m.bold, italic: m.italic })
+    }
 }
 
 /// The least of the text that can stay or go on its own: a character and its glyph, a ligature,
