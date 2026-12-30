@@ -555,6 +555,7 @@ fn text_lines_in(
             l.runs.push((s.text.clone(), l.ink.len(), spaced, String::from_utf8_lossy(&s.font).into_owned()));
             l.ops.push(s.op);
             l.ops.extend(s.extra_ops.iter().copied());
+            l.tagged[1] = s.tagged;
             l.decodable &= s.decodable;
             l.actual_text |= s.actual_text;
             l.clips |= s.state.render_mode >= 4;
@@ -584,6 +585,7 @@ fn text_lines_in(
                 face: s.face.clone(),
                 stream: si,
                 scope: s.scope,
+                tagged: [s.tagged; 2],
                 paint: s.paint.clone(),
                 containers: s.containers.clone(),
                 logical_order: s.logical_order,
@@ -880,6 +882,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
         l.runs.push((s.text.clone(), l.ink.len(), spaced, String::from_utf8_lossy(&s.font).into_owned()));
         l.ops.push(s.op);
         l.ops.extend(s.extra_ops.iter().copied());
+        l.tagged[1] = s.tagged;
         l.decodable &= s.decodable;
         l.actual_text |= s.actual_text;
         l.clips |= s.state.render_mode >= 4;
@@ -908,6 +911,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             face: s.face.clone(),
             stream,
             scope: s.scope,
+            tagged: [s.tagged; 2],
             paint: s.paint.clone(),
             containers: s.containers.clone(),
             logical_order: s.logical_order,

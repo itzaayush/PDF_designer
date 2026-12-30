@@ -136,6 +136,8 @@ pub struct TextLine {
     origin: Origin,
     /// Explicit marked-content scope (when present); distinct scopes must not be guessed into one paragraph.
     scope: Option<usize>,
+    /// The tagged sequences (marked content with an `/MCID`) its first and its last run are drawn in.
+    tagged: [Option<usize>; 2],
     /// The layers and graphics state parameters it is drawn in; see [`Paint`].
     paint: Paint,
     containers: Vec<usize>,

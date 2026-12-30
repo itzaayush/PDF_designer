@@ -545,6 +545,8 @@ pub(super) struct Shown {
     pub(super) visual_order: bool,
     pub(super) decodable: bool,
     pub(super) scope: Option<usize>,
+    /// The tagged sequence it is drawn in: the operator that opened the innermost marked content with an `/MCID`.
+    pub(super) tagged: Option<usize>,
     pub(super) paint: Paint,
     pub(super) containers: Vec<usize>,
     pub(super) logical_order: bool,
@@ -807,6 +809,8 @@ type Invocation = (usize, Vec<u8>, Ts);
 #[derive(Default)]
 struct MarkedContent {
     regions: Vec<Option<usize>>,
+    /// The sequences with an `/MCID` around the text, innermost last. Read only along with `/ActualText`.
+    tagged: Vec<Option<usize>>,
     layers: Vec<Option<Vec<u8>>>,
     // The `/PCEdLine` sequences around the text (a replacement mixing fonts), innermost last.
     edited: Vec<Option<usize>>,
@@ -831,6 +835,8 @@ impl MarkedContent {
             Some(Object::Name(name)) => properties.get(name).and_then(|object| doc.dict(object)),
             other => other.and_then(Object::as_dict).cloned(),
         });
+        let tagged = list.as_ref().is_some_and(|dict| dict.contains(b"MCID"));
+        self.tagged.push(if tagged { Some(index) } else { self.tagged.last().copied().flatten() });
         let logical = list.as_ref().and_then(|dict| dict.get(b"ActualText")).and_then(|value| match value {
             Object::String(value) if value.bytes.len() <= 4_000_000 => Some(value.to_text()),
             _ => None,
@@ -841,6 +847,7 @@ impl MarkedContent {
 
     fn end(&mut self, index: usize, shown: &mut Vec<Shown>) {
         self.regions.pop();
+        self.tagged.pop();
         self.layers.pop();
         self.edited.pop();
         if let Some(Some((start, open, logical, marked))) = self.actual_text.pop() {
@@ -966,6 +973,9 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
     // TJ adjustments, summed as `tj_tracking` sums them.
     let mut after_glyph = false;
     let mut adjust = 0.0;
+    // How far the letters reach, and how far behind that the last glyph ends. A sign is put over or under its letter by
+    // a step back and a step forward again: a gap is what comes after the letter, not after the sign.
+    let (mut reach, mut behind) = (f64::NEG_INFINITY, 0.0);
     let mut may_draw_outline = false;
     for p in &pieces {
         match p {
@@ -980,15 +990,18 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
                     // A large gap inside TJ reads as a space, and so does `Tc` alone between two
                     // words of one string: letter-spaced small caps (TeX's `\textsc`, `[(As) 378
                     // (e) 378 (c)…] TJ` under a wide `Tc`) leave nothing else there.
-                    let (gap, tracked) = if after_glyph { (adjust + char_gap, tracking) } else { (adjust, edge_tracking) };
+                    let (gap, tracked) = if after_glyph { (adjust + char_gap - behind, tracking) } else { (adjust, edge_tracking) };
                     if !blank {
                         let wide = gap - tracked > word_gap;
                         push_gap_space(&mut text, wide);
-                        // Tracking and kerning keep a word together; a larger jump
+                        // Tracking and kerning keep a word together, and so does a step back into it; a larger jump
                         // ends it (whatever the sign of the size or `Tz`).
-                        if wide || gap < -word_gap {
+                        let into_word = vertical.is_none() && words.last().is_some_and(|(lo, hi)| (*lo..*hi).contains(&x_text));
+                        if wide || (gap < -word_gap && !into_word) {
                             in_word = false;
                         }
+                    } else {
+                        behind = 0.0;
                     }
                     after_glyph = true;
                     adjust = 0.0;
@@ -1027,6 +1040,9 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
                     }
                     if !blank {
                         let ink_end = x_text + m.width(code) * ts.size * ts.scale;
+                        // More than an em behind the letters is another place on the line, not a sign on one of them.
+                        reach = if ink_end + (ts.size * ts.scale).abs() < reach { ink_end } else { reach.max(ink_end) };
+                        behind = reach - ink_end;
                         // A negative font size or `Tz` runs the glyphs backwards:
                         // the word is the union of its glyphs, whichever way they go.
                         let (lo, hi) = (x_text.min(ink_end), x_text.max(ink_end));
@@ -1147,6 +1163,7 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
         visual_order: m.visual_order,
         decodable,
         scope: marked.regions.last().copied().flatten(),
+        tagged: marked.tagged.last().copied().flatten(),
         paint: Paint { layers: marked.layers.iter().flatten().cloned().collect(), gs: ts.gs.clone(), shape: ts.shape.clone() },
         containers: Vec::new(),
         logical_order: false,

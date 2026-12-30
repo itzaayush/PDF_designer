@@ -379,3 +379,81 @@ fn separates_a_heading_from_a_body_with_a_first_line_indent() {
 
     assert_eq!(blocks.first().map(|b| b.text.as_str()), Some("Public notice"));
 }
+
+/// Two paragraphs of two rows as Word writes them: each word a text object of its own, and a comma with the space behind it
+/// the next, set a hundredth of a point into the word before. In Courier, whose letters are 7.2 points wide.
+fn paragraphs_by_word(tagged: bool) -> String {
+    let words = |pieces: &[(f64, f64, &str)]| -> String {
+        let spacing = |text: &str| if text.starts_with(',') { 0.036 } else { 0.0 };
+        pieces.iter().map(|(x, y, text)| format!("BT /F2 12 Tf {} Tc 1 0 0 1 {x} {y} Tm ({text}) Tj ET ", spacing(text))).collect()
+    };
+    let first = words(&[(72.0, 700.0, "You should read it"), (201.59, 700.0, ", "), (216.07, 700.0, "because it is"), (72.0, 681.5, "written well.")]);
+    let second = words(&[(72.0, 655.0, "Your name"), (136.79, 655.0, ", "), (151.27, 655.0, "address and"), (72.0, 636.5, "signature.")]);
+    if tagged {
+        format!("/Span <</MCID 0/Lang (en-IN)>> BDC {first}EMC /Span <</MCID 1/Lang (en-IN)>> BDC {second}EMC")
+    } else {
+        first + &second
+    }
+}
+
+fn editor_texts(content: &str) -> Vec<String> {
+    text::text_blocks(&page(content, "Courier"), 0).unwrap().into_iter().map(|b| b.editor_text).collect()
+}
+
+/// A comma that touches the word before it goes on with the sentence, with its row and the rows below. The paragraph after
+/// it, little more than a row further down, is another tagged sequence and stays apart.
+#[test]
+fn joins_a_comma_drawn_as_a_text_object_of_its_own_to_its_sentence() {
+    let texts = editor_texts(&paragraphs_by_word(true));
+    assert_eq!(texts, ["You should read it, because it is\nwritten well.", "Your name, address and\nsignature."]);
+    let untagged = editor_texts(&paragraphs_by_word(false));
+    assert!(untagged[0].starts_with("You should read it, because it is\nwritten well."), "{untagged:?}");
+}
+
+/// Typing before that comma, behind it, and at the end of the first row goes on with the sentence: it stays one paragraph,
+/// and the next one keeps its distance when a row is added.
+#[test]
+fn typing_beside_a_comma_drawn_by_itself_flows_with_the_sentence() {
+    let more = " and then once more with all of its many notes";
+    for (old, new) in [(",", " now,"), (",", ", perhaps"), ("it is\n", "it is so\n"), (",", &format!("{more},")), ("it is\n", &format!("it is{more}\n"))] {
+        let mut doc = page(&paragraphs_by_word(true), "Courier");
+        let before = text::text_blocks(&doc, 0).unwrap();
+        let draft = before[0].editor_text.replacen(old, new, 1);
+        text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
+        let after = text::text_blocks(&reopen(&doc), 0).unwrap();
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(after.iter().map(|b| words(&b.editor_text)).collect::<Vec<_>>(), [words(&draft), words(&before[1].editor_text)]);
+        assert_eq!(after[0].rows.len(), if new.contains(more) { 3 } else { 2 }, "{:?}", after[0].editor_text);
+        let apart = |blocks: &[text::TextBlock]| blocks[0].rect[1] - blocks[1].rect[3];
+        assert!((apart(&after) - apart(&before)).abs() < 0.01, "{} {}", apart(&after), apart(&before));
+    }
+}
+
+/// A label moved until it touches another is a text of its own (#594), whether or not each has a tag. Two pieces of one
+/// tagged sequence are one text, though no mark joins them: Word draws a number and the letters behind it apart when their
+/// script differs.
+#[test]
+fn labels_that_touch_join_only_within_one_tagged_sequence() {
+    let label = |x: f64, text: &str| format!("q 1 0 0 1 {x} 0 cm BT /F2 12 Tf 1 0 0 1 0 700 Tm ({text}) Tj ET Q ");
+    let (left, right) = (label(72.0, "2024"), label(100.8, "main"));
+    assert_eq!(editor_texts(&format!("{left}{right}")), ["2024", "main"]);
+    assert_eq!(editor_texts(&format!("/P <</MCID 0>> BDC {left}EMC /P <</MCID 1>> BDC {right}EMC")), ["2024", "main"]);
+    assert_eq!(editor_texts(&format!("/Span <</MCID 0>> BDC {left}EMC /Span <</MCID 1>> BDC {right}EMC")), ["2024", "main"]);
+    assert_eq!(editor_texts(&format!("/Span <</MCID 0>> BDC {left}{right}EMC")), ["2024main"]);
+    // A file extension is no mark that ends a word.
+    assert_eq!(editor_texts(&format!("{left}{}", label(100.8, ".pdf"))), ["2024", ".pdf"]);
+}
+
+/// A sign is put on its letter by a step back, and a step forward again leads to the next letter: no gap, and one word. What
+/// opens a gap behind the letter still does, and so does one behind text drawn further back on the line.
+#[test]
+fn a_sign_put_on_its_letter_leaves_the_word_whole() {
+    let read = |array: &str| {
+        let line = text::text_lines(&page(&format!("BT /F2 12 Tf 72 700 Td [{array}] TJ ET"), "Courier"), 0).unwrap().remove(0);
+        (line.text, line.ink.len())
+    };
+    // Courier letters are 600 wide: the comma stands on the MK, and the p where the K ends.
+    assert_eq!(read("(MK) 900 (,) -300 (pa)"), ("MK,pa".to_owned(), 1));
+    assert_eq!(read("(MK) 900 (,) -600 (pa)"), ("MK, pa".to_owned(), 2));
+    assert_eq!(read("(right) 9000 (left) -600 (next)"), ("rightleft next".to_owned(), 3));
+}

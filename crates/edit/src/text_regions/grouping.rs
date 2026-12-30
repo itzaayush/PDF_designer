@@ -299,6 +299,13 @@ fn heading_over_body(above: &[usize], row: &[usize], next: Option<&Vec<usize>>, 
         && (leading - gap).abs() > scale * 0.08 + 0.5
 }
 
+/// Whether two pieces of a row that touch are one text, not two labels. Word draws every word as a text object of its own,
+/// and a comma behind it as the next: the tagged sequence around them says so, and without tags the comma does.
+fn one_text(prev: &TextLine, line: &TextLine) -> bool {
+    let ([_, before], [after, _]) = (prev.tagged, line.tagged);
+    (before.is_some() && before == after) || crate::linebreak::goes_on(&prev.text, &line.text)
+}
+
 fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -329,6 +336,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                 && (prev.origin.bt_op == line.origin.bt_op
                     || gap > prev.size.min(line.size) * 0.01
                     || !same_style(prev, line)
+                    || one_text(prev, line)
                     || prev.text.ends_with(char::is_whitespace)
                     || line.text.starts_with(char::is_whitespace))
         });
@@ -376,14 +384,17 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let above = block.rows.len().checked_sub(2).and_then(|i| block.rows.get(i));
             let above_first = above.and_then(|row| row.first()).and_then(|i| lines.get(*i));
             let own_leading = above_first.map(|line| (line.frame_origin().1 - prev.frame_origin().1).abs());
-            // A producer can write each body paragraph as a separate multi-line text object.
+            // A producer can write each body paragraph as a separate multi-line text object, or
+            // as a tagged sequence of its own, which this row then opens.
             // A little extra space at that boundary is significant even below the blank-line
             // threshold. Inside an object, the same step can be intentional paragraph spacing
             // applied to rows that the editor must still be able to restyle together.
+            let opens = first.tagged[0];
+            let own_sequence = opens.is_some() && !prev_row.iter().filter_map(|i| lines.get(*i)).any(|line| line.tagged.contains(&opens));
             if first.scope.is_none()
                 && first.origin.bt_op != prev.origin.bt_op
                 && let Some(above_first) = above_first
-                && above_first.origin.bt_op == prev.origin.bt_op
+                && (above_first.origin.bt_op == prev.origin.bt_op || (own_sequence && above_first.tagged[0] == prev.tagged[0]))
                 && let Some(lead) = own_leading.filter(|lead| *lead > tol * 0.8)
             {
                 if gap > lead * 1.15 {

@@ -125,6 +125,14 @@ fn no_end(c: char) -> bool {
     )
 }
 
+/// Whether text drawn right behind `before` goes on with it: `before` ends in an opening bracket or quote, or `after`
+/// opens with the marks that end a word or a sentence, by themselves (a comma and a space). No text of its own does.
+pub(crate) fn goes_on(before: &str, after: &str) -> bool {
+    let marks = after.chars().take_while(|c| no_start(*c) || matches!(c, '।' | '॥')).count();
+    let alone = (1..=3).contains(&marks) && after.chars().nth(marks).is_none_or(char::is_whitespace);
+    alone || before.chars().next_back().is_some_and(no_end)
+}
+
 /// Whether a row may end between `before` and `after` in Chinese or Japanese, neither of them a
 /// space. Thai needs the whole word ([`breaks`]).
 fn between(before: char, after: char) -> bool {
