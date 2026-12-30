@@ -114,7 +114,7 @@ pub fn services(clipboard: RecordingClipboard) -> AppServices {
 }
 
 fn app_info() -> AppInfo {
-    AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }
+    AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }
 }
 
 /// A host whose threads run its jobs and whose pickers answer Cancelled.

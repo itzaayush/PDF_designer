@@ -702,7 +702,7 @@ impl PageOverlays<'_> {
                     pdfcraft_render::Format3d::U3d => tl!("3D model (U3D)"),
                     pdfcraft_render::Format3d::Unknown => tl!("3D model"),
                 };
-                let notice = tl!("PdfCraft can't show 3D models yet");
+                let notice = tl!("PDFount can't show 3D models yet");
                 // Two centred lines, each elided to the visible part's width rather than cut.
                 let line = visible.shrink2(Vec2::new(4.0, 0.0));
                 let mid = line.center().y;

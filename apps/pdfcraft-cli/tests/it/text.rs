@@ -167,8 +167,8 @@ mod page_argument_tests {
         let bytes = fixture(3);
         std::fs::write(&path, &bytes).unwrap();
         let missing = dir.0.join("missing.pdf");
-        let bad_page = "pdfcraft-cli: bad --page: expected a positive page number";
-        let missing_page = "pdfcraft-cli: text: --page needs a value";
+        let bad_page = "pdfount-cli: bad --page: expected a positive page number";
+        let missing_page = "pdfount-cli: text: --page needs a value";
         let invalid = [
             (vec!["--page", "0"], bad_page),
             (vec!["--page", ""], bad_page),

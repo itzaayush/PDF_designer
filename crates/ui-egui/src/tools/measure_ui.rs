@@ -658,7 +658,7 @@ fn page_unit_of_kind(kind: UnitKind) -> Option<PageUnit> {
 fn listing_notices(ui: &mut egui::Ui, listing: &measure::Listing) {
     Notice::new(Tone::Neutral, crate::i18n::fmt(tl!("Saved measurements: {n}"), &[("n", &listing.measurements.len().to_string())])).show(ui);
     if listing.truncated {
-        Notice::new(Tone::Warn, tl!("PdfCraft reached its limit for reading measurements. Any later ones are not listed.")).show(ui);
+        Notice::new(Tone::Warn, tl!("PDFount reached its limit for reading measurements. Any later ones are not listed.")).show(ui);
     }
     if !listing.unsupported.is_empty() {
         let reasons: Vec<String> = listing
@@ -943,7 +943,7 @@ fn export_csv(app: &mut PdfCraftApp) {
             // Said once the file is written: a notice posted before the picker can be gone by the time it closes.
             let incomplete = listing.truncated.then(|| {
                 crate::i18n::fmt(
-                    tl!("Incomplete export: PdfCraft reached its limit for reading measurements. The file has {n}; any later ones are missing."),
+                    tl!("Incomplete export: PDFount reached its limit for reading measurements. The file has {n}; any later ones are missing."),
                     &[("n", &listing.measurements.len().to_string())],
                 )
             });

@@ -36,7 +36,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
     std::fs::create_dir(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let exe = root.join("pdfcraft");
-    let bin = env!("CARGO_BIN_EXE_pdfcraft");
+    let bin = env!("CARGO_BIN_EXE_pdfount");
     if std::fs::hard_link(bin, &exe).is_err() {
         std::fs::copy(bin, &exe).unwrap();
     }
@@ -74,7 +74,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
         }
     });
     let deadline = Instant::now() + Duration::from_secs(60);
-    let log = root.join("PdfCraftData/logs/pdfcraft.log");
+    let log = root.join("PDFountData/logs/pdfcraft.log");
     let mut listening = None;
     let mut socket = loop {
         listening = listening.or_else(|| address.try_recv().ok());
@@ -85,7 +85,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
         {
             break socket;
         }
-        assert!(app.0.try_wait().unwrap().is_none(), "PdfCraft exited during startup");
+        assert!(app.0.try_wait().unwrap().is_none(), "PDFount exited during startup");
         assert!(Instant::now() < deadline, "listening on {listening:?}; startup log: {:?}", std::fs::read_to_string(&log));
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -113,7 +113,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&reply).unwrap()["ok"], true);
     }
     while app.0.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "PdfCraft did not quit");
+        assert!(Instant::now() < deadline, "PDFount did not quit");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(app.0.wait().unwrap().success());

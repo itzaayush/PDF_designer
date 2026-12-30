@@ -119,7 +119,7 @@ impl AgentsPart {
                 self.draft.set(&key, &next);
                 changed = true;
             }
-            let hint = tl!("Agents reach the open window through pdfcraft-cli mcp, on the Control Port (0: any free port).");
+            let hint = tl!("Agents reach the open window through pdfount-cli mcp, on the Control Port (0: any free port).");
             craft::ui::display::Text::new(hint).shade(craft::ui::display::Shade::Muted).show(ui);
         }
         let page = craft::automation::ui::agents::AgentsPage::new(crate::agents::PAGE, &mut self.draft, &self.status);
@@ -217,7 +217,7 @@ mod agents_tests {
         let clipboard = craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::EventClipboard::new(|| 0, |_| Ok(0)));
         let watch = craft::platform::watch::FileWatch::new(wake.clone());
         let services = crate::AppServices::new(wake, clipboard, None, None, intake, watch);
-        let info = craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" };
+        let info = craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" };
         let mut app = PdfCraftApp::with_host(Arc::new(craft::host::Host::builder(info).build()), services);
         let saved = PrefsDraft::from_app(&app);
         let dock = app.dock.clone();
@@ -1122,7 +1122,7 @@ impl Prefs<'_> {
         {
             rows.push(RowSpec::new(
                 "general.reopen",
-                tl!("Reopen the files that were open when PdfCraft last closed"),
+                tl!("Reopen the files that were open when PDFount last closed"),
                 RowKind::Bool(d.reopen_last_session),
             ));
             rows.push(RowSpec::new(
@@ -1131,7 +1131,7 @@ impl Prefs<'_> {
                 RowKind::Bool(d.restore_last_view),
             ));
             rows.push(RowSpec::new("general.reload", tl!("Reload documents when their files change on disk"), RowKind::Bool(d.reload_changed_files)));
-            rows.push(RowSpec::new("general.updates", tl!("Check for updates when PdfCraft starts"), RowKind::Bool(d.update_check_at_start)));
+            rows.push(RowSpec::new("general.updates", tl!("Check for updates when PDFount starts"), RowKind::Bool(d.update_check_at_start)));
         }
         rows.push(RowSpec::new("general.secured_notice", tl!("Show a notice when a document is secured"), RowKind::Bool(d.show_secured_notice)));
         // Viewer chrome only: validation and the Signatures panel are the same either way (#4221).
@@ -1207,7 +1207,7 @@ impl Prefs<'_> {
             RowSpec::new("view.zoom", tl!("Custom zoom (%)"), RowKind::int((v.zoom * 100.0).round() as i64, 8..=6400)),
             RowSpec::new("view.always", tl!("Always use my default zoom and page layout"), RowKind::Bool(d.always_default_view)),
             RowSpec::new("view.text_links", tl!("Open web and email addresses written in the page text"), RowKind::Bool(d.text_links))
-                .help(tl!("Only web (http, https) and email addresses open, and PdfCraft asks first, as for other links.")),
+                .help(tl!("Only web (http, https) and email addresses open, and PDFount asks first, as for other links.")),
             RowSpec::new(
                 "view.selection_footer_percent",
                 tl!("Footer excluded from text selection (% of page height)"),

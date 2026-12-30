@@ -3792,7 +3792,7 @@ fn layer_page_filter_reports_document_wide_results() {
         layers: vec![crate::Layer { name: "Plan".into(), ..Default::default() }, crate::Layer { name: "Notes".into(), ..Default::default() }],
         ..doc()
     };
-    let notice = "PdfCraft ignores the getOCGs page filter and returns all document layers.";
+    let notice = "PDFount ignores the getOCGs page filter and returns all document layers.";
     // Each call runs on its own, so a notice is traced to the argument that made it.
     for (argument, filtered) in [("", false), ("null", false), ("undefined", false), ("-1", false), ("0", true)] {
         let script = format!("getOCGs({argument}).map(layer => layer.name).join('|')");

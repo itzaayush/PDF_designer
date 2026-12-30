@@ -932,7 +932,7 @@ mod tests {
             .build();
         let dest = std::env::temp_dir().join(format!("pdfcraft-standards-{}.pdf", std::process::id()));
         let jobs = Arc::new(craft::host::ManualJobs::new());
-        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(jobs.clone()).build();
+        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         let ctx = egui::Context::default();
         app.open_bytes(&ctx, "doc.pdf", None, pdf).unwrap();
@@ -953,7 +953,7 @@ mod tests {
     /// Both audit hosts must drop completed rows and measure the newly focused document once.
     fn completed_audit_follows_os_focus(from_optimizer: bool) {
         let jobs = Arc::new(craft::host::ManualJobs::new());
-        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(jobs.clone()).build();
+        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
@@ -1048,7 +1048,7 @@ mod tests {
         let queue = jobs.clone();
         let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
             PdfCraftApp::install_runtime(&cc.egui_ctx);
-            let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(queue).build();
+            let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(queue).build();
             let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
             app.set_option(&cc.egui_ctx, "language", "en").unwrap();
             app.open_bytes(&cc.egui_ctx, "notes.txt", None, b"hello".to_vec()).unwrap();
@@ -1081,7 +1081,7 @@ mod tests {
     #[test]
     fn cancelling_a_queued_optimization_stops_the_worker() {
         let jobs = Arc::new(craft::host::ManualJobs::new());
-        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(jobs.clone()).build();
+        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         let ctx = egui::Context::default();
         app.open_bytes(&ctx, "notes.txt", None, b"hello".to_vec()).unwrap();
@@ -1097,7 +1097,7 @@ mod tests {
     #[test]
     fn an_optimized_copy_has_the_text_box_still_being_typed() {
         let jobs = Arc::new(craft::host::ManualJobs::new());
-        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(jobs.clone()).build();
+        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         let ctx = egui::Context::default();
         app.open_bytes(&ctx, "notes.txt", None, b"hello".to_vec()).unwrap();
@@ -1162,7 +1162,7 @@ mod tests {
     fn an_optimized_copy_is_written_only_when_it_reopens_and_was_not_cancelled() {
         let dir = tempfile::tempdir().unwrap();
         let jobs = Arc::new(craft::host::ManualJobs::new());
-        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" }).jobs(jobs.clone()).build();
+        let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         let plain = pdfcraft_testkit::Pdf::new()
             .obj("<< /Type /Catalog /Pages 2 0 R >>")
@@ -1201,7 +1201,7 @@ mod tests {
         let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
             crate::PdfCraftApp::install_runtime(&cc.egui_ctx);
             {
-                let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" })
+                let host = craft::host::Host::builder(craft::host::AppInfo { id: "pdfcraft", name: "PDFount", version: "0" })
                     .jobs(host_jobs.clone())
                     .build();
                 let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));

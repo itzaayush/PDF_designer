@@ -548,7 +548,7 @@ pub(crate) fn template_object(ctx: &mut Context, name: &str) -> JsObject {
         .build()
 }
 
-const IGNORED_REUSE: &str = "PdfCraft ignores oXObject when spawning a template and cannot reuse page contents.";
+const IGNORED_REUSE: &str = "PDFount ignores oXObject when spawning a template and cannot reuse page contents.";
 
 /// Whether the named arguments `o` ask for a contents object to be reused, looked up without
 /// running script code. A plain data `oXObject` asks when it is not null or undefined, as the

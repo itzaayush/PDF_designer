@@ -107,7 +107,7 @@ impl Rig {
             crate::PdfCraftApp::install_runtime(&cc.egui_ctx);
             {
                 let (rx, intake) = parts.lock().expect("setup slot").take().expect("built once");
-                let host = Host::builder(AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" })
+                let host = Host::builder(AppInfo { id: "pdfcraft", name: "PDFount", version: "0" })
                     .jobs(host_jobs.clone())
                     .files(host_files.clone())
                     .build();

@@ -16,7 +16,7 @@ pub struct Layer {
     pub initial: bool,
 }
 
-const IGNORED_PAGE_FILTER: &str = "PdfCraft ignores the getOCGs page filter and returns all document layers.";
+const IGNORED_PAGE_FILTER: &str = "PDFount ignores the getOCGs page filter and returns all document layers.";
 
 /// `this.getOCGs(nPage)`: every layer of the document, whatever the page (which pages a layer
 /// is on isn't known here), or `null` when it has none.
