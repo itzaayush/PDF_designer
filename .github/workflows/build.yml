@@ -88,7 +88,15 @@ jobs:
         with:
           cache-on-failure: true
           key: ${{ matrix.name }}
-      - run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
+      # The run's page names the tests that failed; the log itself needs a GitHub sign-in.
+      - name: Run the tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast ${{ matrix.packages }} 2>&1 | tee tests.log && exit 0
+          failed=$(sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | head -n 300)
+          echo "::error title=Failing tests::${failed//$'\n'/%0A}"
+          exit 1
 
   scores:
     name: Editing scores
