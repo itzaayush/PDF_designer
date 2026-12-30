@@ -226,6 +226,15 @@ pub const COMMANDS: &[CommandSpec] = &[
     // Find and replace, in Edit text mode (the Find box's Replace row). Not ⌘H/Ctrl+H: macOS
     // takes ⌘H to hide the app, and Ctrl+H is Read mode on Windows and Linux (as in Acrobat).
     c("edit.replace", "Replace…", EDIT, Some(Shortcut::cmd_shift("H")), Modification, "replace"),
+    // For the objects selected together in Edit; the frontend checks the selection.
+    c("object.align_left", "Align left edges", None, None, Modification, "align_edge_left"),
+    c("object.align_center", "Align centres", None, None, Modification, "align_edge_hcenter"),
+    c("object.align_right", "Align right edges", None, None, Modification, "align_edge_right"),
+    c("object.align_top", "Align top edges", None, None, Modification, "align_edge_top"),
+    c("object.align_middle", "Align middles", None, None, Modification, "align_edge_vcenter"),
+    c("object.align_bottom", "Align bottom edges", None, None, Modification, "align_edge_bottom"),
+    c("object.distribute_across", "Space out evenly across", None, None, Modification, "distribute_horizontal"),
+    c("object.distribute_down", "Space out evenly down", None, None, Modification, "distribute_vertical"),
     c("edit.advanced_search", "Advanced search…", EDIT, Some(Shortcut::cmd_shift("F")), Document, "search"),
     c("view.palette", "Find tools and commands…", VIEW, Some(Shortcut::cmd("K")), Nothing, "search"),
     // Page display: View ▸ Page display and the rail's button list the base layouts as radios and

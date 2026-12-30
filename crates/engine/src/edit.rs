@@ -18,6 +18,13 @@ pub use labels::{BATCH_LABELS, EDIT_LABELS};
 pub(crate) use run::{EditCtx, check_permission, comments_without_permission, keep_comments, run_edit};
 pub(crate) use scale::check_measures_rescale;
 
+/// What [`Edit::ArrangeObjects`] does, for its name in the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrangement {
+    Align,
+    Distribute,
+}
+
 /// Edits that can be applied to a document. Page indices are 0-based.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
@@ -569,6 +576,13 @@ pub enum Edit {
         page: usize,
         objects: Vec<ObjectTarget>,
         offset: [f64; 2],
+    },
+    /// Line up or space out objects of one page, each by its own user-space vector. References resolve before any
+    /// change.
+    ArrangeObjects {
+        page: usize,
+        moves: Vec<(ObjectTarget, [f64; 2])>,
+        how: Arrangement,
     },
     /// Delete mixed existing and added objects together (references from one inventory of
     /// `page`), as one step: what Delete and Cut do to objects selected together.

@@ -13,6 +13,7 @@ use craft::ui::runtime::commands::Fired;
 use pdfcraft_engine::Edit;
 use pdfcraft_engine::commands::{self, CommandSpec, Shortcut};
 
+use crate::tools::arrange::Arrange;
 use crate::{Mode, PdfCraftApp, PropsTab, RightPanel, SaveTarget};
 
 /// Chords of the catalog's view commands, for the View menu, tooltips and Help ▸ Keyboard
@@ -373,6 +374,10 @@ impl PdfCraftApp {
                 "comment.copy" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.session.comments.primary().is_some()),
                 "comment.paste" => self.comment_clipboard.is_some(),
                 "file.restore_original" => self.can_restore_original(),
+                id if Arrange::of_command(id).is_some() => {
+                    let selected = self.active.and_then(|i| self.views.get(i)).map_or(0, |v| v.session.objects.count());
+                    Arrange::of_command(id).is_some_and(|how| selected >= how.least())
+                }
                 "view.previous_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.back.is_empty()),
                 "view.next_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.forward.is_empty()),
                 _ => true,
@@ -415,6 +420,8 @@ impl PdfCraftApp {
     pub(crate) fn disabled_reason(&self, spec: &CommandSpec) -> String {
         match spec.needs {
             _ if spec.id == "file.restore_original" => tl!("There is no earlier version of this document to go back to").to_string(),
+            _ if Arrange::of_command(spec.id).is_some_and(|how| how.least() > 2) => tl!("Select three or more items on the page first").to_string(),
+            _ if Arrange::of_command(spec.id).is_some() => tl!("Select two or more items on the page first").to_string(),
             commands::Needs::Undo => tl!("Nothing to undo").to_string(),
             commands::Needs::Redo => tl!("Nothing to redo").to_string(),
             commands::Needs::FillForms | commands::Needs::ImportFields if self.active.is_some() => {
@@ -556,6 +563,14 @@ impl PdfCraftApp {
             // PLAN: assumed the dialog openers are `PdfCraftApp` methods named as the sheet gives them (dialogs A-3..A-10), taking no argument unless the sheet names one.
             "file.revert" => self.ask_revert(),
             "file.restore_original" => self.restore_original(ctx),
+            arrange if Arrange::of_command(arrange).is_some() => {
+                if let (Some(how), Some(view)) = (Arrange::of_command(arrange), active.and_then(|i| self.views.get_mut(i)))
+                    && let Some(doc) = self.session.get(view.id)
+                    && let Some(edit) = crate::object_ui::arrange(view, doc, how)
+                {
+                    self.apply_edit(ctx, edit);
+                }
+            }
             "file.properties" => self.open_properties(ctx, PropsTab::Description),
             "file.word_count" => self.open_word_count(),
             "protect.properties" => self.open_properties(ctx, PropsTab::Security),

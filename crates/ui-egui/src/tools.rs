@@ -1,3 +1,4 @@
+pub(super) mod arrange;
 pub mod bulk_fields;
 pub(super) mod calc_order_ui;
 pub(super) mod camera_ui;
@@ -16,5 +17,6 @@ pub mod prepare;
 pub(super) mod redact_ui;
 pub(super) mod replace_ui;
 pub(super) mod sign_ui;
+mod snap;
 pub(super) mod stamps_ui;
 pub(super) mod tags_ui;

@@ -1477,7 +1477,7 @@ mod tests {
         let id = app.active_ids().unwrap().1;
         let title = |n: usize| Edit::SetInfo { key: "Title".into(), value: format!("T{n}") };
         // A full history, the recognition its last step.
-        for n in 0..99 {
+        for n in 0..199 {
             app.session.apply(id, title(n)).unwrap();
         }
         finish_made_up_ocr(&mut app, &jobs, true, 0);
