@@ -38,6 +38,7 @@ mod background;
 mod draft;
 mod image;
 mod layout;
+mod picture;
 
 pub(crate) use background::TextBackground;
 use draft::{ParagraphCover, ParagraphText};
@@ -1094,7 +1095,10 @@ pub(crate) fn paragraph_controls(
         let boxes: Vec<Rect> = blocks.iter().map(|l| paragraph_box(&xf, &doc.info, page, l)).collect();
         open_waiting(session, doc, page, &blocks, &boxes, geo);
         let clip = xf.rect.intersect(geo.viewport);
-        outline_closed(ui, body, session, page, &boxes, clip);
+        // What is typed may have moved the other paragraphs, and their frames say where they were.
+        if !session.line_editor.as_ref().is_some_and(|ed| ed.page == page && ed.has_changes()) {
+            outline_closed(ui, body, session, page, &boxes, clip);
+        }
         let masks: Vec<Rect> = blocks.iter().filter(|l| l.clips).map(|l| text_box(&xf, &doc.info, page, l)).filter(|m| m.is_positive()).collect();
         outline_masks(ui, body, page, &masks, clip, hovered.is_some_and(|(p, _)| p == page));
         draw_move(ui, body, session, page, &boxes, press);
@@ -1539,11 +1543,13 @@ fn editor_session(
         (output, host.galley())
     };
     ed.follow_selection(selection_before, selection);
+    let mut letters = None;
     if ed.has_changes() {
-        ParagraphText::new(origin, Arc::clone(&galley), text_color).show_at(ui, page_clip);
+        letters = session.text_background.letters(&ctx, doc, ed, origin, scale);
+        ParagraphText::new(origin, Arc::clone(&galley), text_color, letters.clone()).show_at(ui, page_clip);
     }
     let ended = output.ended.filter(|end| !(fresh && *end == EditorEnd::Commit));
-    session.text_background.remember(&xf, page, block, galley, origin, text_color);
+    session.text_background.remember(&xf, (page, block), galley, letters, origin, text_color);
     match ended {
         None => None,
         Some(EditorEnd::Cancel) => {
@@ -1682,6 +1688,39 @@ mod tests {
             );
             assert!(near(placed.pos.y + first.pos.y, source[3] - line.baseline()[1]), "{shown:?} stands at {}", placed.pos.y + first.pos.y);
         }
+    }
+
+    /// While it is typed in, a paragraph looks as the saved page will, to the pixel.
+    #[test]
+    fn a_draft_looks_as_the_saved_page_does() {
+        let (mut app, mut ed) = two_paragraphs_app();
+        ed.text.push_str(MORE);
+        let (id, scale) = (app.views[0].id, 2.0);
+        let doc = app.session.get(id).unwrap();
+        let (source, height) = (ed.source.as_ref().unwrap().0.rect, f64::from(doc.info.pages[0].height));
+        let drawn = picture::letter_pixels(doc, &ed, [source[0] * scale, (height - source[3]) * scale], scale).expect("drawn as a page");
+        let shade = |x: usize, y: usize| {
+            let (x, y) = (x as f64 - drawn.corner[0], y as f64 - drawn.corner[1]);
+            let inside = x >= 0.0 && y >= 0.0 && x < drawn.size[0] as f64 && y < drawn.size[1] as f64;
+            if inside { 255 - i32::from(drawn.rgba[(y as usize * drawn.size[0] + x as usize) * 4 + 3]) } else { 255 }
+        };
+
+        app.session.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: ed.text.clone(), style: ed.style() }).unwrap();
+        let saved = app.session.get(id).unwrap().text_blocks(0).remove(0);
+        assert!(saved.rows.len() > 1, "the text wraps: {}", saved.editor_text);
+        let request = pdfcraft_render::RenderRequest { page: 0, scale: scale as f32, ..Default::default() };
+        let page = pdfcraft_render::PageRenderer::new(app.session.save_bytes(id).unwrap(), Default::default()).render(request);
+        let [left, bottom, right, top] = saved.rect;
+        let (mut ink, mut off) = (0, 0);
+        for y in ((height - top) * scale) as usize..((height - bottom) * scale) as usize {
+            for x in (left * scale) as usize..(right * scale) as usize {
+                let on_page = i32::from(page.rgba[(y * page.width as usize + x) * 4]);
+                ink += 255 - on_page;
+                off = off.max((on_page - shade(x, y)).abs());
+            }
+        }
+        assert!(ink > 100_000, "the page shows the paragraph: {ink}");
+        assert!(off <= 2, "a pixel differs by {off} of 255");
     }
 
     /// A paragraph that gains a row moves the next one down in the page beneath it. The page as it was stays up until the
