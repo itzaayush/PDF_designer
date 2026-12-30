@@ -75,6 +75,8 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .app_face("Figtree-SemiBold", own_face(platform, "Figtree-SemiBold", FIGTREE_SEMIBOLD), std::slice::from_ref(&semibold))
         .app_face("Bricolage-Heading", own_face(platform, "Bricolage-Heading", BRICOLAGE_HEADING), std::slice::from_ref(&heading))
         .app_face("Bricolage-Display", own_face(platform, "Bricolage-Display", BRICOLAGE_DISPLAY), std::slice::from_ref(&display))
+        // What a typed signature is placed in, so the dialog shows it as it will be.
+        .app_face("DancingScript", own_face(platform, "DancingScript", pdfcraft_fonts::SIGNATURE_FACE), &[FontRef::signature()])
         // Behind them all: Cyrillic, Greek and the signs the two faces above were not drawn for.
         .app_face(
             "Inter",
@@ -165,6 +167,15 @@ mod tests {
         assert_ne!(weight(egui::Theme::Dark), weight(egui::Theme::Light), "egui's own dark text is heavier");
         super::even_weight(&ctx);
         assert_eq!(weight(egui::Theme::Dark), weight(egui::Theme::Light));
+    }
+
+    #[test]
+    fn a_typed_signature_is_shown_in_the_script_it_is_placed_in() {
+        let ctx = egui::Context::default();
+        ui_fonts(crate::i18n::lang_from_tag("en").unwrap()).install(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let first = ctx.fonts(|fonts| fonts.definitions().families[&FontFamily::Name("signature".into())][0].clone());
+        assert_eq!(first, "DancingScript");
     }
 
     #[test]

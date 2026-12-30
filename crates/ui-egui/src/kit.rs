@@ -508,7 +508,8 @@ pub(crate) fn soften_bar(shape: &mut Shape, t: &Tokens) {
 }
 
 /// A check box takes the corners of a field, which makes a circle of one so small, like a radio button: its corners become
-/// those of a small box.
+/// those of a small box. What tells it from a radio button is `radius.control`: more than half a mark, which is a radio
+/// button's.
 pub(crate) fn square_check(shape: &mut Shape, t: &Tokens) {
     if let Shape::Rect(check) = shape
         && check.corner_radius == UiTokens::corner(t.shape.radius.control)
@@ -840,5 +841,28 @@ mod tests {
         assert_eq!(portrait.center(), room.center());
         let wide = fit(Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), 2.0);
         assert!((wide.width() - 100.0).abs() < 0.01 && (wide.height() - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_check_box_has_corners_and_a_radio_button_is_round() {
+        use craft::theme::{Appearance, Contrast, Mode, Size, TextSize, resolve_sized};
+        let look = Appearance {
+            mode: Mode::Light,
+            contrast: Contrast::Standard,
+            size: Size::Comfortable,
+            text_size: TextSize::default(),
+            reduced_motion: false,
+        };
+        let t = resolve_sized(&crate::look::theme("verdigris").unwrap(), look, None, &crate::look::sizes()).tokens;
+        for side in [t.size.icon.sm, t.size.icon.md] {
+            let roundness = |corner: egui::CornerRadius| {
+                let mut shape = Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::splat(side)), corner, Color32::WHITE);
+                square_check(&mut shape, &t);
+                let Shape::Rect(drawn) = shape else { unreachable!() };
+                f32::from(drawn.corner_radius.nw) / side
+            };
+            assert!(roundness(UiTokens::corner(t.shape.radius.control)) < 0.35, "a check box {side} wide");
+            assert!(roundness(egui::CornerRadius::from(side / 2.0)) > 0.45, "a radio button {side} wide");
+        }
     }
 }

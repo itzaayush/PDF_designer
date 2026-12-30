@@ -1,6 +1,6 @@
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
 use craft::theme::{
-    Variant,
+    TypeRole, Variant,
     variant::{Emphasis, Tone},
 };
 use craft::ui::buttons::Button;
@@ -9,7 +9,7 @@ use craft::ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, Outcome as _, Props as _, RowAlign, Scroll, SelectMode, Show as _, ShowCollection as _,
     ShowContainer as _, Sizing, clicked,
 };
-use craft::ui::display::Badge;
+use craft::ui::display::{Badge, Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{HueTarget, List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::notices::Notice;
@@ -285,19 +285,17 @@ pub(crate) fn footer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     let marks = app.active_ids().and_then(|(_, id)| app.session.get(id)).map_or(0, |d| d.redaction_marks());
     let mut run = None;
-    // Let the count and actions wrap at their natural widths before the dock shortens their labels.
-    let _ = Row::new().fill_width().align(RowAlign::End).wrap(true).show(ui, |ui, _| {
+    // One line: the inspector keeps the height of one, so what wrapped would stand below its edge.
+    let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if marks > 0 {
-            caption_row(
-                ui,
-                &if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) },
-                false,
-            );
+            let count =
+                if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) };
+            Text::new(count).role(TypeRole::Label).shade(Shade::Muted).show(ui);
         }
         if Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
             run = Some("redact.clear");
         }
-        if Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+        if Button::new(tl!("Redact all").to_owned()).variant(Variant::PRIMARY).enabled(marks > 0).show(ui).clicked() {
             run = Some("redact.apply");
         }
     });

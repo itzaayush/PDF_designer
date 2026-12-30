@@ -304,7 +304,7 @@ fn read_mode_over_refused_text_keeps_the_text_and_puts_add_text_down() {
 }
 
 /// #4863: the pin in the tool's settings keeps Add text selected after Done, so the next click starts
-/// another box; with the pin off, Done goes back to Select.
+/// another box; with the pin off, Done goes back to Edit text & images.
 #[test]
 fn the_pin_keeps_add_text_selected_after_done() {
     let _gpu = gpu();
@@ -330,7 +330,7 @@ fn the_pin_keeps_add_text_selected_after_done() {
         assert_eq!(h.state().quick_tool, QuickTool::AddText, "{word}: still adding text");
     }
     assert_eq!(texts(&h), ["First", "Second"]);
-    // Unpinned, Done goes back to selecting.
+    // Unpinned, Done goes back to what Edit rests on.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Keep tool selected").click();
     h.run_steps(3);
     assert!(!h.state().comment_prefs.pinned);
@@ -340,7 +340,7 @@ fn the_pin_keeps_add_text_selected_after_done() {
     h.run_steps(2);
     h.get_by_label("Done adding text").click();
     h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    assert_eq!(h.state().quick_tool, QuickTool::EditText);
     assert_eq!(texts(&h), ["First", "Second", "Third"]);
 }
 
@@ -355,14 +355,14 @@ fn typing_moving_styling_and_deleting_added_content() {
     assert!(h.state().views[0].session.content.draft.is_some(), "the editor opened");
     h.event(egui::Event::Text("Reviewed".into()));
     h.run_steps(2);
-    // Done keeps the text and goes back to Select, with the new text selected.
+    // Done keeps the text and goes back to Edit text & images, with the new text selected.
     h.get_by_label("Done adding text").click();
     h.run_steps(3);
     let a = added(&h);
     assert_eq!(a.len(), 1);
     let pdfcraft_engine::AddedContent::Text(t) = &a[0].content else { panic!() };
     assert_eq!(t.text, "Reviewed");
-    assert_eq!(h.state().quick_tool, QuickTool::Select);
+    assert_eq!(h.state().quick_tool, QuickTool::EditText);
     h.run_steps(2);
     assert_eq!(h.state().views[0].session.content.selected, Some((0, 0)), "the new text is selected");
     // Bold from the Format panel: one undoable change.
@@ -542,7 +542,7 @@ fn refused_selected_font_draft(word: &str, reason: &str) {
         h.run_steps(3);
         assert!(h.state().views[0].session.content.draft.is_none());
         assert_eq!(texts(&h), [word]);
-        assert_eq!(h.state().quick_tool, QuickTool::Select);
+        assert_eq!(h.state().quick_tool, QuickTool::EditText);
     }
 }
 
@@ -647,11 +647,6 @@ fn finished_text_over_form_field_keeps_selection_and_drag_ownership() {
     let mid_x = ((rect[0] + rect[2]) / 2.0) as f32;
     let mid_y = ((rect[1] + rect[3]) / 2.0) as f32;
     assert!((20.0..280.0).contains(&mid_x) && (180.0..200.0).contains(&mid_y), "fixture text must overlap city: {rect:?}");
-    let center = at(&h, mid_x, 400.0 - mid_y);
-    click(&mut h, center);
-    assert!(h.state().views[0].session.forms.focus.is_none(), "selecting finished text must not focus the field underneath");
-    assert_eq!(h.state().views[0].session.content.selected, Some((0, 0)));
-    h.run_steps(60);
     let start = at(&h, mid_x, 400.0 - mid_y);
     let end = at(&h, mid_x, 400.0 - mid_y - 80.0);
     h.drag_at(start);
@@ -667,9 +662,6 @@ fn finished_text_over_form_field_keeps_selection_and_drag_ownership() {
         assert!((actual - expected).abs() < 1.0, "text should move upward: {rect:?} -> {moved:?}");
     }
     assert!(h.state().views[0].session.forms.focus.is_none());
-    let bare = at(&h, 270.0, 210.0);
-    click(&mut h, bare);
-    assert_eq!(h.state().views[0].session.forms.focus.as_ref().map(|f| f.name.as_str()), Some("city"));
 }
 
 fn text_over_city() -> Harness<'static, PdfCraftApp> {
@@ -731,10 +723,11 @@ fn finished_text_over_field_still_opens_its_editor() {
     assert!(h.state().views[0].session.forms.focus.is_none());
 }
 
+/// Edit keeps the fields of a form still while the page is edited; in Read they take what is filled in.
 #[test]
-fn closing_edit_panel_leaves_form_filling_available() {
+fn leaving_edit_makes_the_form_fillable() {
     let mut h = text_over_city();
-    h.set_option("left", "closed").unwrap();
+    crate::support::mode_tab(&h, "Read").click();
     h.run_steps(3);
     let p = at(&h, 100.0, 210.0);
     click(&mut h, p);

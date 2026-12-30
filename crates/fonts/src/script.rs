@@ -4,7 +4,8 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-static FONT: &[u8] = include_bytes!("../../../assets/fonts/DancingScript.ttf");
+/// Dancing Script, which typed signatures are set in.
+pub static SIGNATURE_FACE: &[u8] = include_bytes!("../../../assets/fonts/DancingScript.ttf");
 
 /// Inter Regular, the interface font. Typed signatures fall back to it, slanted, for characters
 /// the script font lacks (Dancing Script is Latin and Vietnamese only: no Cyrillic or Greek).
@@ -207,7 +208,7 @@ pub(crate) fn bounded_outline(font: &FontRef, gid: GlyphId, width: f64) -> Resul
 /// signatures nor its Inter fallback has a glyph for: [`script_outline`] would leave it out.
 /// `None` when they can draw all of them.
 pub fn script_missing(text: &str) -> Option<char> {
-    let font = FontRef::new(FONT).ok()?;
+    let font = FontRef::new(SIGNATURE_FACE).ok()?;
     let charmap = font.charmap();
     let fallback = FontRef::new(INTER_REGULAR).ok();
     let fallback_map = fallback.as_ref().map(|f| f.charmap());
@@ -222,7 +223,7 @@ pub fn script_outline(text: &str) -> ScriptOutline {
     if text.chars().take(MAX_SIGNATURE_CHARS + 1).count() > MAX_SIGNATURE_CHARS {
         return ScriptOutline::default();
     }
-    let Ok(font) = FontRef::new(FONT) else { return ScriptOutline::default() };
+    let Ok(font) = FontRef::new(SIGNATURE_FACE) else { return ScriptOutline::default() };
     let loc = LocationRef::default();
     let metrics = font.metrics(Size::unscaled(), loc);
     let scale = 1.0 / metrics.units_per_em.max(1) as f64;

@@ -24,7 +24,7 @@
     "typography.message_title.line_height": 24,
     "typography.message_body.size": 13.5,
     "typography.message_body.line_height": 20,
-    "radius.control": 9,
+    "radius.control": 10,
     "radius.surface": 14,
     "radius.window": 18,
     "radius.panel": 14,

@@ -115,6 +115,30 @@ fn replace_all_from_the_find_bar_is_one_undo_step() {
     assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), None);
 }
 
+/// Tab goes from the words to find to the words to put in their place, not to the buttons between them: typed there, the
+/// new words would be lost, and Replace All would delete the old ones.
+#[test]
+fn tab_goes_from_the_words_to_find_to_their_replacement() {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "cats.pdf", None, fixture()).expect("opens");
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("edit.replace"));
+    h.run_steps(3);
+    h.event(egui::Event::Text("cat".into()));
+    h.run_steps(3);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    h.event(egui::Event::Text("dog".into()));
+    h.run_steps(3);
+    let find = h.state().views[0].find.as_ref().unwrap();
+    assert_eq!((find.query.as_str(), find.replacement.as_str()), ("cat", "dog"));
+}
+
 /// Replace changes the highlighted match only: here the second "cat" on the first page.
 #[test]
 fn replace_changes_the_highlighted_match() {

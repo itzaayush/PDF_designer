@@ -2401,10 +2401,10 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     if tool != QuickTool::Link {
         view.session.links.selected = None;
     }
-    // A stamp placed, a crop committed, Add text done or a field placed: one, then back to selecting (Acrobat's
-    // default without "Keep tools pinned").
+    // A stamp placed, a crop committed, Add text done or a field placed: one, then back to what the mode rests on
+    // (Acrobat's default without "Keep tools pinned").
     if body_out.back_to_select {
-        tool = QuickTool::Select;
+        tool = app.mode.resting_tool();
     }
     let prepare = body_out.prepare.take().unwrap_or_default();
     let field_props = prepare.properties.then(|| view.session.prepare.selected.clone()).flatten();

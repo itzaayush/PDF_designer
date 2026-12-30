@@ -4634,6 +4634,36 @@ fn open_the_first_line(h: &mut Harness<'static, PdfCraftApp>) {
     h.run_steps(1);
 }
 
+/// Edit says to click any text, so nothing but another mode takes that away: not Escape, however often it is pressed.
+#[test]
+fn text_is_one_click_away_after_escape_in_edit() {
+    let mut h = harness(1, |_| {});
+    support::outside_menus(&h, "Edit").click();
+    h.run_steps(3);
+    for _ in 0..2 {
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+    }
+    open_the_first_line(&mut h);
+}
+
+/// Nor a tool of Edit that has done its work.
+#[test]
+fn text_is_one_click_away_after_adding_text_in_edit() {
+    let mut h = harness(1, |_| {});
+    support::outside_menus(&h, "Edit").click();
+    h.run_steps(3);
+    assert!(h.execute("edit.text"));
+    h.run_steps(2);
+    let page = h.state().views[0].page_screen_rect(0).expect("on screen");
+    click_at(&mut h, page.min + page.size() * egui::vec2(0.2, 0.15));
+    h.event(egui::Event::Text("Reviewed".into()));
+    h.run_steps(2);
+    h.get_by_label("Done adding text").click();
+    h.run_steps(3);
+    open_the_first_line(&mut h);
+}
+
 /// Edit was left with the paragraph [`edit_tab_with_an_open_paragraph`] opened: Edit text & images
 /// is put down, and the paragraph's edit is applied instead of its editor staying open over the page.
 fn assert_edit_text_put_down_and_the_paragraph_applied(s: &PdfCraftApp) {
