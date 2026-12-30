@@ -13,6 +13,7 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Response, Shape, Vec2, vec2};
 
 use super::LineEditor;
 use super::layout::{color32, draft_letters, editor_fill, editor_galley, editor_job, letter_faces, source_faces};
+use super::picture::LetterPicture;
 
 /// The style of the paragraph's paint: it paints the document's own colours and nothing of the theme.
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
@@ -166,11 +167,13 @@ pub(super) struct ParagraphText {
     origin: Pos2,
     galley: Arc<egui::Galley>,
     color: Color32,
+    /// The text as a page draws it, instead of `galley`.
+    letters: Option<LetterPicture>,
 }
 
 impl ParagraphText {
-    pub(super) fn new(origin: Pos2, galley: Arc<egui::Galley>, color: Color32) -> Self {
-        ParagraphText { common: Common::new(), origin, galley, color }
+    pub(super) fn new(origin: Pos2, galley: Arc<egui::Galley>, color: Color32, letters: Option<LetterPicture>) -> Self {
+        ParagraphText { common: Common::new(), origin, galley, color, letters }
     }
 }
 
@@ -199,7 +202,11 @@ impl Component for ParagraphText {
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
-        ui.content_painter(cx).data_shapes([Shape::galley(self.origin, Arc::clone(&self.galley), self.color)]);
+        let shape = match &self.letters {
+            Some(letters) => letters.shape(self.origin),
+            None => Shape::galley(self.origin, Arc::clone(&self.galley), self.color),
+        };
+        ui.content_painter(cx).data_shapes([shape]);
     }
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {

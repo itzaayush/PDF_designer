@@ -2,6 +2,7 @@ use craft::ui::primitives::textures::{CachedTexture, Revision, TextureState, Tex
 use craft::ui::primitives::{ContentPainterCx, Draw};
 use egui::Color32;
 
+use super::picture::LetterPicture;
 use super::{Arc, Edit, LineEditor, PageXform, Pos2, TextTarget};
 
 /// The store's salt: the one raster of the open paragraph's page lives under it.
@@ -34,6 +35,8 @@ pub(crate) struct TextBackground {
     /// times that changed. The raster of before stays up until the new one is there.
     beneath: u64,
     changes: u64,
+    /// What is typed in the open paragraph, as a page draws it.
+    letters: Option<LetterPicture>,
     /// How the open paragraph looked in its editor last frame.
     look: Option<EditorLook>,
     /// An applied paragraph's last look. The page raster still has the old text until the page
@@ -47,6 +50,8 @@ struct EditorLook {
     page: usize,
     block: usize,
     galley: Arc<egui::Galley>,
+    /// The letters as a page draws them; without it, `galley` is drawn.
+    letters: Option<LetterPicture>,
     at: (f32, f32),
     color: Color32,
     page_width: f32,
@@ -58,9 +63,32 @@ impl TextBackground {
         self.renderer.is_some() && self.received != self.tag
     }
 
-    /// The open paragraph's editor drew `galley` at `pos` this frame.
-    pub fn remember(&mut self, xf: &PageXform, page: usize, block: usize, galley: Arc<egui::Galley>, pos: Pos2, color: Color32) {
-        self.look = Some(EditorLook { page, block, galley, at: xf.screen_to_norm(pos), color, page_width: xf.rect.width(), rot: xf.rot });
+    /// The picture of what is typed in `ed`, whose box has its top left at `origin`, with `scale` screen points to a point
+    /// of the page. `None` when egui has to draw it.
+    pub(super) fn letters(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &pdfcraft_engine::Document,
+        ed: &LineEditor,
+        origin: Pos2,
+        scale: f32,
+    ) -> Option<LetterPicture> {
+        self.letters = LetterPicture::of(ctx, doc, ed, origin, scale, self.letters.as_ref());
+        self.letters.clone()
+    }
+
+    /// The editor of `block` on `page` drew `galley`, or its `letters`, at `pos` this frame.
+    pub(super) fn remember(
+        &mut self,
+        xf: &PageXform,
+        (page, block): (usize, usize),
+        galley: Arc<egui::Galley>,
+        letters: Option<LetterPicture>,
+        pos: Pos2,
+        color: Color32,
+    ) {
+        let (at, page_width) = (xf.screen_to_norm(pos), xf.rect.width());
+        self.look = Some(EditorLook { page, block, galley, letters, at, color, page_width, rot: xf.rot });
     }
 
     /// An edit was applied. When it is the open paragraph's, its last look stays up over the
@@ -214,7 +242,11 @@ impl TextBackground {
             xf.paint_image(&content.painter, tex.id, 0.0, 0.0, 1.0, 1.0);
         }
         if let Some(look) = settled {
-            content.painter.galley(xf.norm_to_screen(look.at.0, look.at.1), Arc::clone(&look.galley), look.color);
+            let at = xf.norm_to_screen(look.at.0, look.at.1);
+            match &look.letters {
+                Some(letters) => drop(content.painter.add(letters.shape(at))),
+                None => content.painter.galley(at, Arc::clone(&look.galley), look.color),
+            }
         }
     }
 }

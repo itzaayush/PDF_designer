@@ -14,6 +14,8 @@ pdfcraft-fonts = { workspace = true }
 # The usable-quad rule `/QuadPoints` readers share.
 pdfcraft-geom = { workspace = true }
 craft-pdf = { workspace = true, features = ["raster"] }
+# Fills the outlines of letters drawn outside a page.
+hayro = { workspace = true }
 # Picks the face of an installed font collection (the version pdfcraft-fonts already uses).
 skrifa = "0.44"
 lopdf = { workspace = true }
@@ -37,7 +39,6 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 # Existing backend-level regressions use the same pinned sources as the shared facade.
-hayro = { workspace = true }
 hayro-syntax = { workspace = true }
 # The content crate's parser, compared operator by operator against hayro's in
 # `tests/content_differential.rs` (L3 may depend on L2).
