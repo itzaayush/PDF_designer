@@ -1,0 +1,114 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: "8388608"
+
+jobs:
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      # Inno Setup, which makes the installer, comes with the machine.
+      - name: Build PDFount-Setup.exe and PDFount-Portable.zip
+        shell: pwsh
+        run: ./packaging/windows/package.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PDFount-Windows
+          path: |
+            dist/PDFount-Setup.exe
+            dist/PDFount-Portable.zip
+          if-no-files-found: error
+
+  mac:
+    name: Mac app (Apple Silicon)
+    runs-on: macos-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Build PDFount.dmg
+        run: bash packaging/macos/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PDFount-Mac
+          path: dist/PDFount.dmg
+          if-no-files-found: error
+
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Test fonts, editing and the engine
+        run: cargo test --locked -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine
+
+  scores:
+    name: Editing scores
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pypdfium2 pikepdf numpy
+      - name: Make test PDFs, edit them and check every page
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p pdfcraft-cli
+          ./tools/fidelity/make-samples.ps1 -Out samples -Only edge
+          python tools/fidelity/score.py --cli target/release/pdfount-cli.exe --samples samples --least 95 --faults 40 | Tee-Object -Variable table
+          $code = $LASTEXITCODE
+          $table | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          exit $code
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac, test, scores]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "PDFount ${GITHUB_REF_NAME#v}" --generate-notes $(find . -name 'PDFount*' -type f)
