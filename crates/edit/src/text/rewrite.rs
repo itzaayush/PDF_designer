@@ -9,16 +9,27 @@ use super::lines::{
     content_streams, dropped_advances, dropped_side_effects, first_op_after_damage, joined, page_dict, reopen_text_object, rewritten_contents,
     show_side_effects, splice, text_lines,
 };
+use crate::font_check::FontMatch;
+
 use super::{
     Dict, Document, EditError, HashMap, HashSet, Matrix, Metrics, Object, Op, PdfString, TextLine, TextSession, alignment_frame, existing_gap,
     group_blocks, is_centred, parse, rewrite_changed_words, rewrite_styled_block, row_sources, source_row_step,
 };
 
-/// What replacing a line did.
-#[derive(Clone, Debug, PartialEq)]
+/// What rewriting text did.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineEdit {
-    /// `Some(font)` when the line's font couldn't show the new text and Helvetica was used.
+    /// The font that draws the letters the text's own font lacks, when that is another one.
     pub substituted: Option<String>,
+    /// How close the text comes to the text already there.
+    pub matches: FontMatch,
+}
+
+impl LineEdit {
+    pub(crate) fn of(substituted: Option<String>) -> Self {
+        let matches = if substituted.is_some() { FontMatch::Substitute } else { FontMatch::Exact };
+        Self { substituted, matches }
+    }
 }
 
 /// Replace the text of line `line` (an index into [`text_lines`]) on `page` with `text`.
@@ -243,7 +254,7 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
             d.set(b"Resources".to_vec(), Object::Dict(res));
         }
     })?;
-    Ok(LineEdit { substituted })
+    Ok(LineEdit::of(substituted))
 }
 
 /// The `EMC` that closes the marked-content sequence `BMC`/`BDC` operator `open` begins.
@@ -1174,6 +1185,12 @@ pub(crate) fn rewrite_block_from(
             "selected-row alignment of existing paragraphs is not supported until it can be preserved across editing sessions".into(),
         ));
     }
+    if let Some(draft) = text {
+        let draft = if draft == b.text { &b.editor_text } else { draft };
+        if let Some(edit) = super::in_place::edit(doc, page, &lines, &blocks, block, draft, style)? {
+            return Ok(edit);
+        }
+    }
     // An alignment for a one-row paragraph is laid out across the column it sits in, as a
     // paragraph of that width moved to its left edge.
     let framed;
@@ -1410,7 +1427,7 @@ pub(crate) fn rewrite_block_from(
         }
     })?;
     crate::draw_on_top(doc, &p, emit.ctm, &on_top)?;
-    Ok(LineEdit { substituted: font.substituted })
+    Ok(LineEdit::of(font.substituted))
 }
 
 /// The cover (when [`BlockStyle::cover`] asks for one) and visible rendering that start a

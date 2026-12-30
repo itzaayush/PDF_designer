@@ -516,6 +516,20 @@ pub fn draws(program: &[u8], ch: char) -> bool {
     font.loca(None).is_ok_and(|loca| loca.get_raw(glyph).zip(loca.get_raw(glyph + 1)).is_some_and(|(start, end)| end > start))
 }
 
+/// The glyph a font `program` maps `ch` to and its advance in ems, when it has one.
+pub fn glyph_of(program: &[u8], ch: char) -> Option<(u16, f64)> {
+    let glyph = FontRef::new(program).ok()?.charmap().map(ch).filter(|g| g.to_u32() != 0)?;
+    let glyph = u16::try_from(glyph.to_u32()).ok()?;
+    Some((glyph, glyph_advance(program, glyph)?))
+}
+
+/// The advance of a glyph of a font `program`, in ems.
+pub fn glyph_advance(program: &[u8], glyph: u16) -> Option<f64> {
+    let font = FontRef::new(program).ok()?;
+    let em = f64::from(font.metrics(Size::unscaled(), LocationRef::default()).units_per_em).max(1.0);
+    font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(skrifa::GlyphId::from(glyph)).map(|w| f64::from(w) / em)
+}
+
 /// The glyphs that show `letters` in `program`, each with its letter; an error names one it lacks.
 pub fn letter_glyphs(program: &[u8], letters: impl IntoIterator<Item = char>) -> Result<Vec<(String, skrifa::GlyphId)>, String> {
     let font = FontRef::new(program).map_err(|e| e.to_string())?;

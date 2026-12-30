@@ -2452,7 +2452,7 @@ pub(crate) fn rewrite_styled_block(
     let source_first = lines.get(first_index).ok_or_else(|| EditError::Invalid("the paragraph's source run is missing".into()))?;
     let draft = replacement_text(block, text)?;
     if has_no_effective_style_change(block, draft, style) {
-        return Ok(LineEdit { substituted: None });
+        return Ok(LineEdit::default());
     }
     let ranges = validated_ranges(draft, style)?;
     let source_count = lines.len();
@@ -2818,7 +2818,7 @@ pub(crate) fn rewrite_styled_block(
         d.set(b"Resources".to_vec(), Object::Dict(res));
     })?;
     crate::draw_on_top(doc, &p, o.ctm, &on_top)?;
-    Ok(LineEdit { substituted })
+    Ok(LineEdit::of(substituted))
 }
 
 #[cfg(test)]

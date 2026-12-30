@@ -1136,7 +1136,8 @@ fn show_text(op: &Op, i: usize, state: &mut TextRunState<'_>) -> Result<(), Edit
         end_y: end.1,
         bt,
         font: name,
-        base_font: m.base_font.clone(),
+        // Letters an edit drew in another font belong to the text in the font they stand in for.
+        base_font: m.stands_in_for.clone().unwrap_or_else(|| m.base_font.clone()),
         font_id: ts.font_id.clone(),
         face: ts.face.clone(),
         size: if size_user > 0.0 { size_user } else { ts.size },
