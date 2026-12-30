@@ -274,9 +274,7 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         // ⌘V and the platform's delivered paste are this command.
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
-        "text.bold" | "text.italic" | "text.underline" => {
-            view.is_some_and(|v| v.session.line_editor.is_some() || v.session.content.draft.is_some())
-        }
+        "text.bold" | "text.italic" | "text.underline" => view.is_some_and(|v| v.session.line_editor.is_some() || v.session.content.draft.is_some()),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         id if menus::is_panel_command(id) => menus::panel(command).is_some(),
         id => enabled_id(id),

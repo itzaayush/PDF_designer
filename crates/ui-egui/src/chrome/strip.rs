@@ -9,7 +9,7 @@ use craft::ui::contract::{BodyCx, PopupKind, Props as _, Show as _, ShowContaine
 use craft::ui::display::Divider;
 use craft::ui::menu::{Menu, MenuItem, PanelMenu};
 use craft::ui::primitives::textures::{Priority, ThumbRequest, ThumbnailOptions, Thumbnails, texture_side};
-use egui::{Align, Align2, Layout, Rect, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Align, Align2, Layout, Rect, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 
 use crate::canvas::pictures::DocPages;
 use crate::kit::{Board, Brush, Spot, Weight, glide, ink, island, mix, time};
@@ -275,7 +275,7 @@ fn header(app: &mut PdfCraftApp, ui: &mut Ui, rect: Rect, open: RightPanel) {
         let number = count.to_string();
         let place = brush.text(at, Align2::LEFT_CENTER, &number, font, t.color.text.faint, 60.0);
         // A screen reader says the number too.
-        ui.interact(place, ui.scope_id().with("panel-count"), Sense::hover()).widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &number));
+        ui.interact(place, ui.scope_id().with("panel-count"), Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, &number));
     }
 }
 
