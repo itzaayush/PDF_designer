@@ -4664,7 +4664,7 @@ fn text_is_one_click_away_after_escape_in_edit() {
 /// put another box over it.
 #[test]
 fn text_is_one_click_away_after_adding_text_in_edit() {
-    for finish in ["the button", "the keys", "a click beside it"] {
+    for finish in ["the button", "the keys", "a click beside the page"] {
         let mut h = harness(1, |_| {});
         support::outside_menus(&h, "Edit").click();
         h.run_steps(3);
@@ -4677,7 +4677,8 @@ fn text_is_one_click_away_after_adding_text_in_edit() {
         match finish {
             "the button" => h.get_by_label("Done adding text").click(),
             "the keys" => h.key_press_modifiers(Modifiers::COMMAND, Key::Enter),
-            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.5, 0.9)),
+            // On the page itself each click starts another piece (#74).
+            _ => click_at(&mut h, page.left_top() + egui::vec2(-15.0, 300.0)),
         }
         h.run_steps(3);
         let s = h.state();
