@@ -121,6 +121,28 @@ fn hex(Rgba([r, g, b, a]): Rgba) -> String {
     format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
 }
 
+/// How the framework's parts are drawn, for the whole window: fine chevrons, filled quiet buttons without an edge, an
+/// accent-filled slider, dialogs under a plain title, and one line between things rather than a box around them.
+pub(crate) fn parts(values: &mut craft::ui::runtime::env::AppValues) {
+    use craft::ui::{buttons, controls::disclosure, dialog, list, menu, pickers, sections, style, tabs};
+    values
+        .set(disclosure::DropdownArrow::Chevron)
+        .set(disclosure::SubmenuArrow::Chevron)
+        .set(buttons::PushButtonLook::Filled)
+        .set(tabs::DocumentTabLook::Shrinking)
+        .set(tabs::TabCloseLook::Glyph)
+        .set(menu::MenuGutters::Fit)
+        .set(pickers::PickListHeading::Caption)
+        .set(list::CommandHighlight::default())
+        .set(sections::DialogButtonLook::Quiet)
+        .set(dialog::DialogHeaderLook::Flat)
+        .set(style::TrackFill::Accent)
+        .set(style::ScrollBarRest::Thin)
+        .set(style::ScrollBarSize::Slim)
+        .set(craft::pages::ui::PageInsets::Theme)
+        .set(craft::review::ui::thread::NoteReplyLook::Flat);
+}
+
 /// A colour of the theme as egui paints it.
 pub(crate) fn color(Rgba([r, g, b, a]): Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)

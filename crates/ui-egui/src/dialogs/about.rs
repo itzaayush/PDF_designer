@@ -1,49 +1,96 @@
-//! Help ▸ About: the framework's hosted About dialog over the app's info and the baked credits.
+//! Help ▸ About: what PDFount is, which version runs, what it is built on and under which licences.
 
-use craft::behavior::IconId;
-use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutTab, HostedAbout};
+use craft::theme::TypeRole;
+use craft::ui::buttons::Link;
+use craft::ui::contract::{Bind, Gap, Outcome as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::dialog::{DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
+use craft::ui::display::{PictureSize, Shade, Text};
+use craft::ui::list::ThumbSize;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::patterns::form_dialogs::FormDialog;
+use craft::ui::sections::{DialogRole, FooterButton};
+use egui::Ui;
 
 use crate::PdfCraftApp;
+use crate::kit::Brush;
 
-/// The address of the About window's Copy button. The framework's link row reports an activated link's
-/// address and the app acts on it; this one is no web address, so it is never opened.
-const COPY_LINK: &str = "pdfcraft:copy-version-info";
+/// What the About window's Copy link is called in [`AboutDialog::asked`]: no web address, so it is never opened.
+const COPY: &str = "pdfount:copy-version-info";
 
-/// What the About tab shows: the app's name, blurb and version, what it is built on, and its links with the
-/// Copy version info action after them. `version` is the one the running app gives for itself, so the tab
-/// shows the version that Copy version info copies.
-fn info(version: Option<&str>) -> AboutInfo {
-    let info = AboutInfo::new(
-        "PDFount",
-        tl!("A private PDF editor that keeps the document's own fonts. MIT OR Apache-2.0."),
-        pdfcraft_engine::build_info::version_reported(version),
-    )
-    .mark(AboutImage::svg("PDFount", crate::brand::MARK))
-    .built_with("Based on PdfCraft by the ArtCraft team (MIT OR Apache-2.0). Not affiliated with or endorsed by them. Rendering: hayro \u{b7} UI: egui \u{b7} Icons: Lucide (ISC) \u{b7} Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
-    let copy = AboutLink::new(tl!("Copy version info").to_string(), COPY_LINK).icon(IconId::new("copy"));
-    info.links(
-        pdfcraft_engine::links::LINKS
-            .iter()
-            .map(|l| AboutLink::new(tl!(l.label).to_string(), l.url).icon(IconId::new(l.icon)))
-            .chain(std::iter::once(copy)),
-    )
+/// Where PDFount comes from, in the words its licences ask for.
+const ORIGIN: &str = "Based on PdfCraft by the ArtCraft team (MIT OR Apache-2.0). Not affiliated with or endorsed by them.";
+
+/// What else is inside, with its licence.
+const PARTS: &str = "Pages are drawn by hayro (Apache-2.0 OR MIT). The interface uses egui (MIT OR Apache-2.0), Lucide icons (ISC) and the typefaces Figtree, Bricolage Grotesque, Inter, JetBrains Mono and Dancing Script (SIL Open Font License). Every file and its licence is listed in ATTRIBUTION.md.";
+
+/// The About window.
+pub(crate) struct AboutDialog {
+    id: DialogId,
+    version: String,
+    /// The links activated since the app last looked, by address.
+    asked: Vec<&'static str>,
+}
+
+impl AboutDialog {
+    fn new(version: String) -> Self {
+        Self { id: dialog_id("about"), version, asked: Vec::new() }
+    }
+}
+
+impl StackDialog for AboutDialog {
+    type Result = ();
+
+    fn id(&self) -> DialogId {
+        self.id
+    }
+
+    fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
+        let AboutDialog { version, asked, .. } = self;
+        let mut nothing = ();
+        let close = FooterButton::new(tl!("Close").to_string(), DialogRole::Cancel);
+        let form = FormDialog::new(tl!("About PDFount").to_string(), Bind::bound(&mut nothing)).shaped(|d| d.roomy(true).buttons([close]));
+        let out = form.show(ui, |ui, _, ()| {
+            Row::new().gap(Gap::Section).show(ui, |ui, _| {
+                crate::brand::mark(ui, PictureSize::Thumb(ThumbSize::Medium));
+                Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
+                    let brush = Brush::new(ui);
+                    let font = brush.heading(28.0);
+                    let ink = crate::look::color(brush.tokens().color.text.normal);
+                    ui.add(egui::Label::new(egui::RichText::new("PDFount").font(font).color(ink)).selectable(false));
+                    Text::new(crate::i18n::fmt(tl!("Version {version}"), &[("version", version)])).shade(Shade::Muted).show(ui);
+                });
+            });
+            Text::new(tl!("Edit PDFs in their own fonts. Private, and on your computer only.").to_string()).role(TypeRole::BodyStrong).show(ui);
+            Text::new(tl!(ORIGIN).to_string()).show(ui);
+            Text::new(tl!(PARTS).to_string()).shade(Shade::Muted).show(ui);
+            Row::new().gap(Gap::Section).wrap(true).show(ui, |ui, _| {
+                for link in pdfcraft_engine::links::LINKS {
+                    if clicked(Link::new(tl!(link.label).to_string()).show(ui).response()) {
+                        asked.push(link.url);
+                    }
+                }
+                if clicked(Link::new(tl!("Copy version info").to_string()).show(ui).response()) {
+                    asked.push(COPY);
+                }
+            });
+            true
+        });
+        out.closed.map(|_| DialogResult::Cancel)
+    }
 }
 
 impl PdfCraftApp {
-    /// Opens the About window on `tab` (Help ▸ About, `help.about`).
-    pub(crate) fn open_about(&mut self, tab: AboutTab) {
-        crate::dialogs::host::open(self, HostedAbout::new(info(self.build_version.as_deref()), crate::credits_data::credits()).tab(tab));
+    /// Opens the About window (Help ▸ About, `help.about`).
+    pub(crate) fn open_about(&mut self) {
+        let version = pdfcraft_engine::build_info::version_reported(self.build_version.as_deref()).to_string();
+        crate::dialogs::host::open(self, AboutDialog::new(version));
     }
 
-    /// Opens the link the user activated in the About window, the way the `help.*` link commands do.
+    /// Opens the links the user activated in the About window, the way the `help.*` link commands do.
     pub(crate) fn about_pass(&mut self, _ctx: &egui::Context) {
-        let Some(url) = self.dialogs.get_mut::<HostedAbout>().and_then(HostedAbout::take_link) else {
-            return;
-        };
-        if url == COPY_LINK {
-            self.copy_about_text();
-        } else {
-            self.open_url(&url);
+        let asked = self.dialogs.get_mut::<AboutDialog>().map(|about| std::mem::take(&mut about.asked)).unwrap_or_default();
+        for link in asked {
+            if link == COPY { self.copy_about_text() } else { self.open_url(link) }
         }
     }
 
@@ -71,16 +118,6 @@ mod tests {
     use craft::platform::clipboard::{Clipboard, EventClipboard};
 
     use super::PdfCraftApp;
-
-    #[test]
-    fn about_community_links_keep_their_icons_and_destinations() {
-        let info = super::info(None);
-        assert_eq!(info.links.len(), pdfcraft_engine::links::LINKS.len() + 1);
-        for (shown, expected) in info.links.iter().zip(pdfcraft_engine::links::LINKS) {
-            assert_eq!(shown.url, expected.url);
-            assert_eq!(shown.icon, Some(craft::behavior::IconId::new(expected.icon)));
-        }
-    }
 
     #[test]
     fn about_copy_keeps_the_report_when_an_older_document_copy_finishes() {

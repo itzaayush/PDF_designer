@@ -100,11 +100,12 @@ mod app;
 pub(crate) mod brand;
 pub(crate) mod colour_picker;
 pub mod confined_files;
-pub(crate) mod credits_data;
 pub mod fonts;
 mod frame_guard;
 mod hooks;
 pub(crate) mod icons;
+pub(crate) mod kit;
+pub(crate) mod look;
 pub(crate) mod notices;
 mod persist;
 mod platform;
@@ -392,6 +393,8 @@ pub struct PdfCraftApp {
     /// Preferences ▸ Invert middle-button drag: the middle button's pan or auto-scroll moves the
     /// view the other way. Off by default.
     pub invert_middle_drag: bool,
+    /// Preferences ▸ Accent colour: the name of one of `look::accents`.
+    pub(crate) accent: String,
     /// Preferences ▸ Animation effects: on, off, or as the system's animation setting says.
     pub animation_effects: craft::theme::MotionChoice,
     /// Preferences ▸ Esc leaves full screen (on by default). Off, only ⌘L / Ctrl+L leaves it, as

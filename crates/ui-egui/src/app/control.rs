@@ -681,8 +681,7 @@ impl PdfCraftApp {
                 self.sign_draft = None;
                 self.cert_viewer = None;
             }
-            "about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
-            _ => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
+            _ => self.open_about(),
         }
         Ok(())
     }

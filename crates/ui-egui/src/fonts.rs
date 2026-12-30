@@ -1,6 +1,6 @@
-//! The interface fonts: PdfCraft's own faces and the craft-fonts input, handed to the framework's
-//! font stack, which orders the scripts, installs the faces and loads installed system fonts on
-//! demand.
+//! The interface fonts: Figtree for the interface and Bricolage Grotesque for headings, with Inter behind them for
+//! the letters and signs they lack, handed to the framework's font stack, which orders the scripts, installs the faces
+//! and loads installed system fonts on demand.
 
 use std::sync::{Arc, LazyLock};
 
@@ -10,7 +10,11 @@ use egui::epaint::text::{FallbackAlign, FontData, FontTweak, HintingTarget, Smoo
 use crate::i18n::{LANGUAGES, Lang};
 
 /// The family of the medium-weight interface face.
-const MEDIUM: &str = "medium";
+pub(crate) const MEDIUM: &str = "medium";
+/// The family of titles the app paints itself: a dialog's or a card's own heading.
+pub(crate) const HEADING: &str = "heading";
+/// The family of the largest words, on the start page.
+pub(crate) const DISPLAY: &str = "display";
 
 /// Maps a language to the scripts it is written in, from craft-i18n's table.
 static SCRIPTS: I18nScripts = I18nScripts;
@@ -49,8 +53,8 @@ fn own_face(platform: FontPolicyPlatform, name: &str, bytes: &'static [u8]) -> F
     FontData::from_static(bytes).tweak(primary_tweak(platform, name))
 }
 
-/// The interface font stack for `lang`: Inter and JetBrains Mono first, then the craft-fonts faces
-/// (none without `CRAFT_FONTS_DIR`) and installed system fonts on demand, unless
+/// The interface font stack for `lang`: Figtree, Bricolage Grotesque and JetBrains Mono first, Inter for what they
+/// lack, then the craft-fonts faces (none without `CRAFT_FONTS_DIR`) and installed system fonts on demand, unless
 /// `PDFCRAFT_SYSTEM_FONTS=0`. Install it with [`UiFonts::install`] when the language changes.
 pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let platform = current_platform();
@@ -58,21 +62,32 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let monospace = FontRef::monospace();
     let medium = FontRef::named(MEDIUM);
     let semibold = FontRef::named(SEMIBOLD);
+    let heading = FontRef::named(HEADING);
+    let display = FontRef::named(DISPLAY);
     let codes: Vec<&str> = LANGUAGES.iter().map(|l| l.code).collect();
     let system_fonts_off = std::env::var_os("PDFCRAFT_SYSTEM_FONTS").is_some_and(|v| v == "0");
     let mut emoji = Emoji::default();
     emoji.monochrome = noto_emoji();
     let fonts = UiFonts::new(&SCRIPTS)
         .app_face("JetBrainsMono", own_face(platform, "JetBrainsMono", JETBRAINS_MONO), std::slice::from_ref(&monospace))
-        .app_face("Inter", own_face(platform, "Inter", pdfcraft_fonts::INTER_REGULAR), &[proportional.clone(), monospace.clone()])
-        .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))
-        .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold))
+        .app_face("Figtree", own_face(platform, "Figtree", FIGTREE), std::slice::from_ref(&proportional))
+        .app_face("Figtree-Medium", own_face(platform, "Figtree-Medium", FIGTREE_MEDIUM), std::slice::from_ref(&medium))
+        .app_face("Figtree-SemiBold", own_face(platform, "Figtree-SemiBold", FIGTREE_SEMIBOLD), std::slice::from_ref(&semibold))
+        .app_face("Bricolage-Heading", own_face(platform, "Bricolage-Heading", BRICOLAGE_HEADING), std::slice::from_ref(&heading))
+        .app_face("Bricolage-Display", own_face(platform, "Bricolage-Display", BRICOLAGE_DISPLAY), std::slice::from_ref(&display))
+        // Behind them all: Cyrillic, Greek and the signs the two faces above were not drawn for.
+        .app_face(
+            "Inter",
+            own_face(platform, "Inter", pdfcraft_fonts::INTER_REGULAR),
+            &[proportional.clone(), monospace.clone(), medium.clone(), semibold.clone(), heading.clone(), display.clone()],
+        )
         .family(Family::named(MEDIUM).weight(500))
         .family(Family::named(SEMIBOLD).weight(600))
-        // As production's default fonts, with no system face: Hack draws the triangles and arrows (▸, ⇧) that
-        // Inter and JetBrains Mono lack in every family, the weighted ones included, and Noto Emoji the check mark
-        // and other text symbols.
-        .egui_face("Hack", &[proportional, monospace, medium, semibold])
+        .family(Family::named(HEADING).weight(600))
+        .family(Family::named(DISPLAY).weight(600))
+        // With no system face Hack draws the triangles and arrows (▸, ⇧) the faces above lack in every family, the
+        // weighted ones included, and Noto Emoji the check mark and other text symbols.
+        .egui_face("Hack", &[proportional, monospace, medium, semibold, heading, display])
         .emoji(emoji)
         .craft_faces(pdfcraft_fonts::CRAFT_FONTS)
         .languages(&codes)
@@ -85,8 +100,11 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     if system_fonts_off { fonts.on_demand(Arc::new(NoCandidates)) } else { fonts.on_demand(Arc::new(SystemCandidates)) }
 }
 
-const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
+const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Regular.ttf");
+const FIGTREE_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Medium.ttf");
+const FIGTREE_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Figtree-SemiBold.ttf");
+const BRICOLAGE_HEADING: &[u8] = include_bytes!("../../../assets/fonts/BricolageGrotesque-Heading.ttf");
+const BRICOLAGE_DISPLAY: &[u8] = include_bytes!("../../../assets/fonts/BricolageGrotesque-Display.ttf");
 const JETBRAINS_MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 /// The OS locale tag, which orders the regional Han faces when the interface language has none.
@@ -148,7 +166,7 @@ mod tests {
 
     #[test]
     fn windows_hinting_changes_only_the_jetbrains_symmetric_rendering_field() {
-        for name in ["Inter", "Inter-Medium", "Inter-SemiBold", "JetBrainsMono"] {
+        for name in ["Figtree", "Figtree-Medium", "Figtree-SemiBold", "Bricolage-Heading", "Bricolage-Display", "Inter", "JetBrainsMono"] {
             assert_eq!(primary_tweak(FontPolicyPlatform::Other, name), FontTweak::default(), "non-Windows {name}");
             let windows = primary_tweak(FontPolicyPlatform::Windows, name);
             if name == "JetBrainsMono" {
