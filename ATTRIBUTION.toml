@@ -31,6 +31,28 @@ usage = "README picture"
 sha256 = "c70daeb99dbd32a35d3d73d38e2edef31221a93a1eac4c65341c3bad821ef68e"
 
 [[asset]]
+path = "docs/images/app-light.png"
+title = "PDFount with a paragraph open for typing, light look"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "README picture"
+sha256 = "a593da250c54dd2cd3a5c53324adb846b2a6b34e833d091c9974f69baad22fa3"
+
+[[asset]]
+path = "docs/images/app-dark.png"
+title = "PDFount with a paragraph open for typing, dark look"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "README picture"
+sha256 = "5b5de3541abc432ade4ff4aa49b13ad653f765cb3889b0c945bd89260af98595"
+
+[[asset]]
 path = "assets/app-icon/pdfount-1024.png"
 title = "PDFount app icon"
 author = "Ayush Sharma"

@@ -4,12 +4,14 @@
 
 Every font, icon, picture and model in PDFount, with its author, source and licence. The machine-readable list, with the SHA-256 of each file, is [ATTRIBUTION.toml](ATTRIBUTION.toml). Licence texts are kept beside the assets and summarised in [NOTICE](NOTICE).
 
-## In this repository (138)
+## In this repository (140)
 
 | Asset | Title | Author | Licence | Source | Used for |
 |---|---|---|---|---|---|
 | `docs/images/banner.svg` | PDFount banner; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1) | Ayush Sharma | MIT OR Apache-2.0 | this repository | Top of the README |
 | `docs/images/before-after.png` | A page before and after an edit in PDFount | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/app-light.png` | PDFount with a paragraph open for typing, light look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/app-dark.png` | PDFount with a paragraph open for typing, dark look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
 | `assets/app-icon/pdfount-1024.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |
 | `assets/app-icon/pdfount-128.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |
 | `assets/app-icon/pdfount-256.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |
