@@ -18,6 +18,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_MIN_STACK: "8388608"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   windows:
@@ -59,20 +61,25 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: Tests (${{ matrix.os }})
+    name: ${{ matrix.part.name }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        part:
+          - name: Engine tests
+            packages: -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine
+          - name: Interface tests
+            packages: -p pdfcraft-ui-egui -p pdfcraft
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Test fonts, editing and the engine
-        run: cargo test --locked -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine
+          key: ${{ matrix.part.name }}
+      - run: cargo test --locked --no-fail-fast ${{ matrix.part.packages }}
 
   scores:
     name: Editing scores

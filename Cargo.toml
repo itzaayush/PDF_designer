@@ -172,9 +172,8 @@ opt-level = 1
 opt-level = 1
 
 [profile.release]
-lto = "thin"
-# Give LLVM room to compile in parallel without dropping ThinLTO.
-codegen-units = 4
+lto = false
+codegen-units = 16
 
 # Release speed for trying and measuring, without the slow whole-program step
 # (`cargo build --profile perf`).
