@@ -19,6 +19,13 @@ Today it holds what generated appearances need without a font program:
   `set_undrawn_mark` (`UNDRAWN_MARK`, read back by `undrawn_mark`) so the edit is reported and
   flattening refuses. `script_missing` names what the typed-signature script font and its Inter fallback both lack.
 
+Every build holds the document fonts of this repository (`assets/fonts/documents`, SIL OFL 1.1, with a
+manifest): `DOCUMENT_FONTS`. `stand_in` picks the one that draws a letter a document's own font lacks: a
+font with the same letter widths (Liberation Sans for Arial and Helvetica, Liberation Serif for Times New
+Roman, Liberation Mono for Courier New, Carlito for Calibri, Caladea for Cambria, Gelasio for Georgia),
+else the nearest of its kind, weight and slant. `installed` finds the very font a document names among the
+fonts of this computer, and `embedding::embed_cut` puts only the letters in use into the document.
+
 It also holds the fonts of the optional [craft-fonts](https://github.com/storytold/craft-fonts)
 build input. `build.rs` embeds them as `CRAFT_FONTS` when the build sets
 `CRAFT_FONTS_DIR=<checkout>` (and fails if it can't while `CRAFT_FONTS_REQUIRED=1`, as releases
