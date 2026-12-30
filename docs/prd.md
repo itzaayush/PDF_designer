@@ -274,7 +274,7 @@ A supplier sends a twelve-page PDF made in Word, and one figure and one date in 
 
 ### 7.3 Technical metrics
 
-Measured on 30 and 31 December 2026 on the Windows laptop with the scoring tool of 9.5: 11 PDFs made with Word, Excel and Edge, 779 edits for PdfCraft and 812 for PDFount (it can also edit the Hindi file, which PdfCraft refused).
+Measured on 30 and 31 December 2026 on the Windows laptop with the scoring tool of 9.5: 11 PDFs made with Word, Excel and Edge, 779 edits for PdfCraft and 808 for PDFount (it can also edit the Hindi file, which PdfCraft refused).
 
 | Measure | PdfCraft | PDFount | Target |
 |---|---|---|---|
@@ -284,7 +284,7 @@ Measured on 30 and 31 December 2026 on the Windows laptop with the scoring tool 
 | No letter drawn as nothing | 92% | 100% | 100% |
 | Text on the page equals the text in the file | 98% | 100% | 100% |
 | Nothing else moved, overlapped or changed | 74% | 99% | 99% or more |
-| Largest growth of the file after one edit | Not comparable: it adds no font | 29 KB | Under 100 KB |
+| Largest growth of the file after one edit | Not comparable: it adds no font | 21 KB | Under 100 KB |
 | Typing in a paragraph | Not measured | In the next frame for 199 of 200 letters | The letter shows in the next frame |
 | Scrolling a 200-page text PDF | Not measured | 1 of 900 steps late | Under 1% of frames late |
 | First page of a 100-page PDF | Not measured | 0.2 s | Within 0.5 s |
