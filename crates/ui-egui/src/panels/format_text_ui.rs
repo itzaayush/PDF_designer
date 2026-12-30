@@ -1,36 +1,39 @@
-//! Format text: the font; size, colour, lists and alignment; bold, italic, underline, superscript and
-//! subscript; line and paragraph spacing; horizontal scale and character spacing. One framework
-//! `FormatText` panel serves a paragraph being edited (with the fonts already on its page and the
-//! spacing controls) and added text (the page's fonts, installed/loaded fonts, standard families,
-//! size, colour, style, alignment and character spacing). What PdfCraft can't apply yet (lists, or
-//! line and paragraph spacing and scale for added text) is shown disabled and says so
-//! ([`unsupported`]).
+//! Format text: what the inspector sets of a paragraph being edited, of added text and of the text about to be added.
+//! The font card stands first for a paragraph ([`crate::panels::font_card`]); under it the font, the size with bold,
+//! italic, underline and the scripts, the colour with the document's own colours first, the alignment and the spacing.
+//! What added text cannot take yet (line and paragraph spacing, letter width) is not shown for it; a control that
+//! this one text cannot take is there and says why ([`unsupported`]).
 //!
-//! This module maps the panel's values from the thing being formatted ([`values`]) and its edits back
-//! onto it ([`apply`]); the layout, the number fields and their parsing are the framework's.
+//! This module maps the controls' values from the thing being formatted ([`values`]) and their edits back onto it
+//! ([`apply`]); the fields and their parsing are the framework's.
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::EditEvent;
+use craft::behavior::{EditEvent, IconId, Mixed};
 #[cfg(not(target_arch = "wasm32"))]
-use craft::font_manager::picker::{HostFontGroup, HostFontRow};
-#[cfg(not(target_arch = "wasm32"))]
-use craft::text::ui::character::FontPickerSource;
+use craft::font_manager::picker::{FontPicker, HostFontGroup, HostFontRow};
 use craft::text::ui::character::{
-    BaselinePosition, CharacterChange, CharacterValues, FormatControl, FormatText, FormatTextChange, FormatTextOutput, LineSpacing, ParagraphChange,
-    ParagraphValues, TextAlign as PanelAlign,
+    BaselinePosition, COLOR_KEY, CharacterChange, CharacterValues, CharacterWords, FormatControl, FormatTextChange, FormatTextWords, LineSpacing,
+    ParagraphChange, ParagraphValues, ParagraphWords, TextAlign as PanelAlign,
 };
-use craft::theme::Rgba;
-use craft::ui::contract::ShowContainer as _;
-use craft::ui::runtime::env::Label;
-use craft::ui::sections::{HeaderStrength, Section};
+use craft::theme::{Rgba, TypeRole};
+use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft::ui::layout_components::Stack;
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::{Env, Label, LengthUnits, UnitKind};
+use craft::ui::runtime::requests::ColorRequest;
+use craft::ui::text::{NumberField, NumberOutput, NumberPick};
+use egui::{Rect, Sense, Vec2, pos2, vec2};
 use pdfcraft_engine::text_script::Script;
 use pdfcraft_engine::{AddedText, FontFamily, TextAlign};
 
+use super::font_card::{CardAsk, FontCard};
 use crate::PdfCraftApp;
 use crate::content_ui::TextDraft;
 use crate::edit_text_ui::{Extras, LineEditor, SelectionFormatting};
-
+use crate::kit::{Board, Brush, Painted, Spot, Weight, ink, quiet_fields};
 /// A font picked in the font row. The caller applies it, since keeping the paragraph's own font
 /// also means restoring the family it started with.
 #[derive(Clone, Debug, PartialEq)]
@@ -452,9 +455,9 @@ fn pick_installed<'a>(
     wanted.or_else(|| of_family().find(|f| f.face == f.family || face_style(f) == "Regular")).or_else(|| of_family().next())
 }
 
-/// Format text for `target`, and its edits applied. The colour swatch's request opens the app's
-/// colour picker, whose answer is applied to the same target when it comes. `fmt` is the open
-/// paragraph's ([`values`]); `sources` are the page's document fonts.
+/// Format text for `target`, and its edits applied: the font card of an open paragraph, then the font, the size and
+/// style, the colour, the alignment and the spacing. `fmt` is the open paragraph's ([`values`]); `sources` are the
+/// page's document fonts. The colour picker's answer is applied to the same target when it comes.
 pub(crate) fn panel(
     app: &mut PdfCraftApp,
     ui: &mut egui::Ui,
@@ -463,79 +466,447 @@ pub(crate) fn panel(
     fmt: Option<&SelectionFormatting>,
     sources: &[(String, String)],
 ) {
-    let shown = Section::fixed(tl!("Format text").to_string()).strength(HeaderStrength::Overline).show(ui, |ui, _| {
-        #[cfg(not(target_arch = "wasm32"))]
-        let installed = app.installed_document_fonts(false);
-        show(
-            ui,
-            &target,
-            fmt,
+    let card = font_card(app, view, &target);
+    let colors = document_colors(app, ui, view, &target);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.installed_document_fonts(false);
+    let shown = Stack::new().label(tl!("Format text")).fill_width().gap(Gap::Item).show(ui, |ui, _| {
+        let ask = card.as_ref().and_then(|card| {
+            let doc = app.views.get(view).and_then(|view| app.session.get(view.id))?;
+            let ask = card.show(ui, doc);
+            ui.add_space(Env::of(ui).tokens.space.gap.tight);
+            ask
+        });
+        let controls = Controls {
+            v: values(&target, fmt, sources),
+            unsupported: unsupported(&target),
+            target: &target,
             sources,
+            colors: &colors,
             #[cfg(not(target_arch = "wasm32"))]
-            installed,
-        )
+            installed: app.document_fonts.as_ref(),
+        };
+        (ask, controls.show(ui))
     });
-    let Some(mut out) = shown.inner else { return };
-    if let Some(request) = out.requests.take_color() {
-        let which = target.recolour();
+    let Some((ask, out)) = shown.inner else { return };
+    if let Some(CardAsk::FontFile) = ask
+        && let Target::Paragraph(ed) = &target
+    {
+        app.pick_files(crate::files::FilePurpose::TextFont { page: ed.page }, false);
+    }
+    let which = target.recolour();
+    if let Some(request) = out.other_color {
         app.open_colour_picker(crate::colour_picker::PickerHost::App, request, move |app, ctx, color| recolour(ctx, app, view, which, color));
+    }
+    if let Some(color) = out.color {
+        recolour(ui.ctx(), app, view, which, color);
+        return;
     }
     apply(ui.ctx(), app, view, target, &out.edits);
 }
 
-/// The Format text controls for `target`, shown. On desktop, the font row is the font picker over
-/// the installed families with the page's fonts, the standard three and `Load font…` above them.
-fn show(
-    ui: &mut egui::Ui,
-    target: &Target,
-    fmt: Option<&SelectionFormatting>,
-    sources: &[(String, String)],
-    #[cfg(not(target_arch = "wasm32"))] installed: Option<&crate::files::InstalledFonts>,
-) -> FormatTextOutput {
-    let v = values(target, fmt, sources);
-    let unsupported = unsupported(target);
-    let families: Vec<String> = STANDARD.iter().map(|f| f.label().to_string()).collect();
-    let sizes: Vec<f32> = SIZES.iter().map(|v| *v as f32).collect();
-    let scales: Vec<f32> = SCALES.iter().map(|v| *v as f32).collect();
-    let char_spacings: Vec<f32> = CHAR_SPACINGS.iter().map(|v| *v as f32).collect();
-    let paragraph_spacings: Vec<f32> = PARAGRAPH_SPACINGS.iter().map(|v| *v as f32).collect();
-    let mut line_presets = vec![LineSpacing::Auto];
-    line_presets.extend(LINE_SPACINGS.iter().map(|v| LineSpacing::Multiple(*v as f32)));
-    let range = |r: &RangeInclusive<f64>| *r.start() as f32..=*r.end() as f32;
-    let mut text = FormatText::new(tl!("Format text").to_string(), &v.character, &v.paragraph, &families)
-        .line_presets(&line_presets)
-        .size_presets(&sizes)
-        .size_range(range(&SIZE_RANGE))
-        .scale_presets(&scales)
-        .scale_range(range(&SCALE_RANGE))
-        .char_spacing_presets(&char_spacings)
-        .char_spacing_range(range(&CHAR_SPACING_RANGE))
-        .paragraph_spacing_presets(&paragraph_spacings)
-        .paragraph_spacing_range(range(&PARAGRAPH_SPACING_RANGE))
-        .unsupported(&unsupported);
-    // With nothing to set it on the row still reads Auto, as production's does, not Mixed.
-    text = text.line_spacing(v.line_spacing.unwrap_or(LineSpacing::Auto));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        static EMPTY_CATALOG: std::sync::OnceLock<std::sync::Arc<craft::font_catalog::Catalog>> = std::sync::OnceLock::new();
-        let keep_source = matches!(target, Target::Paragraph(_));
-        let rows = font_groups(Some(sources), keep_source, installed.map(|i| i.files.as_slice()));
-        let groups: Vec<HostFontGroup<'_>> = rows.iter().map(|rows| HostFontGroup::new(None, rows)).collect();
-        let catalog = match installed {
-            Some(installed) => &installed.catalog,
-            None => EMPTY_CATALOG.get_or_init(|| {
-                let catalog = std::sync::Arc::new(craft::font_catalog::Catalog::of_files(Vec::new()));
-                let _ = catalog.families();
-                catalog
-            }),
-        };
-        let source = FontPickerSource::new(catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key));
-        text.font_picker(source).show(ui)
-    }
-    #[cfg(target_arch = "wasm32")]
-    text.show(ui)
+/// What there is to say about the font of the open paragraph; nothing for text added in this session.
+fn font_card(app: &PdfCraftApp, view: usize, target: &Target) -> Option<FontCard> {
+    let Target::Paragraph(ed) = target else { return None };
+    let view = app.views.get(view)?;
+    let doc = app.session.get(view.id)?;
+    let base_font = with_blocks(view, doc, ed.page, |blocks| blocks.get(ed.block).map(|block| block.base_font.clone()))?;
+    FontCard::of(doc, view.id, ed, &base_font)
 }
 
+/// `read` over the paragraphs of `page`: the ones the page view has, when they are of the document as it is.
+fn with_blocks<R>(view: &crate::DocView, doc: &pdfcraft_engine::Document, page: usize, read: impl FnOnce(&[pdfcraft_engine::TextBlock]) -> R) -> R {
+    match view.session.edit_lines.get(&page) {
+        Some((generation, blocks)) if *generation == doc.edit_generation() => read(blocks),
+        _ => read(&doc.text_blocks(page)),
+    }
+}
+
+/// How many colours are offered in one row, the document's own first.
+const COLORS: usize = 7;
+
+/// The colours of the page the text stands on, the one with the most text first, then the theme's own to fill the row.
+/// Read again only when the document changed.
+fn document_colors(app: &PdfCraftApp, ui: &egui::Ui, view: usize, target: &Target) -> Palette {
+    let Some(view) = app.views.get(view) else { return Palette::default() };
+    let Some(doc) = app.session.get(view.id) else { return Palette::default() };
+    let page = match target {
+        Target::Paragraph(ed) => ed.page,
+        Target::Draft(draft) => draft.page,
+        Target::Added { page, .. } => *page,
+        Target::Armed(_) => view.current(),
+    };
+    let key = (format!("{:?}", view.id), doc.edit_generation(), page);
+    let id = egui::Id::unique("document-colors");
+    if let Some((of, palette)) = ui.data(|data| data.get_temp::<((String, u64, usize), Palette)>(id))
+        && of == key
+    {
+        return palette;
+    }
+    let mut own: Vec<([u8; 3], usize)> = Vec::new();
+    with_blocks(view, doc, page, |blocks| {
+        for block in blocks.iter().filter(|block| !block.invisible) {
+            let Rgba([r, g, b, _]) = rgba(block.color);
+            let letters = block.text.chars().count();
+            match own.iter_mut().find(|(color, _)| *color == [r, g, b]) {
+                Some((_, count)) => *count += letters,
+                None => own.push(([r, g, b], letters)),
+            }
+        }
+    });
+    own.sort_by_key(|(_, letters)| std::cmp::Reverse(*letters));
+    let palette = Palette::of(own.into_iter().map(|(color, _)| color));
+    ui.data_mut(|data| data.insert_temp(id, (key, palette.clone())));
+    palette
+}
+
+/// The colours offered in one press.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Palette {
+    colors: Vec<[u8; 3]>,
+    /// How many of them, from the first, are the document's own.
+    own: usize,
+}
+
+impl Palette {
+    /// The document's own colours, and the theme's accents after them. Black is always there: it is what text is set in.
+    fn of(own: impl IntoIterator<Item = [u8; 3]>) -> Self {
+        let mut colors: Vec<[u8; 3]> = own.into_iter().take(COLORS - 2).collect();
+        let count = colors.len();
+        let others = std::iter::once([0; 3]).chain(crate::look::accents().iter().map(|accent| {
+            let Rgba([r, g, b, _]) = accent.light;
+            [r, g, b]
+        }));
+        for color in others {
+            if colors.len() < COLORS && !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+        Self { colors, own: count }
+    }
+}
+
+/// What the controls did in this pass.
+#[derive(Default)]
+struct Shown {
+    edits: Vec<EditEvent<FormatTextChange>>,
+    /// One of the offered colours was picked.
+    color: Option<craft::theme::Srgba>,
+    /// Another colour was asked for.
+    other_color: Option<ColorRequest>,
+}
+
+/// The controls of the text's look.
+struct Controls<'a> {
+    v: Values,
+    unsupported: Vec<(FormatControl, Label)>,
+    target: &'a Target,
+    sources: &'a [(String, String)],
+    colors: &'a Palette,
+    #[cfg(not(target_arch = "wasm32"))]
+    installed: Option<&'a crate::files::InstalledFonts>,
+}
+
+impl Controls<'_> {
+    /// Why `control` cannot be used for this text; `None` when it can.
+    fn reason(&self, control: FormatControl) -> Option<&Label> {
+        self.unsupported.iter().find(|(c, _)| *c == control).map(|(_, reason)| reason)
+    }
+
+    /// Whether `control` is there: what this kind of text cannot take yet is not shown.
+    fn offers(&self, control: FormatControl) -> bool {
+        self.reason(control).is_none()
+    }
+
+    fn show(&self, ui: &mut egui::Ui) -> Shown {
+        let env = Env::of(ui);
+        let mut out = Shown::default();
+        let t = env.tokens.clone();
+        let (width, height, gap) = (ui.available_width(), t.size.control.md, t.space.gap.item);
+        let row = |ui: &mut egui::Ui| ui.allocate_exact_size(vec2(width, height), Sense::hover()).0;
+        let painted = Painted::from_here(ui);
+
+        let font = row(ui);
+        self.font(ui, &env, font, &mut out);
+
+        let line = row(ui);
+        let toggles = height * 5.0;
+        let size = Rect::from_min_max(line.min, pos2(line.right() - toggles - gap, line.bottom()));
+        self.size(ui, &env, size.with_max_x(size.right().min(size.left() + t.size.length.number.md)), &mut out);
+        self.style(ui, &env, Rect::from_min_max(pos2(line.right() - toggles, line.top()), line.max), &mut out);
+
+        let line = row(ui);
+        self.color(ui, &env, line, &mut out);
+        let line = row(ui);
+        self.align(ui, &env, line, &mut out);
+        ui.add_space(t.space.gap.tight);
+        self.spacing(ui, &env, width, &mut out);
+        quiet_fields(ui, painted);
+        out
+    }
+
+    /// The font: the page's own fonts, the standard three and the installed ones.
+    fn font(&self, ui: &mut egui::Ui, env: &Env, rect: Rect, out: &mut Shown) {
+        let words = env.words::<CharacterWords>();
+        let family = self.v.character.family.clone().map_or(Mixed::Mixed, Mixed::Same);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            static EMPTY_CATALOG: std::sync::OnceLock<std::sync::Arc<craft::font_catalog::Catalog>> = std::sync::OnceLock::new();
+            let keep_source = matches!(self.target, Target::Paragraph(_));
+            let rows = font_groups(Some(self.sources), keep_source, self.installed.map(|i| i.files.as_slice()));
+            let groups: Vec<HostFontGroup<'_>> = rows.iter().map(|rows| HostFontGroup::new(None, rows)).collect();
+            let catalog = match self.installed {
+                Some(installed) => &installed.catalog,
+                None => EMPTY_CATALOG.get_or_init(|| {
+                    let catalog = std::sync::Arc::new(craft::font_catalog::Catalog::of_files(Vec::new()));
+                    let _ = catalog.families();
+                    catalog
+                }),
+            };
+            let picker = FontPicker::new(words.family.clone(), Bind::given(family), catalog).host(&groups);
+            let picker = match self.v.font.as_ref() {
+                Some(pick) => picker.current_host(pick.key()),
+                None => picker,
+            };
+            let picked = picker.show_at(ui, rect);
+            let ends = |event: &EditEvent<String>| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. });
+            let families = picked.edit.events.into_iter().filter(ends);
+            out.edits.extend(families.map(|event| event.map(|name| FormatTextChange::Character(CharacterChange::Family(name)))));
+            if let Some(style) = picked.picked_style {
+                out.edits.push(picked_once(FormatTextChange::Character(CharacterChange::Style(style)), &words.style));
+            }
+            if let Some(key) = picked.host_picked {
+                out.edits.push(picked_once(FormatTextChange::HostFont(key), &words.family));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let entries: Vec<Entry<String>> = STANDARD.iter().map(|f| Entry::new(f.label().to_owned(), f.label())).collect();
+            let picked = Select::new(words.family.clone(), Bind::given(family), &entries).placeholder("—").show_at(ui, rect);
+            out.edits.extend(picked.events.into_iter().map(|event| event.map(|name| FormatTextChange::Character(CharacterChange::Family(name)))));
+        }
+    }
+
+    fn size(&self, ui: &mut egui::Ui, env: &Env, rect: Rect, out: &mut Shown) {
+        let words = env.words::<CharacterWords>();
+        let presets = lengths(env, &SIZES);
+        let field = points(words.size.clone(), self.v.character.size, SIZE_RANGE, &presets);
+        numbers(field.show_at(ui, rect), out, |v| FormatTextChange::Character(CharacterChange::Size(v)));
+    }
+
+    /// Bold, italic, underline, superscript and subscript.
+    fn style(&self, ui: &mut egui::Ui, env: &Env, rect: Rect, out: &mut Shown) {
+        let words = env.words::<FormatTextWords>();
+        let cw = env.words::<CharacterWords>();
+        let position = |of: BaselinePosition| self.v.character.position.map(|position| position == of);
+        let raise = |of: BaselinePosition| move |on: bool| CharacterChange::Position(if on { of } else { BaselinePosition::Normal });
+        let toggles: [(&Label, &'static str, Option<bool>, FormatControl, &dyn Fn(bool) -> CharacterChange); 5] = [
+            (&words.bold, "text_bold", self.v.character.faux_bold, FormatControl::Bold, &CharacterChange::FauxBold),
+            (&words.italic, "text_italic", self.v.character.faux_italic, FormatControl::Italic, &CharacterChange::FauxItalic),
+            (&cw.underline, "text_underline", self.v.character.underline, FormatControl::Underline, &CharacterChange::Underline),
+            (
+                &cw.superscript,
+                "text_superscript",
+                position(BaselinePosition::Superscript),
+                FormatControl::Superscript,
+                &raise(BaselinePosition::Superscript),
+            ),
+            (&cw.subscript, "text_subscript", position(BaselinePosition::Subscript), FormatControl::Subscript, &raise(BaselinePosition::Subscript)),
+        ];
+        let side = rect.height();
+        for (at, (name, icon, on, control, change)) in toggles.into_iter().enumerate() {
+            let square = Rect::from_min_size(pos2(rect.left() + side * at as f32, rect.top()), Vec2::splat(side));
+            let button = ToggleButton::new(name.clone(), Bind::given(on.map_or(Mixed::Mixed, Mixed::Same))).icon(IconId::new(icon)).icon_only();
+            let button = match self.reason(control) {
+                Some(why) => button.enabled(false).tooltip(TooltipSpec::new(name.clone()).disabled_text(why.clone())),
+                None => button,
+            };
+            let events = button.show_at(ui, square).edit.events;
+            out.edits.extend(events.into_iter().map(|event| event.map(|on| FormatTextChange::Character(change(on)))));
+        }
+    }
+
+    /// The document's own colours as dots, a few more after a gap, and the way to any other colour.
+    fn color(&self, ui: &mut egui::Ui, env: &Env, rect: Rect, out: &mut Shown) {
+        let words = env.words::<CharacterWords>();
+        let now = self.v.character.color;
+        let well = Rect::from_min_max(pos2(rect.right() - rect.height(), rect.top()), rect.max);
+        let brush = Brush::new(ui);
+        let t = brush.tokens().clone();
+        let (dot, gap) = (t.size.icon.lg, t.space.gap.item);
+        let count = self.colors.colors.len();
+        let split = if self.colors.own > 0 && self.colors.own < count { gap } else { 0.0 };
+        // Room for the ring of the first dot, whose edge lines up with the fields.
+        let ring = 5.0;
+        let pitch = ((well.left() - gap - rect.left() - split - ring) / count.max(1) as f32).min(dot + gap);
+        let place = |at: usize| {
+            let x = ring + dot / 2.0 + pitch * at as f32 + if at >= self.colors.own { split } else { 0.0 };
+            Rect::from_center_size(pos2(x, rect.height() / 2.0), vec2(pitch, rect.height()))
+        };
+        let same = |color: [u8; 3]| now.is_some_and(|Rgba([r, g, b, _])| [r, g, b] == color);
+        let spots: Vec<Spot> = self
+            .colors
+            .colors
+            .iter()
+            .enumerate()
+            .map(|(at, [r, g, b])| {
+                let color = format!("#{r:02X}{g:02X}{b:02X}");
+                let own = at < self.colors.own;
+                let name = if own { tl!("{color}, a colour of this document") } else { tl!("Colour {color}") };
+                let name = crate::i18n::fmt(name, &[("color", &color)]);
+                Spot::new(place(at), name.clone()).tip(name).selected(same([*r, *g, *b]))
+            })
+            .collect();
+        let board = Board::new(tl!("Colours"), rect.size(), &spots).choices().show_at(ui, rect);
+        for ((color, spot), lit) in self.colors.colors.iter().zip(&spots).zip(&board.lit) {
+            let center = spot.rect.translate(rect.min.to_vec2()).center();
+            let [r, g, b] = *color;
+            let radius = dot / 2.0;
+            // Under the pointer a dot grows a little; the chosen one has a ring round it.
+            brush.painter.circle_filled(center, radius + lit.hover, egui::Color32::from_rgb(r, g, b));
+            brush.painter.circle_stroke(center, radius + lit.hover, egui::Stroke::new(1.0, ink(t.color.line.button_edge)));
+            if spot.selected || lit.focused {
+                let color = if spot.selected { t.color.accent.indicator } else { t.color.line.focus };
+                brush.painter.circle_stroke(center, radius + 3.0, egui::Stroke::new(t.stroke.focus, ink(color)));
+            }
+        }
+        if let Some([r, g, b]) = board.picked.and_then(|at| self.colors.colors.get(at)).copied() {
+            out.color = Some(craft::theme::Srgba::from(Rgba([r, g, b, 255])));
+        }
+        let other = IconButton::new(IconId::new("palette")).label(words.text_color.clone()).tooltip(tl!("Another colour…"));
+        if other.show_at(ui, well).clicked() {
+            out.other_color = Some(ColorRequest::new(COLOR_KEY, now.map(craft::theme::Srgba::from)).title(words.text_color.clone()));
+        }
+    }
+
+    fn align(&self, ui: &mut egui::Ui, env: &Env, rect: Rect, out: &mut Shown) {
+        let words = env.words::<ParagraphWords>();
+        let entries = [
+            (PanelAlign::Left, "align_left", &words.left),
+            (PanelAlign::Center, "align_center", &words.center),
+            (PanelAlign::Right, "align_right", &words.right),
+            (PanelAlign::JustifyLeft, "align_justify", &words.justify_left),
+        ]
+        .map(|(align, icon, name)| Entry::new(align, name.clone()).icon(IconId::new(icon)));
+        let value = self.v.paragraph.align.map_or(Mixed::Mixed, Mixed::Same);
+        let brush = Brush::new(ui);
+        brush.fill(rect, brush.tokens().shape.radius.button, brush.tokens().color.surface.sunken);
+        let strip = Segmented::new(words.alignment.clone(), Bind::given(value), &entries).sizing(Sizing::FillWidth);
+        let strip = match self.reason(FormatControl::Align) {
+            Some(why) => strip.enabled(false).tooltip(TooltipSpec::new(words.alignment.clone()).disabled_text(why.clone())),
+            None => strip,
+        };
+        if let Some(align) = strip.show_at(ui, rect).events.landed().copied() {
+            out.edits.push(picked_once(FormatTextChange::Paragraph(ParagraphChange::Align(align)), &words.alignment));
+        }
+    }
+
+    /// Two by two: the space between lines and between letters, between paragraphs, and how wide the letters are.
+    fn spacing(&self, ui: &mut egui::Ui, env: &Env, width: f32, out: &mut Shown) {
+        let words = env.words::<FormatTextWords>();
+        let brush = Brush::new(ui);
+        let t = brush.tokens().clone();
+        let (caption, height, gap) = (t.typography.caption.line_height + t.space.gap.tight, t.size.control.md, t.space.gap.item);
+        let half = (width - gap) / 2.0;
+        let offered: Vec<FormatControl> =
+            [FormatControl::LineSpacing, FormatControl::CharSpacing, FormatControl::ParagraphSpacing, FormatControl::HorizontalScale]
+                .into_iter()
+                .filter(|control| self.offers(*control))
+                .collect();
+        for pair in offered.chunks(2) {
+            let (line, _) = ui.allocate_exact_size(vec2(width, caption + height), Sense::hover());
+            for (at, control) in pair.iter().enumerate() {
+                let left = line.left() + (half + gap) * at as f32;
+                let field = Rect::from_min_size(pos2(left, line.top() + caption), vec2(half, height));
+                let name = match control {
+                    FormatControl::LineSpacing => words.line_spacing.clone(),
+                    FormatControl::ParagraphSpacing => words.paragraph_spacing.clone(),
+                    FormatControl::CharSpacing => tl!("Letter spacing").into(),
+                    _ => tl!("Letter width").into(),
+                };
+                let font = brush.font(TypeRole::Caption, Weight::Regular);
+                let at = pos2(left + 1.0, line.top());
+                brush.text(at, egui::Align2::LEFT_TOP, env.view().resolve(&name).as_str(), font, t.color.text.muted, half);
+                self.spacing_field(ui, env, *control, name, field, out);
+            }
+        }
+    }
+
+    fn spacing_field(&self, ui: &mut egui::Ui, env: &Env, control: FormatControl, name: Label, rect: Rect, out: &mut Shown) {
+        match control {
+            FormatControl::LineSpacing => {
+                let units = env.units();
+                let mut offered = vec![LineSpacing::Auto];
+                offered.extend(LINE_SPACINGS.iter().map(|times| LineSpacing::Multiple(*times as f32)));
+                // With nothing to set it on it still reads Auto, not a mix.
+                let now = self.v.line_spacing.unwrap_or(LineSpacing::Auto);
+                if !offered.contains(&now) {
+                    offered.push(now);
+                }
+                let entries: Vec<Entry<LineSpacing>> = offered
+                    .into_iter()
+                    .map(|spacing| match spacing {
+                        LineSpacing::Multiple(times) => Entry::new(spacing, units.number(f64::from(times), 0..=2)),
+                        _ => Entry::new(spacing, tl!("As it is")),
+                    })
+                    .collect();
+                let picked = Select::new(name.clone(), Bind::given(now), &entries).show_at(ui, rect);
+                out.edits.extend(picked.events.into_iter().map(|event| event.map(FormatTextChange::LineSpacing)));
+            }
+            FormatControl::ParagraphSpacing => {
+                let presets = lengths(env, &PARAGRAPH_SPACINGS);
+                let field = points(name, self.v.paragraph.space_after, PARAGRAPH_SPACING_RANGE, &presets);
+                numbers(field.show_at(ui, rect), out, |v| FormatTextChange::Paragraph(ParagraphChange::SpaceAfter(v)));
+            }
+            FormatControl::CharSpacing => {
+                let presets = lengths(env, &CHAR_SPACINGS);
+                let field = points(name, self.v.character.char_spacing, CHAR_SPACING_RANGE, &presets);
+                numbers(field.show_at(ui, rect), out, |v| FormatTextChange::Character(CharacterChange::CharSpacing(v)));
+            }
+            _ => {
+                let units = env.units();
+                let presets: Vec<Entry<NumberPick>> =
+                    SCALES.iter().map(|scale| Entry::new(NumberPick::Number(*scale), units.text(UnitKind::Percent, *scale, 0..=0))).collect();
+                let field = NumberField::new(name, Bind::given(number(self.v.character.horizontal_scale)))
+                    .range(SCALE_RANGE)
+                    .unit_kind(UnitKind::Percent)
+                    .step(UnitKind::Percent.step())
+                    .max_decimals(1)
+                    .presets(&presets)
+                    .sizing(Sizing::FillWidth);
+                numbers(field.show_at(ui, rect), out, |v| FormatTextChange::Character(CharacterChange::HorizontalScale(v)));
+            }
+        }
+    }
+}
+
+/// A field over a length in points, with the lengths its menu offers.
+fn points<'a>(name: Label, value: Option<f32>, range: RangeInclusive<f64>, presets: &'a [Entry<NumberPick>]) -> NumberField<'a> {
+    let units = LengthUnits::new(UnitKind::Points, UnitKind::Points, UnitKind::POINTS_PER_INCH);
+    NumberField::length(name, Bind::given(number(value)), units).range(range).presets(presets).mixed_word(true).sizing(Sizing::FillWidth)
+}
+
+/// The rows of a length field's menu.
+fn lengths(env: &Env, points: &[f64]) -> Vec<Entry<NumberPick>> {
+    let units = env.units();
+    points.iter().map(|p| Entry::new(NumberPick::Number(*p), units.text(UnitKind::Points, *p, 0..=2))).collect()
+}
+
+/// A number as a field holds it; a missing one is a mix.
+fn number(value: Option<f32>) -> Mixed<Option<f64>> {
+    value.map_or(Mixed::Mixed, |value| Mixed::Same(Some(f64::from(value))))
+}
+
+/// Takes what a number field did as changes; a cleared field is none.
+fn numbers(field: NumberOutput, out: &mut Shown, change: impl Fn(f32) -> FormatTextChange) {
+    let set = field.edit.events.into_iter().filter(|event| !matches!(event.value(), Some(None)));
+    out.edits.extend(set.map(|event| event.map(|value| change(value.unwrap_or_default() as f32))));
+}
+
+/// A press that makes one change, as the event of it.
+fn picked_once(change: FormatTextChange, name: &Label) -> EditEvent<FormatTextChange> {
+    EditEvent::set(Mixed::Mixed, change, name.as_str().into(), None)
+}
 /// What a step of one change leaves for the caller, beyond the look and spacing it changed in place.
 enum Special {
     /// Superscript or Subscript, for the selected paragraphs' text.

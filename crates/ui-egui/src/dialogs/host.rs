@@ -4,8 +4,10 @@
 use craft::review::ui::signature::SignaturePadDialog;
 use craft::ui::dialog::{DialogId, StackDialog, dialog_id};
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog};
+use craft::ui::runtime::env::Env;
 
 use crate::PdfCraftApp;
+use crate::kit::finish_layers;
 
 /// Runs the dialogs for one pass: the stack dialogs, then the windows that are not stack dialogs, then the results.
 /// Each pass of a frame shows every dialog again and applies only its own input (`DialogHost::run`); a result is
@@ -18,6 +20,7 @@ pub(crate) fn run(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         app.dialogs.run(ui);
     }
     windows(app, ui);
+    finish_layers(&ctx, Env::of(ui).tokens.tokens());
     results(app, &ctx);
 }
 
@@ -76,6 +79,7 @@ fn results(app: &mut PdfCraftApp, ctx: &egui::Context) {
     app.pdfa_pass(ctx);
     app.word_count_pass(ctx);
     app.prompts_pass(ctx);
+    app.substitute_pass(ctx);
     app.attachment_description_pass(ctx);
     // Comments.
     app.comment_props_pass(ctx);

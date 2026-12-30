@@ -44,9 +44,9 @@ pub use sign_ui::{DigitalIdEntry, SignDraft, SignGraphic, SignStep};
 mod dialogs;
 mod shown_boxes;
 pub use edit_text_ui::{CropMode, ImageSelection};
+mod changes;
 mod editing;
 mod home;
-mod changes;
 mod hotbar;
 mod modes;
 mod panels;
@@ -851,8 +851,6 @@ pub struct PdfCraftApp {
     pub text_style: pdfcraft_engine::AddedText,
     /// PDF font resource names are local to a document and page.
     pub(crate) text_font_page: Option<(DocId, usize)>,
-    /// Edit a PDF shows its More tools.
-    pub(crate) edit_more: bool,
     /// The file Replace pages takes its pages from, once picked.
     pub(crate) replace_source: Option<std::sync::Arc<dialogs::page_dialogs::ReplaceSource>>,
     /// The fonts installed on this machine, for Add text and font embedding (desktop).

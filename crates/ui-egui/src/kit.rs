@@ -430,6 +430,89 @@ impl Painted {
     }
 }
 
+/// Fields drawn since `painted` was taken lose their strong edge: where there are many, their fill and their mark tell
+/// them, and a box round each makes a fence of them. The one with the focus keeps its ring.
+pub(crate) fn quiet_fields(ui: &Ui, painted: Painted) {
+    let line = Env::of(ui).tokens.color.line;
+    let at = |color: Rgba| ink(color).gamma_multiply(ui.opacity());
+    let (strong, quiet) = (at(line.control_edge), at(line.border));
+    painted.each(ui.ctx(), |shape| {
+        if let Shape::Rect(rect) = shape
+            && rect.stroke.color == strong
+        {
+            rect.stroke.color = quiet;
+        }
+    });
+}
+
+/// The framework's scroll bars as this app draws them. At rest one is a line as dark as text: it becomes a soft, round
+/// thumb a shade off what is under it, and gets stronger under the pointer and in the hand.
+pub(crate) fn soften_bar(shape: &mut Shape, t: &Tokens) {
+    let Shape::Rect(bar) = shape else { return };
+    let size = bar.rect.size();
+    let (across, along) = (size.min_elem(), size.max_elem());
+    if across > t.size.handle.sm + 0.5 || along < across * 3.0 {
+        return;
+    }
+    let c = &t.color;
+    let tones = [(c.text.faint, c.state.pressed), (c.text.muted, c.line.mark), (c.text.normal, c.text.faint)];
+    let Some((_, soft)) = tones.into_iter().find(|(was, _)| bar.fill == ink(*was)) else { return };
+    bar.fill = ink(soft);
+    // The line at rest grows inwards from the edge it lies along.
+    if across <= t.stroke.thick + 0.5 {
+        let more = t.size.handle.sm - across;
+        if size.x < size.y { bar.rect.min.x -= more } else { bar.rect.min.y -= more }
+    }
+    bar.corner_radius = UiTokens::corner(bar.rect.size().min_elem() / 2.0);
+}
+
+/// Finishes what the open dialogs and popovers painted: their scroll bars ([`soften_bar`]), and where a dialog's title
+/// stands. The framework centres the title in a strip along the top edge and keeps the whole padding of the body under
+/// it, which leaves the title high up and far from its text. The strip is low (`size.bar.dialog_title`), and the title
+/// comes down here to stand as far from the top as from the side, in line with the text.
+pub(crate) fn finish_layers(ctx: &Context, t: &Tokens) {
+    let strip = t.size.bar.dialog_title;
+    let down = t.space.pad.dialog + (t.typography.heading.line_height - strip) / 2.0;
+    let by = vec2(t.space.gap.tight, down);
+    let layers: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().filter(|layer| layer.order != egui::Order::Background).collect());
+    for layer in layers {
+        let mut under: Option<Rect> = None;
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(layer) else { return };
+            for at in 0..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, shape| {
+                        soften_bar(shape, t);
+                        match shape {
+                            Shape::Rect(rect) if is_strip(rect, strip) => under = Some(rect.rect),
+                            Shape::Text(title) if under.is_some_and(|strip| strip.contains(title.visual_bounding_rect().center())) => {
+                                title.pos += by;
+                                *clip = clip.union(clip.translate(by));
+                                under = None;
+                            }
+                            _ => {}
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
+/// Whether `rect` is the strip behind a dialog's title: as high as one, round at the top only.
+fn is_strip(rect: &egui::epaint::RectShape, height: f32) -> bool {
+    let corner = rect.corner_radius;
+    (rect.rect.height() - height).abs() <= 1.5 && rect.rect.width() > height * 4.0 && corner.nw > 0 && corner.sw == 0
+}
+
+fn walk_clipped(clipped: &mut ClippedShape, change: &mut dyn FnMut(&mut Rect, &mut Shape)) {
+    match &mut clipped.shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| change(&mut clipped.clip_rect, shape)),
+        Shape::PaintChunk(chunk) => Arc::make_mut(chunk).iter_mut().for_each(|inner| walk_clipped(inner, change)),
+        shape => change(&mut clipped.clip_rect, shape),
+    }
+}
+
 /// The pointer over an edge that can be dragged sideways.
 pub(crate) fn resize_cursor(ui: &Ui) {
     cursor::request(ui.ctx(), Cursor::System(CursorIcon::ResizeHorizontal), CursorPriority::Part);
@@ -579,6 +662,28 @@ impl Brush {
         let share = (rect.height() / rect.width().max(1.0) * size.x / size.y.max(1.0)).clamp(0.0, 1.0);
         let uv = Rect::from_min_size(uv.min, vec2(uv.width(), uv.height() * share));
         self.painter.add(egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, uv));
+    }
+
+    /// The room a chip with `word`, and an icon before it, takes.
+    pub fn chip_size(&self, word: &str, icon: Option<&str>) -> Vec2 {
+        let t = self.tokens();
+        let side = if icon.is_some() { t.size.icon.sm + t.space.gap.tight } else { 0.0 };
+        let words = self.width(word, self.font(TypeRole::Caption, Weight::Medium));
+        vec2(words + side + t.space.pad.chip * 2.0, t.typography.caption.line_height + t.space.gap.tight * 1.5)
+    }
+
+    /// A word on a pill: a state, never told by its colour alone.
+    pub fn chip(&self, rect: Rect, word: &str, icon: Option<&'static str>, soft: impl Into<Ink>, text: impl Into<Ink>) {
+        let t = self.tokens();
+        let (soft, text) = (soft.into(), text.into());
+        self.fill(rect, rect.height() / 2.0, soft);
+        let mut left = rect.left() + t.space.pad.chip;
+        if let Some(icon) = icon {
+            let side = t.size.icon.sm;
+            self.icon(Rect::from_center_size(pos2(left + side / 2.0, rect.center().y), Vec2::splat(side)), icon, text);
+            left += side + t.space.gap.tight;
+        }
+        self.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, word, self.font(TypeRole::Caption, Weight::Medium), text, rect.right() - left);
     }
 
     /// A key's name on a small cap, its right edge at `right`. Returns where it stands.

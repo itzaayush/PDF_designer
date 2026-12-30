@@ -2,11 +2,11 @@
 
 use craft::ui::contract::Bind;
 use craft::ui::popover::DropVeil;
-use craft::ui::runtime::env::WindowKey;
+use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::shell::{AppShell, Slot};
 use egui::Shape;
 
-use crate::kit::Painted;
+use crate::kit::{Painted, soften_bar};
 use crate::{PdfCraftApp, side_panels};
 
 mod deck;
@@ -42,17 +42,20 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .top(Slot::new("deck").visible(deck), |_| None, |ui, _, app: &mut PdfCraftApp| deck::show(app, ui))
         .body(|ui, _, app: &mut PdfCraftApp| window_body(app, ui))
         .show(ui, app);
-    without_rules(ui.ctx(), painted, window);
+    finish(ui, painted, window);
     // PLAN: assumed `set_screen_mode(&mut self, ScreenMode)` (pdf-shell-w8)
     app.set_screen_mode(out.screen_mode);
     app.changes.watch(&app.session, &app.views);
 }
 
-/// The shell draws a line under each bar. The title bar, the deck and the canvas are one surface here, so the lines go:
-/// whatever is as wide as the window and no more than a line high.
-fn without_rules(ctx: &egui::Context, painted: Painted, window: egui::Rect) {
+/// What the shell and its scroll bars have no setting for. A line is drawn under each bar, but the title bar, the deck
+/// and the canvas are one surface here, so the lines go: whatever is as wide as the window and no more than a line high.
+/// The scroll bars become soft thumbs.
+fn finish(ui: &egui::Ui, painted: Painted, window: egui::Rect) {
+    let tokens = Env::of(ui).tokens.clone();
     let across = |rect: egui::Rect| rect.width() >= window.width() - 1.0 && rect.height() <= 1.5 && rect.top() > window.top() + 1.0;
-    painted.each(ctx, |shape| {
+    painted.each(ui.ctx(), |shape| {
+        soften_bar(shape, &tokens);
         let bounds = match shape {
             Shape::Rect(rect) => rect.rect,
             Shape::LineSegment { points, .. } => egui::Rect::from_two_pos(points[0], points[1]),

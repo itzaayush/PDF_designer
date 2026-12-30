@@ -246,6 +246,10 @@ impl PdfCraftApp {
     /// of a side-by-side comparison), returning why it failed (already shown to the user).
     fn try_apply_edit_at(&mut self, ctx: &egui::Context, i: usize, edit: Edit) -> Result<(), pdfcraft_engine::EditError> {
         let Some(id) = self.views.get(i).map(|v| v.id) else { return Err(pdfcraft_engine::EditError::NoDocument) };
+        if let Some(check) = self.needs_substitute(i, &edit) {
+            self.ask_substitute(i, edit, &check);
+            return Err(pdfcraft_engine::EditError::Invalid(check.substitute_message()));
+        }
         // Taken whatever happens to this edit, so it never carries over to another.
         let across_pages = std::mem::take(&mut self.views[i].session.marks_across_pages).filter(|_| annotated_pages(&edit).is_some());
         let label = edit.label();
