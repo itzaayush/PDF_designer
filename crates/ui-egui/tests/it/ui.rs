@@ -78,12 +78,15 @@ fn toolbar_undo_redo_follow_document_history() {
 
 #[test]
 fn home_shows_welcome_and_tools() {
+    use egui::accesskit::Role;
     let h = harness(|_| {});
     h.get_by_label_contains("Welcome to PDFount");
-    assert!(h.query_all_by_label("Organize pages").count() >= 2, "tool list + home card");
-    // Home has no Open button of its own; the Documents strip's stays, inside the strip.
+    for button in ["Open a PDF", "Fix text", "Combine files", "Sign", "Compress", "Protect", "Turn into pictures"] {
+        h.get_by_role_and_label(Role::Button, button);
+    }
+    // The Documents strip's own Open stays too, inside the strip.
     let strip = h.get_by_label("Documents").rect();
-    let on_strip = h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Open").any(|b| {
+    let on_strip = h.query_all_by_role_and_label(Role::Button, "Open").any(|b| {
         let r = b.rect();
         strip.left() <= r.left() && r.right() <= strip.right() && strip.top() <= r.center().y && r.center().y <= strip.bottom()
     });
@@ -342,7 +345,7 @@ fn tools_and_rail_sides_swap_in_one_preferences_ok_while_tools_is_closed() {
     h.set_option("dialog", "preferences").unwrap();
     h.run_steps(3);
     pick_preference(&mut h, None, "Tools panel side", "Right");
-    pick_preference(&mut h, None, "Navigation rail side", "Left");
+    pick_preference(&mut h, None, "Page strip side", "Left");
     h.get_by_label("OK").click();
     h.run_steps(3);
     assert_eq!(side(&mut h, "tools_side"), "right", "a closed pane reports the side it opens on");
@@ -367,7 +370,7 @@ fn tools_and_rail_sides_swap_back_in_one_preferences_apply_while_tools_is_closed
     h.set_option("dialog", "preferences").unwrap();
     h.run_steps(3);
     pick_preference(&mut h, None, "Tools panel side", "Left");
-    pick_preference(&mut h, None, "Navigation rail side", "Right");
+    pick_preference(&mut h, None, "Page strip side", "Right");
     assert_eq!(side(&mut h, "rail_side"), "left", "the picks wait for Apply");
     h.get_by_label("Apply").click();
     h.run_steps(3);
@@ -423,7 +426,7 @@ fn home_removes_one_recent_file_or_clears_them_all() {
     let names: Vec<String> = h.state().recent.iter().map(|r| r.name.clone()).collect();
     assert_eq!(names, ["first.pdf", "third.pdf"], "only that file left the list");
     h.get_by(|n| n.role() == egui::accesskit::Role::ListItem && n.label().is_some_and(|s| s.starts_with("first.pdf,"))).click_secondary();
-    h.run_steps(2);
+    h.run_steps(3);
     h.get_by_label("Clear Recent Files").click();
     // The menu delivers its action after closing; the next frame draws the empty list.
     h.run_steps(3);
@@ -976,13 +979,13 @@ fn navigation_rail_toggles_between_right_and_left_and_persists() {
     assert_eq!(side(&mut h2, "rail_side"), "right");
     h2.set_option("dialog", "preferences").unwrap();
     h2.run_steps(3);
-    pick_preference(&mut h2, None, "Navigation rail side", "Left");
+    pick_preference(&mut h2, None, "Page strip side", "Left");
     h2.get_by_label("OK").click();
     h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_side"), "left");
     h2.set_option("dialog", "preferences").unwrap();
     h2.run_steps(3);
-    pick_preference(&mut h2, None, "Navigation rail side", "Right");
+    pick_preference(&mut h2, None, "Page strip side", "Right");
     h2.get_by_label("OK").click();
     h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_side"), "right");
@@ -1015,7 +1018,7 @@ fn view_controls_move_to_a_bar_at_the_top_and_persist() {
     assert_eq!(side(&mut h2, "rail_controls"), "rail");
     h2.set_option("dialog", "preferences").unwrap();
     h2.run_steps(3);
-    pick_preference(&mut h2, None, "Page navigation controls", "In a bar at the top");
+    pick_preference(&mut h2, None, "Page and zoom bar", "At the top");
     h2.get_by_label("OK").click();
     h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_controls"), "top");
@@ -1278,12 +1281,12 @@ fn enabled(h: &Harness<'static, PdfCraftApp>, label: &str) -> Option<bool> {
 
 #[test]
 fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
-    // Four long names are wider than the strip: the tabs shrink instead of running under the
+    // Three long names are wider than the strip: the tabs shrink instead of running under the
     // search on the right, Open sits after them, and no arrows show.
     let name = |i: usize| format!("Statement {i} for the office records, scanned.pdf");
     let mut h = harness(move |app| {
         app.full_menu_bar = false;
-        for i in 0..4 {
+        for i in 0..3 {
             app.open_bytes(&egui::Context::default(), &name(i), None, FIXTURE.to_vec()).unwrap();
         }
     });
@@ -1292,14 +1295,14 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
     assert!(open.right() <= search(&h).left(), "Open {open:?} must not run under the search {:?}", search(&h));
     assert!(h.query_by_label("More tabs").is_none(), "every tab is in sight");
     let mut previous_right = f32::MIN;
-    for i in 0..4 {
+    for i in 0..3 {
         let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, &name(i)).rect();
         assert!(tab.left() >= previous_right - 0.5, "tabs must not overlap: {i} at {tab:?}");
         assert!(tab.right() <= open.left() + 0.5, "every tab fits before Open: {i} at {tab:?}, Open at {open:?}");
         previous_right = tab.right();
     }
     // Seven and twenty tabs: Open stays in sight left of the search.
-    for i in 4..7 {
+    for i in 3..7 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &name(i), None, FIXTURE.to_vec()).unwrap();
     }
@@ -2622,33 +2625,21 @@ fn the_edit_tab_turns_on_edit_text_and_images() {
     assert_eq!(h.state().quick_tool, QuickTool::Hand);
 }
 
-/// Organize pages in the Edit panel opens the Organize workspace: its own panel and the page grid,
-/// not the grid behind the Edit panel.
-#[test]
-fn organize_pages_from_the_edit_panel_opens_its_panel() {
-    use pdfcraft_ui_egui::LeftPanel;
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    support::outside_menus(&h, "Edit").click();
+/// Opens the More menu of the mode's tools.
+fn open_more(h: &mut Harness<'static, PdfCraftApp>) {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "More").click();
     h.run_steps(3);
-    assert_eq!(h.state().left, LeftPanel::Tool("edit"));
-    assert!(
-        h.query_by_label("Shift-click to select several objects. Drag empty space to select an area.").is_none(),
-        "no idle hint above Format text, as in Acrobat"
-    );
-    h.get_by_label("Organize pages").click();
-    h.run_steps(3);
-    assert_eq!(h.state().left, LeftPanel::Tool("organize"));
-    assert!(h.state().views[0].organize, "the page grid is showing");
 }
 
-/// Header and footer, Watermark and Background keep their Add / Update / Remove menu in the Edit
-/// panel, as under All tools: Update and Remove wait for the document to have that kind of mark.
+/// Header and footer, Watermark and Background keep their Add / Update / Remove menu among the Edit
+/// tools: Update and Remove wait for the document to have that kind of mark.
 #[test]
-fn the_edit_panel_keeps_the_add_update_remove_menu() {
+fn the_edit_tools_keep_the_add_update_remove_menu() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    support::outside_menus(&h, "Edit").click();
+    support::mode_tab(&h, "Edit").click();
     h.run_steps(3);
-    h.get_by_label("Watermark").click();
+    open_more(&mut h);
+    support::menu_row(&h, "Watermark").click();
     h.run_steps(3);
     assert_eq!(enabled(&h, "Add watermark…"), Some(true));
     assert_eq!(enabled(&h, "Remove watermark"), Some(false), "nothing to remove yet");
@@ -2669,15 +2660,18 @@ fn menus_keep_the_ampersand_of_labels_and_names() {
         app.add_tab_to_group(0, group);
     });
     let menu_row = |h: &Harness<'static, PdfCraftApp>, label: &str| h.query_by_role_and_label(egui::accesskit::Role::MenuItem, label).is_some();
-    support::outside_menus(&h, "Edit").click();
+    support::mode_tab(&h, "Edit").click();
     h.run_steps(3);
-    h.get_by_label("Header and footer").click();
+    open_more(&mut h);
+    support::menu_row(&h, "Header & footer").click();
     h.run_steps(3);
     for label in ["Add header & footer…", "Update header & footer…", "Remove header & footer"] {
         assert!(menu_row(&h, label), "{label}");
     }
-    h.key_press(egui::Key::Escape);
-    h.run_steps(3);
+    for _ in 0..2 {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    }
 
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "last.pdf").click_secondary();
     h.run_steps(3);
@@ -3034,7 +3028,7 @@ fn home_recent_context_menu_reveals_the_target_without_opening_or_removing_it() 
     h.run_steps(4);
     queue.run_all();
     h.run_steps(2);
-    let label = "Show in Folder";
+    let label = "Show in folder";
     h.get_by(|n| n.role() == egui::accesskit::Role::ListItem && n.label().is_some_and(|s| s.starts_with("target.pdf,"))).click_secondary();
     h.run_steps(3);
     assert!(!h.get_by_label(label).accesskit_node().is_disabled());
@@ -3136,7 +3130,8 @@ fn unused_document_tab_space_moves_and_zooms_the_window(os: craft::window::polic
     }
 
     let strip = h.get_by_label("Documents").rect();
-    let open = h.get_by_label("Open").rect();
+    // The start page has a part named Open too.
+    let open = h.get_by_role_and_label(egui::accesskit::Role::Button, "Open").rect();
     let empty = egui::pos2((open.right() + strip.right()) / 2.0, strip.center().y);
     assert!(strip.contains(empty) && !open.contains(empty));
     let button = |pressed| egui::Event::PointerButton { pos: empty, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
