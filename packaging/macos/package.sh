@@ -23,6 +23,8 @@ APP="$STAGE/PDFount.app"
 rm -rf "$ROOT/dist"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET_DIR/$TARGET/release/pdfount" "$APP/Contents/MacOS/PDFount"
+# Only a debugger reads the names of its functions.
+strip -x "$APP/Contents/MacOS/PDFount"
 cp assets/app-icon/pdfount.icns "$APP/Contents/Resources/PDFount.icns"
 cp assets/app-icon/pdfount-document.icns "$APP/Contents/Resources/PDFountDocument.icns"
 cp NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$APP/Contents/Resources/"
