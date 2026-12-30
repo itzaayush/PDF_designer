@@ -4647,21 +4647,31 @@ fn text_is_one_click_away_after_escape_in_edit() {
     open_the_first_line(&mut h);
 }
 
-/// Nor a tool of Edit that has done its work.
+/// Nor a tool of Edit that has done its work, whichever way the new text was finished: a click on the page's text would
+/// put another box over it.
 #[test]
 fn text_is_one_click_away_after_adding_text_in_edit() {
-    let mut h = harness(1, |_| {});
-    support::outside_menus(&h, "Edit").click();
-    h.run_steps(3);
-    assert!(h.execute("edit.text"));
-    h.run_steps(2);
-    let page = h.state().views[0].page_screen_rect(0).expect("on screen");
-    click_at(&mut h, page.min + page.size() * egui::vec2(0.2, 0.15));
-    h.event(egui::Event::Text("Reviewed".into()));
-    h.run_steps(2);
-    h.get_by_label("Done adding text").click();
-    h.run_steps(3);
-    open_the_first_line(&mut h);
+    for finish in ["the button", "the keys", "a click beside it"] {
+        let mut h = harness(1, |_| {});
+        support::outside_menus(&h, "Edit").click();
+        h.run_steps(3);
+        assert!(h.execute("edit.text"));
+        h.run_steps(2);
+        let page = h.state().views[0].page_screen_rect(0).expect("on screen");
+        click_at(&mut h, page.min + page.size() * egui::vec2(0.2, 0.15));
+        h.event(egui::Event::Text("Reviewed".into()));
+        h.run_steps(2);
+        match finish {
+            "the button" => h.get_by_label("Done adding text").click(),
+            "the keys" => h.key_press_modifiers(Modifiers::COMMAND, Key::Enter),
+            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.5, 0.9)),
+        }
+        h.run_steps(3);
+        let s = h.state();
+        assert_eq!(s.session.get(s.views[0].id).unwrap().added().len(), 1, "{finish} keeps the text");
+        assert_eq!(s.quick_tool, pdfcraft_ui_egui::QuickTool::EditText, "after {finish}");
+        open_the_first_line(&mut h);
+    }
 }
 
 /// Edit was left with the paragraph [`edit_tab_with_an_open_paragraph`] opened: Edit text & images

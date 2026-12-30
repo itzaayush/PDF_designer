@@ -242,7 +242,7 @@ pub struct ContentView {
     pub(crate) queued: Option<QueuedText>,
     /// Select the item an add creates (the page's item count before it).
     pub select_added: Option<(usize, usize)>,
-    /// Done was pressed on the open box: the page body returns to Select ([`ContentView::take_done`]).
+    /// The open box was finished: the page body puts the tool down ([`ContentView::take_done`]).
     done: bool,
     preview: Option<Preview>,
     drawn: Option<DraftPaint>,
@@ -251,7 +251,7 @@ pub struct ContentView {
 }
 
 impl ContentView {
-    /// Whether Done ended the box since the last call; the page body goes back to Select then.
+    /// Whether a box was finished since the last call; the page body puts the tool down then.
     pub(crate) fn take_done(&mut self) -> bool {
         std::mem::take(&mut self.done)
     }
@@ -1131,7 +1131,7 @@ fn draft_session(
         }
         return None;
     }
-    cv.done |= done;
+    cv.done = true;
     cv.drawn = None;
     cv.queue_draft(doc.added())
 }

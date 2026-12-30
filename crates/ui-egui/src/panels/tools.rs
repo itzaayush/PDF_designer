@@ -54,14 +54,13 @@ pub(super) fn data_hue(g: &ToolGroup) -> DataColor {
     DataColor::new(Color32::from_rgb(g.hue[0], g.hue[1], g.hue[2]))
 }
 
-/// One line of text in the body: a section heading, or a quiet note. It takes its line's height, so the controls
-/// and the list after it keep the panel's room.
-pub(super) fn caption_row(ui: &mut egui::Ui, text: &str, heading: bool) {
+/// A section heading in the body. It takes its line's height, so the controls and the list after it keep the panel's
+/// room.
+pub(super) fn caption_row(ui: &mut egui::Ui, text: &str) {
     let label = text.to_owned();
     let list = List::<usize>::new(label.clone()).sizing(Sizing::Content).natural_height(true);
     list.selection(Bind::given(Selection::default())).show_items(ui, &Rows(1), &mut |_, _| {
-        let row = ListRow::new(label.clone());
-        if heading { row.heading().ink(RowInk::Dimmed) } else { row.ink(RowInk::Muted) }
+        ListRow::new(label.clone()).heading().ink(RowInk::Dimmed)
     });
 }
 
@@ -259,7 +258,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
         run = Some(cmd);
     }
     if g.id == "fill_sign" {
-        caption_row(ui, tl!("Sign yourself"), true);
+        caption_row(ui, tl!("Sign yourself"));
         if let Some(cmd) = crate::fill_sign::signature_entries(ui, app) {
             run = Some(cmd);
         }
