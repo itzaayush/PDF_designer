@@ -339,6 +339,7 @@ impl Session {
                         text_blocks: TextBlocksCache::default(),
                         as_opened,
                         loaded_fonts: Vec::new(),
+                        set_aside: Vec::new(),
                     }),
                     None,
                 )

@@ -6003,6 +6003,84 @@ fn revert_goes_back_to_the_saved_version() {
     assert_eq!(d.info.pages[0].rotation, 0);
 }
 
+/// File ▸ Restore original: the file as it first was comes back as a step that can be undone, and a save writes it
+/// byte for byte. Until then the disk holds the saved file, which is what Undo and Revert go back to.
+#[test]
+fn the_original_comes_back_byte_for_byte() {
+    let (mut s, id) = session_with(2);
+    let original = s.get(id).unwrap().bytes.clone();
+    s.apply(id, Edit::DeletePages { pages: vec![0] }).unwrap();
+    let saved = s.save_bytes(id).unwrap();
+    s.mark_saved(id, saved.clone(), None).unwrap();
+
+    s.restore(id, original.clone()).unwrap();
+    assert!(s.get(id).unwrap().dirty, "the disk still holds the saved file");
+    assert_eq!(page_texts(&s, id), ["Page 1", "Page 2"]);
+    assert_eq!(s.save_bytes(id).unwrap(), original);
+
+    assert_eq!(s.undo(id).unwrap().as_str(), "Restore original");
+    assert!(!s.get(id).unwrap().dirty, "undone, it is the file on the disk again");
+    assert_eq!(s.save_bytes(id).unwrap(), saved);
+    assert_eq!(page_texts(&s, id), ["Page 2"]);
+
+    s.redo(id).unwrap();
+    assert_eq!(s.save_bytes(id).unwrap(), original);
+    s.revert(id).unwrap();
+    assert_eq!(page_texts(&s, id), ["Page 2"]);
+    assert!(!s.get(id).unwrap().dirty);
+
+    s.restore(id, original.clone()).unwrap();
+    s.mark_saved(id, original.clone(), None).unwrap();
+    assert!(!s.get(id).unwrap().dirty);
+    s.undo(id).unwrap();
+    assert!(s.get(id).unwrap().dirty, "the disk holds the original now");
+    assert_eq!(page_texts(&s, id), ["Page 2"]);
+}
+
+/// Editing goes on after the original came back, on top of it.
+#[test]
+fn a_restored_original_can_be_edited_and_saved() {
+    let (mut s, id) = session_with(3);
+    let original = s.get(id).unwrap().bytes.clone();
+    s.apply(id, Edit::DeletePages { pages: vec![0] }).unwrap();
+    let saved = s.save_bytes(id).unwrap();
+    s.mark_saved(id, saved, None).unwrap();
+    s.restore(id, original.clone()).unwrap();
+    s.apply(id, Edit::RotatePages { pages: vec![2], degrees: 90 }).unwrap();
+    let bytes = s.save_bytes(id).unwrap();
+    assert!(bytes.starts_with(&original), "the change is added to the original");
+    s.mark_saved(id, bytes, None).unwrap();
+    assert_eq!(page_texts(&s, id), ["Page 1", "Page 2", "Page 3"]);
+    s.undo(id).unwrap();
+    s.undo(id).unwrap();
+    assert_eq!(page_texts(&s, id), ["Page 2", "Page 3"], "back past the restore");
+}
+
+/// A long session can be taken back in full, also when it was saved on the way.
+#[test]
+fn two_hundred_steps_go_back_and_forth_across_a_save() {
+    let (mut s, id) = session_with(1);
+    let title = |s: &Session| s.get(id).unwrap().info_value("Title");
+    let untitled = title(&s);
+    for n in 0..200 {
+        s.apply(id, Edit::SetInfo { key: "Title".into(), value: format!("T{n}") }).unwrap();
+        if n == 120 {
+            let saved = s.save_bytes(id).unwrap();
+            s.mark_saved(id, saved, None).unwrap();
+        }
+    }
+    for n in (0..199).rev() {
+        s.undo(id).unwrap();
+        assert_eq!(title(&s), Some(format!("T{n}")));
+    }
+    s.undo(id).unwrap();
+    assert_eq!(title(&s), untitled);
+    for n in 0..200 {
+        s.redo(id).unwrap();
+        assert_eq!(title(&s), Some(format!("T{n}")));
+    }
+}
+
 #[test]
 fn split_by_size_and_bookmarks_and_page_filters() {
     let (mut s, id) = session_with(6);

@@ -690,6 +690,7 @@ impl Session {
             return Err(e);
         }
         doc.edit_notices.clear();
+        Self::trade_saved(doc, step);
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
             && let Some((_, previous, ..)) = editor.redo.last()
@@ -730,6 +731,7 @@ impl Session {
             return Err(e);
         }
         doc.edit_notices.clear();
+        Self::trade_saved(doc, step);
         Self::sync_dirty(doc);
         if let Some(editor) = doc.editor.as_ref()
             && let Some((_, previous, ..)) = editor.undo.last()
@@ -741,6 +743,14 @@ impl Session {
         doc.generation += 1;
         doc.content_generation += 1;
         Ok(label)
+    }
+
+    /// `step` was undone or redone. The original [`Session::restore`] brings back is another file than the saved one,
+    /// with its own objects, so scripts start afresh.
+    fn trade_saved(doc: &mut Document, step: crate::HistoryStep) {
+        if doc.editor.as_mut().is_some_and(|e| e.trade_saved(step)) {
+            crate::js::replace_runtime(&mut doc.js_runtime);
+        }
     }
 
     /// Unsaved when the working graph is not the last opened or saved file. Undo back to that

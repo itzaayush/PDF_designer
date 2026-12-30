@@ -1,8 +1,13 @@
+use crate::history::SetAside;
+
 use super::{
-    Arc, DocId, Document, EditError, Keys, OpenError, RecoverySnapshot, RenderPool, SaveOptions, Session, SignOptions, StatusCaptions, TrustStore,
-    check_reopens, display_bytes, display_config, editor_signatures, guard, render_threads, writable, write_full, write_incremental,
-    xfa_sync_datasets,
+    Arc, DocId, Document, EditError, Keys, Label, MAX_UNDO, OpenError, RecoverySnapshot, RenderPool, SaveOptions, Scope, Session, SignOptions,
+    StatusCaptions, TrustStore, check_reopens, display_bytes, display_config, editor_signatures, guard, render_threads, writable, write_full,
+    write_incremental, xfa_sync_datasets,
 };
+
+/// The undo step of [`Session::restore`].
+pub(crate) const RESTORE: &str = "Restore original";
 
 impl Session {
     /// The bytes to write for Save: an incremental update of the file as opened/last saved,
@@ -107,6 +112,7 @@ impl Session {
             editor.saved_redaction_lineage = editor.redaction_lineage.clone();
             editor.saved_keys = keys;
             editor.unsaved_file = false;
+            editor.set_aside.clear();
             // The saved file holds what opening appended: from now on it is the file.
             editor.as_opened = None;
         }
@@ -159,6 +165,7 @@ impl Session {
         self.invalidate_javascript(id);
         let doc = self.doc_mut(id)?;
         let editor = doc.editor.as_mut().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
+        editor.back_to_saved();
         let base = editor.saved.clone();
         // The saved file opens with the passwords it was saved with. The current snapshot may
         // be an older revision (undo past that save), so its own base is not the saved file.
@@ -184,6 +191,33 @@ impl Session {
         // Reverting reopens the saved file, in a fresh realm: its opening scripts run again,
         // as they do on opening it (#269).
         self.run_open_scripts(id);
+        Ok(())
+    }
+
+    /// File ▸ Restore original: `original`, the document's file as it first was, takes the place of what is open, as
+    /// a step that can be undone. The disk holds the last saved file until the next save, which writes `original` as
+    /// it is; Revert goes back to the saved file.
+    pub fn restore(&mut self, id: DocId, original: Arc<Vec<u8>>) -> Result<(), OpenError> {
+        let before = self.get(id).and_then(|d| d.editor.clone());
+        self.reload(id, original)?;
+        if let Some(before) = before
+            && let Some(doc) = self.docs.iter_mut().find(|d| d.id == id)
+            && let Some(editor) = doc.editor.as_mut()
+        {
+            let step = crate::HistoryStep::next();
+            let aside = SetAside { step, saved: before.saved, keys: before.saved_keys, unsaved: before.unsaved_file };
+            editor.set_aside = before.set_aside;
+            editor.set_aside.push(aside);
+            editor.undo = before.undo;
+            editor.undo.push((Label::of(RESTORE), before.cos, before.keys, Scope::Full, before.redaction_lineage, step));
+            if editor.undo.len() > MAX_UNDO {
+                editor.undo.remove(0);
+            }
+            editor.file = before.file;
+            editor.loaded_fonts = before.loaded_fonts;
+            editor.unsaved_file = true;
+            doc.dirty = true;
+        }
         Ok(())
     }
 

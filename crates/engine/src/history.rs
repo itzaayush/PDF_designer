@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::{AppearanceCache, Edit, EditError, Shape};
 
 /// Undo/redo depth. Snapshots share unchanged data, so this is memory-cheap.
-pub(crate) const MAX_UNDO: usize = 100;
+pub(crate) const MAX_UNDO: usize = 200;
 
 /// The passwords that go with one state of a document (protection can change them).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -193,6 +193,19 @@ pub(crate) struct Editor {
     pub(crate) as_opened: Option<AsOpened>,
     /// The loaded fonts saving left out of the file or reduced in it: usable on until closing.
     pub(crate) loaded_fonts: Vec<crate::full_fonts::Kept>,
+    /// The saved file of each time [`Session::restore`](crate::Session::restore) put the original in its place,
+    /// until the next save.
+    pub(crate) set_aside: Vec<SetAside>,
+}
+
+/// The saved file while the original takes its place, or the original while that step is undone.
+#[derive(Clone)]
+pub(crate) struct SetAside {
+    /// The step that brought the original back.
+    pub(crate) step: HistoryStep,
+    pub(crate) saved: Arc<Vec<u8>>,
+    pub(crate) keys: Keys,
+    pub(crate) unsaved: bool,
 }
 
 /// The file as read, before opening appended PdfCraft's own revisions to it.
@@ -220,6 +233,26 @@ impl Clone for TextBlocksCache {
 }
 
 impl Editor {
+    /// `step` was undone or redone. When it is one that brought the original back, the original and the saved file
+    /// trade places again; returns whether it was.
+    pub(crate) fn trade_saved(&mut self, step: HistoryStep) -> bool {
+        let Some(aside) = self.set_aside.iter_mut().find(|a| a.step == step) else { return false };
+        std::mem::swap(&mut self.saved, &mut aside.saved);
+        std::mem::swap(&mut self.saved_keys, &mut aside.keys);
+        std::mem::swap(&mut self.unsaved_file, &mut aside.unsaved);
+        true
+    }
+
+    /// Makes [`Self::saved`] the file on the disk again, also when the original was brought back since.
+    pub(crate) fn back_to_saved(&mut self) {
+        let in_effect = |a: &SetAside| self.undo.iter().any(|s| s.5 == a.step);
+        if let Some(at) = self.set_aside.iter().position(in_effect) {
+            let aside = self.set_aside.swap_remove(at);
+            (self.saved, self.saved_keys, self.unsaved_file) = (aside.saved, aside.keys, aside.unsaved);
+        }
+        self.set_aside.clear();
+    }
+
     /// The text blocks on `page` (0-based), from the cache when the document hasn't changed.
     pub(crate) fn text_blocks(&self, page: usize) -> Result<Arc<Vec<pdfcraft_edit::TextBlock>>, EditError> {
         if let Ok(cache) = self.text_blocks.0.lock()
