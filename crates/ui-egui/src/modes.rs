@@ -236,6 +236,11 @@ impl Mode {
         }
     }
 
+    /// What another tool gives way to once it is done or put down. In Edit any text stays one click away.
+    pub(crate) fn resting_tool(self) -> QuickTool {
+        if self == Mode::Edit { QuickTool::EditText } else { QuickTool::Select }
+    }
+
     /// The word on the switch.
     pub fn word(self) -> &'static str {
         match self {

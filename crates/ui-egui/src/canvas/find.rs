@@ -40,6 +40,8 @@ pub struct Find {
     /// The pass [`Find::bar_rect`] was drawn in: a tab in the background keeps the rect from when it was last shown,
     /// so only the bars drawn in the latest pass take a click.
     pub bar_pass: u64,
+    /// The words to find had the keyboard in the last pass.
+    in_query: bool,
 }
 
 /// The search and the current match the Search panel's list was last scrolled to.
@@ -265,6 +267,14 @@ fn replace_hint(ui: &egui::Ui) {
     brush.text(at, egui::Align2::LEFT_CENTER, tl!("Replace with"), font, t.color.text.faint, t.size.length.field.md);
 }
 
+/// Whether the keyboard is in a field or on a button in the upper row of the bar at `bar`, where the words to find are.
+/// `None` when it is anywhere else.
+fn focus_in_upper_row(ui: &egui::Ui, bar: Option<Rect>) -> Option<bool> {
+    let focused = focus::focused_rec(ui.ctx())?;
+    let (at, bar) = (ui.ctx().read_response(focused.stop.id)?.rect.center(), bar?);
+    (bar.contains(at) && at.y < bar.center().y).then_some(focused.stop.text)
+}
+
 /// The find bar at the page view's top edge, end-aligned. In Edit text mode (`editing`) it offers a
 /// Replace row: Replace changes the highlighted match, Replace all every match, each inside its own
 /// paragraph.
@@ -294,6 +304,13 @@ pub(super) fn find_bar(view: &mut DocView, pages: usize, area: Rect, editing: bo
                     .map(|rec| rec.stop.id)
                     .filter(|&id| keys::intents_of(ui.ctx(), Some(id), false).untaken(&keys::Intent::Cancel));
                 let had_query = !find.query.is_empty();
+                // Tab goes on to the words to put in their place. The buttons stand between the two fields, and what is typed
+                // there is lost: Replace All would then delete the words. The runtime takes the key and moves the focus to the
+                // first button, which only Tab and the pointer do.
+                let pointed = ui.input(|input| input.pointer.any_down() || input.pointer.any_released());
+                if editing && find.replacing && find.in_query && had_query && !pointed && focus_in_upper_row(ui, find.bar_rect) == Some(false) {
+                    find.bar.open_replace();
+                }
                 let Find { query, options, matches, bar, replacement, replacing, .. } = &mut *find;
                 let mut find_bar = FindBar::new(query, options, matches).state(bar).progress(searched, pages);
                 if editing {
@@ -312,6 +329,7 @@ pub(super) fn find_bar(view: &mut DocView, pages: usize, area: Rect, editing: bo
         .inner;
     find.bar_rect = Some(shown.response.rect);
     find.bar_pass = ui.ctx().cumulative_pass_nr();
+    find.in_query = focus_in_upper_row(ui, find.bar_rect) == Some(true);
     let Some((out, cleared_by_escape)) = shown.inner else { return };
     if out.closed || cleared_by_escape {
         view.find = None;

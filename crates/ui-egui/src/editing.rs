@@ -1633,7 +1633,7 @@ impl PdfCraftApp {
         let Some(queued) = queued else { return true };
         if accepted {
             if queued.done && !(self.quick_tool == crate::QuickTool::AddText && self.comment_prefs.pinned) {
-                self.quick_tool = crate::QuickTool::Select;
+                self.quick_tool = self.mode.resting_tool();
             }
             return true;
         }

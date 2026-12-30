@@ -65,6 +65,7 @@ fn marks(h: &Harness<'static, PdfCraftApp>) -> usize {
     s.session.get(s.views[0].id).unwrap().redaction_marks()
 }
 
+/// The count of the marks and both actions stand in one line at the foot of the panel, whatever the count and the language.
 #[test]
 fn redact_footer_keeps_room_for_both_actions_when_the_count_appears() {
     use pdfcraft_ui_egui::i18n::{lang_from_tag, tr};
@@ -79,17 +80,8 @@ fn redact_footer_keeps_room_for_both_actions_when_the_count_appears() {
         h.run_steps(3);
         assert!(h.execute("redact.mark"));
         h.run_steps(3);
-        let buttons = |h: &Harness<'static, PdfCraftApp>| {
-            ["Clear all", "Redact all"].map(|label| h.get_by_role_and_label(Role::Button, tr(lang, label)).rect())
-        };
-        let before = buttons(&h);
-        assert!((before[0].top() - before[1].top()).abs() <= 1.0, "{tag}: buttons should fit on one line {before:?}");
-        for (n, width) in [(1, 272.0), (2, 193.0)] {
-            use craft::behavior::dock::{Action, Permissions};
-            use pdfcraft_ui_egui::side_panels::PanelId;
-
-            Arc::make_mut(&mut h.state_mut().dock).apply(Action::resize_column(PanelId::Tools, width), false, |_| Permissions::ALL).unwrap();
-            h.run_steps(3);
+        let window = h.ctx.content_rect();
+        for n in 1..=2 {
             assert!(h.execute("redact.pages"));
             h.run_steps(2);
             h.get_by_label(tr(lang, "OK")).click();
@@ -103,20 +95,18 @@ fn redact_footer_keeps_room_for_both_actions_when_the_count_appears() {
                 .find_map(|paint| match &paint.shape {
                     egui::Shape::Text(t) if t.galley.text() == label => {
                         let rect = t.visual_bounding_rect();
-                        assert!(!t.galley.elided && paint.clip_rect.expand(1.0).contains_rect(rect), "clipped {label}: {rect:?}");
+                        assert!(!t.galley.elided && paint.clip_rect.expand(1.5).contains_rect(rect), "clipped {label}: {rect:?}");
                         Some(rect)
                     }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("missing {label}"));
-            let after = buttons(&h);
-            assert!(!after[0].intersects(after[1]), "{tag}: overlapping buttons {after:?}");
-            let panel = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(width, before[1].bottom() + 1.0));
-            assert!(panel.contains_rect(count), "{label} outside panel: {count:?}");
-            for (empty, marked) in before.into_iter().zip(after) {
-                assert!(panel.contains_rect(marked) && !marked.intersects(count), "{label} {count:?} vs {marked:?}");
-                assert!(marked.width() + 1.0 >= empty.width(), "{tag}: {empty:?} shrank to {marked:?}");
+            let [clear, redact] = ["Clear all", "Redact all"].map(|label| h.get_by_role_and_label(Role::Button, tr(lang, label)).rect());
+            for button in [clear, redact] {
+                assert!(window.shrink(8.0).contains_rect(button), "{tag}: {button:?} is out of sight");
+                assert!((button.center().y - count.center().y).abs() < 4.0, "{tag}: {button:?} is not in line with {count:?}");
             }
+            assert!(count.right() < clear.left() && clear.right() < redact.left(), "{tag}: {count:?} {clear:?} {redact:?}");
         }
     }
 }

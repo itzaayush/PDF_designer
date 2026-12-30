@@ -1,6 +1,6 @@
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
 use craft::theme::{
-    Variant,
+    TypeRole, Variant,
     variant::{Emphasis, Tone},
 };
 use craft::ui::buttons::Button;
@@ -9,7 +9,7 @@ use craft::ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, Outcome as _, Props as _, RowAlign, Scroll, SelectMode, Show as _, ShowCollection as _,
     ShowContainer as _, Sizing, clicked,
 };
-use craft::ui::display::Badge;
+use craft::ui::display::{Badge, Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{HueTarget, List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::notices::Notice;
@@ -54,14 +54,13 @@ pub(super) fn data_hue(g: &ToolGroup) -> DataColor {
     DataColor::new(Color32::from_rgb(g.hue[0], g.hue[1], g.hue[2]))
 }
 
-/// One line of text in the body: a section heading, or a quiet note. It takes its line's height, so the controls
-/// and the list after it keep the panel's room.
-pub(super) fn caption_row(ui: &mut egui::Ui, text: &str, heading: bool) {
+/// A section heading in the body. It takes its line's height, so the controls and the list after it keep the panel's
+/// room.
+pub(super) fn caption_row(ui: &mut egui::Ui, text: &str) {
     let label = text.to_owned();
     let list = List::<usize>::new(label.clone()).sizing(Sizing::Content).natural_height(true);
     list.selection(Bind::given(Selection::default())).show_items(ui, &Rows(1), &mut |_, _| {
-        let row = ListRow::new(label.clone());
-        if heading { row.heading().ink(RowInk::Dimmed) } else { row.ink(RowInk::Muted) }
+        ListRow::new(label.clone()).heading().ink(RowInk::Dimmed)
     });
 }
 
@@ -259,7 +258,7 @@ fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) 
         run = Some(cmd);
     }
     if g.id == "fill_sign" {
-        caption_row(ui, tl!("Sign yourself"), true);
+        caption_row(ui, tl!("Sign yourself"));
         if let Some(cmd) = crate::fill_sign::signature_entries(ui, app) {
             run = Some(cmd);
         }
@@ -285,19 +284,17 @@ pub(crate) fn footer(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     let marks = app.active_ids().and_then(|(_, id)| app.session.get(id)).map_or(0, |d| d.redaction_marks());
     let mut run = None;
-    // Let the count and actions wrap at their natural widths before the dock shortens their labels.
-    let _ = Row::new().fill_width().align(RowAlign::End).wrap(true).show(ui, |ui, _| {
+    // One line: the inspector keeps the height of one, so what wrapped would stand below its edge.
+    let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if marks > 0 {
-            caption_row(
-                ui,
-                &if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) },
-                false,
-            );
+            let count =
+                if marks == 1 { crate::i18n::fmt(tl!("1 mark"), &[]) } else { crate::i18n::fmt(tl!("{n} marks"), &[("n", &marks.to_string())]) };
+            Text::new(count).role(TypeRole::Label).shade(Shade::Muted).show(ui);
         }
         if Button::new(tl!("Clear all").to_owned()).enabled(marks > 0).show(ui).clicked() {
             run = Some("redact.clear");
         }
-        if Button::new(tl!("Redact all").to_owned()).enabled(marks > 0).show(ui).clicked() {
+        if Button::new(tl!("Redact all").to_owned()).variant(Variant::PRIMARY).enabled(marks > 0).show(ui).clicked() {
             run = Some("redact.apply");
         }
     });
