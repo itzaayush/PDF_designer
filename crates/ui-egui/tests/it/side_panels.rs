@@ -173,6 +173,16 @@ fn the_mode_switch_works_by_keyboard_and_accessibility() {
     }
 }
 
+/// A right click chooses nothing: it asks for a menu where there is one, and the switch has none.
+#[test]
+fn a_right_click_on_the_mode_switch_changes_no_mode() {
+    let mut h = harness(|_| {});
+    let before = h.state().mode;
+    crate::support::mode_tab(&h, "Edit").click_secondary();
+    h.run_steps(4);
+    assert_eq!(h.state().mode, before);
+}
+
 /// Removes every `name` from the arrays of a serialized workspace.
 fn without_panel(value: &mut serde_json::Value, name: &str) {
     match value {

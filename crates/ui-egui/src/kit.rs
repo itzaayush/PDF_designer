@@ -266,7 +266,8 @@ impl Component for Board<'_> {
             if !spot.enabled {
                 continue;
             }
-            part = part.sense(Sense::CLICK | Sense::FOCUS | Sense::CONTEXT_CLICK).focusable();
+            let sense = Sense::CLICK | Sense::FOCUS;
+            part = part.sense(if self.menus { sense | Sense::CONTEXT_CLICK } else { sense }).focusable();
             if self.deletes {
                 part = part.deletes();
             }
@@ -278,13 +279,13 @@ impl Component for Board<'_> {
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
-        for (at, spot) in self.spots.iter().enumerate().filter(|(_, spot)| spot.enabled) {
-            let _ = spot;
-            if cx.part_activated(SPOT.at(at as u64)).is_some() {
-                self.picked = Some(at);
-            }
-            if self.menus && cx.part_context_menu(SPOT.at(at as u64)).is_some() {
+        for (at, _) in self.spots.iter().enumerate().filter(|(_, spot)| spot.enabled) {
+            let part = SPOT.at(at as u64);
+            // A right click is a click of the part too, but it asks for the menu and picks nothing.
+            if self.menus && cx.part_context_menu(part).is_some() {
                 self.menu = Some(at);
+            } else if cx.part_activated(part).is_some() {
+                self.picked = Some(at);
             }
         }
         if self.deletes
