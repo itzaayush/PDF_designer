@@ -332,7 +332,7 @@ fn main() -> eframe::Result {
     pdfcraft_engine::allow_installed_fonts();
     let Some(raw_args) = prepare_launch() else { return Ok(()) };
     // First, so the panic hook and every start-up warning are recorded.
-    let logger = craft::platform::logs::install(craft::platform::logs::LogNames::new("pdfcraft"));
+    let logger = craft::platform::logs::install(craft::platform::logs::LogNames::new("pdfount"));
     if let Some(value) = pdfcraft_platform::crypto_env::dropped() {
         let name = pdfcraft_platform::crypto_env::IA32CAP;
         log::warn!("{name} was set to {value}; PDFount started again without it (aws-lc stops on a CPU feature the processor lacks)");
@@ -887,7 +887,7 @@ fn app_creator<'a>(
 
 /// Tell the user when wgpu draws on the processor (WARP on Windows, llvmpipe on Linux) rather than
 /// a GPU, which makes everything slower. egui-wgpu only logs it, so the reporter of #519 had to find
-/// it in pdfcraft.log. The OpenGL fallback isn't covered: glow only reports its renderer through
+/// it in pdfount.log. The OpenGL fallback isn't covered: glow only reports its renderer through
 /// `unsafe` calls.
 fn notify_software_renderer(app: &mut PdfCraftApp, device_type: eframe::wgpu::DeviceType) {
     if device_type == eframe::wgpu::DeviceType::Cpu {
