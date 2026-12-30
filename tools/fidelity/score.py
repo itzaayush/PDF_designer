@@ -2,9 +2,10 @@
 
     python tools/fidelity/score.py --cli target/release/pdfount-cli.exe --samples <folder> [--out report.json]
 
-Each paragraph gets five edits: one letter changed, a letter the page lacks added, a word deleted, three words
-added, a number replaced. The app saves each result; PDFium, which shares no code with the app, then says which
-fonts the page uses, whether every letter shows, what moved and which pixels changed. qpdf (through pikepdf)
+Each paragraph gets seven edits: one letter changed, a letter the page lacks added, a word deleted, three words
+added, a number replaced, a long sentence added so that rows are pushed down, and a second edit of a file that was
+edited, saved and opened again. The app saves each result; PDFium, which shares no code with the app, then says
+which fonts the page uses, whether every letter shows, what moved and which pixels changed. qpdf (through pikepdf)
 checks the file. Needs: pip install pypdfium2 pikepdf numpy
 """
 
@@ -17,13 +18,15 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 import numpy as np
 import pikepdf
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
-EDITS = ("letter", "new letter", "delete word", "add words", "number")
+EDITS = ("letter", "new letter", "delete word", "add words", "number", "long text")
+AGAIN = "edit again"
 SCALE = 2.0
 SPACES = " \t\r\n\u00a0\u00ad\u200b\ufeff\ufffe\x02"
 Char = collections.namedtuple("Char", "text font left top right bottom x y")
@@ -54,6 +57,12 @@ class Page:
             bitmap = self.page.render(scale=SCALE, grayscale=False)
             self._pixels = bitmap.to_numpy()[:, :, :3].astype(np.int16)
         return self._pixels
+
+    def shapes(self):
+        """Lines, boxes and pictures, by kind and place."""
+        kinds = (raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_SHADING)
+        places = [(o.type, o.get_bounds()) for o in self.page.get_objects(filter=kinds, max_depth=1)]
+        return [(kind, left, self.height - top, right, self.height - bottom) for kind, (left, bottom, right, top) in places]
 
     def chars(self):
         out = []
@@ -112,7 +121,15 @@ def draft(kind, text, page_text):
         while end < len(text) and text[end] == " ":
             end += 1
         return text[: middle.start()] + text[end:]
-    extra = "on the desk " if middle.group().isascii() else "और यह भी "
+    latin = middle.group().isascii()
+    if kind == "long text":
+        extra = (
+            "and then the whole team met again in the large room at the end of the hall to agree on what has to come next "
+            if latin
+            else "और फिर पूरी टीम बड़े कमरे में दोबारा मिली ताकि सब मिलकर तय कर सकें कि आगे का काम कैसे होगा "
+        )
+    else:
+        extra = "on the desk " if latin else "और यह भी "
     return text[: middle.start()] + extra + text[middle.start() :]
 
 
@@ -148,6 +165,72 @@ def squeeze(text):
     return re.sub(r"[\s\u00ad]+", "", text)
 
 
+def crowded(chars):
+    """How many pairs of letters are printed over each other. Letters of one glyph (fi, क्ष) and vowel signs don't count."""
+    chars = [c for c in chars if not unicodedata.category(c.text).startswith("M")]
+    if not chars:
+        return 0
+    left, right, x, y, tall = np.array([(c.left, c.right, c.x, c.y, c.bottom - c.top) for c in chars]).T
+    shared = np.minimum(right[:, None], right) - np.maximum(left[:, None], left)
+    narrower = np.minimum((right - left)[:, None], right - left)
+    row = np.abs(y[:, None] - y) < 0.45 * tall[:, None]
+    return int(np.triu(row & (shared > 0.4 * narrower) & (narrower > 0) & (np.abs(x[:, None] - x) > 0.01), 1).sum())
+
+
+def bounds(rects):
+    return [min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)]
+
+
+def disturbed(before, after, chars_before, chars_after, old_rect, rect):
+    """What changed around the edited paragraph. Rows below it may move down, all by the same amount and with the
+    lines and pictures that belong to them; everything else has to stay."""
+    faults = []
+    rest_before = [c for c in chars_before if not inside(c, old_rect)]
+    rest_after = [c for c in chars_after if not inside(c, rect)]
+    grown = max(0.0, (rect[3] - rect[1]) - (old_rect[3] - old_rect[1]))
+    push, pushed = 0.0, []
+    if len(rest_before) == len(rest_after):
+        pairs = [(a, b) for a, b in zip(rest_before, rest_after) if a.text == b.text]
+        steps = [b.y - a.y for a, b in pairs if abs(b.y - a.y) > 0.05]
+        if any(abs(a.x - b.x) > 0.05 for a, b in pairs) or (steps and not (max(steps) - min(steps) < 0.3 and 0 < max(steps) <= grown + 1.0)):
+            faults.append("moved")
+        elif steps:
+            push = steps[0]
+            pushed = [a for a, b in pairs if abs(b.y - a.y) > 0.05]
+    if crowded(chars_after) > crowded(chars_before):
+        faults.append("overlap")
+    if any(c.bottom > after.height + 1 or c.right > after.width + 1 for c in chars_after) and not any(
+        c.bottom > before.height + 1 or c.right > before.width + 1 for c in chars_before
+    ):
+        faults.append("off the page")
+    free = [old_rect, rect]
+    if pushed:
+        band = bounds([(c.left, c.top, c.right, c.bottom) for c in pushed])
+        free += [band, [band[0], band[1] + push, band[2], band[3] + push]]
+        now = after.shapes()
+        for shape in before.shapes():
+            kind, left, top, right, bottom = shape
+            x, y = (left + right) / 2, (top + bottom) / 2
+            if old_rect[0] - 3 <= x <= old_rect[2] + 3 and old_rect[1] - 3 <= y <= old_rect[3] + 3:
+                continue
+            step = push if band[0] - 3 <= x <= band[2] + 3 and band[1] - 3 <= y <= band[3] + 3 else 0.0
+            place = (left, top + step, right, bottom + step)
+            if not any(s[0] == kind and all(abs(p - q) < 0.5 for p, q in zip(s[1:], place)) for s in now):
+                faults.append("left behind" if step else "shape moved")
+                break
+    a, b = before.pixels(), after.pixels()
+    if a.shape != b.shape:
+        return faults + ["page size"]
+    differs = np.abs(a - b).max(axis=2) > 12
+    for r in free:
+        x0, y0 = int((r[0] - 3) * SCALE), int((r[1] - 3) * SCALE)
+        x1, y1 = int((r[2] + 3) * SCALE) + 1, int((r[3] + 3) * SCALE) + 1
+        differs[max(y0, 0) : max(y1, 0), max(x0, 0) : max(x1, 0)] = False
+    if differs.any():
+        faults.append(f"pixels: {int(differs.sum())}")
+    return faults
+
+
 def judge(before, after_path, index, old, new_text, after_listing, count_before, edited):
     """The findings for one saved edit: an empty list means nobody can tell."""
     faults = []
@@ -173,38 +256,7 @@ def judge(before, after_path, index, old, new_text, after_listing, count_before,
             faults.append("font: " + ", ".join(strange))
         if any(blank(after, c) for c in own):
             faults.append("blank")
-        rest_before = [c for c in chars_before if not inside(c, old["rect"])]
-        rest_after = [c for c in chars_after if not inside(c, rect)]
-        grown = max(0.0, (rect[3] - rect[1]) - (old["rect"][3] - old["rect"][1]))
-        pushed = False
-        if len(rest_before) == len(rest_after):
-            for a, b in zip(rest_before, rest_after):
-                if a.text != b.text:
-                    continue
-                if abs(a.x - b.x) > 0.05 or (abs(a.y - b.y) > 0.05 and not (grown and 0 < b.y - a.y <= grown + 1.0)):
-                    faults.append("moved")
-                    break
-                pushed |= b.y - a.y > 0.05
-        for c in own:
-            if any(
-                min(c.right, d.right) - max(c.left, d.left) > 0.8 and min(c.y, d.y) > max(c.y, d.y) - 0.45 * (c.bottom - c.top)
-                for d in rest_after
-                if abs(c.y - d.y) < 0.45 * (c.bottom - c.top)
-            ):
-                faults.append("overlap")
-                break
-        if not pushed:
-            a, b = before.pixels(), after.pixels()
-            if a.shape == b.shape:
-                differs = np.abs(a - b).max(axis=2) > 12
-                for r in (old["rect"], rect):
-                    x0, y0 = int((r[0] - 3) * SCALE), int((r[1] - 3) * SCALE)
-                    x1, y1 = int((r[2] + 3) * SCALE) + 1, int((r[3] + 3) * SCALE) + 1
-                    differs[max(y0, 0) : y1, max(x0, 0) : x1] = False
-                if differs.any():
-                    faults.append(f"pixels: {int(differs.sum())}")
-            else:
-                faults.append("page size")
+        faults += disturbed(before, after, chars_before, chars_after, old["rect"], rect)
     finally:
         after.close()
     try:
@@ -217,49 +269,73 @@ def judge(before, after_path, index, old, new_text, after_listing, count_before,
     return faults
 
 
+def opened(path, page):
+    return lambda n: [{"tool": "doc_open", "args": {"path": str(path)}}, {"tool": "text_paragraphs", "args": {"doc": n, "page": page}}]
+
+
+def attempt(cli, folder, page, tries):
+    """Makes, saves and judges edits, each given as (file, its Page, its paragraphs, the paragraph, kind, new text, had problems)."""
+    groups, outs = [], []
+    for at, (source, _, _, paragraph, kind, new, _) in enumerate(tries):
+        out = pathlib.Path(folder) / f"{kind.replace(' ', '-')}-{page}-{at}.pdf"
+        outs.append(out)
+        groups.append(
+            lambda n, source=source, number=paragraph["paragraph"], new=new, out=str(out): opened(source, page)(n)
+            + [
+                {"tool": "text_edit", "args": {"doc": n, "page": page, "paragraph": number, "text": new}},
+                {"tool": "doc_save", "args": {"doc": n, "path": out}},
+            ]
+        )
+    results = run(cli, groups, folder)
+    saved = [out for out in outs if out.exists()]
+    after = {out: value(r[-1]) for out, r in zip(saved, run(cli, [opened(out, page) for out in saved], folder))}
+    rows = []
+    for (source, before, paragraphs, paragraph, kind, new, had_problems), out, steps in zip(tries, outs, results):
+        step = next((s for s in steps if s.get("error")), steps[min(2, len(steps) - 1)])
+        row = {"page": page, "paragraph": paragraph["paragraph"], "edit": kind, "text": paragraph["text"][:60]}
+        reply = value(step)
+        if not out.exists() or step.get("error"):
+            row["refused"] = str(step.get("error") or "not saved")[:160]
+        else:
+            row["match"] = reply.get("font_match") or reply.get("paragraph", {}).get("font_match")
+            row["growth"] = out.stat().st_size - pathlib.Path(source).stat().st_size
+            row["faults"] = judge(before, str(out), page - 1, paragraph, new, after[out], len(paragraphs), {"had_problems": had_problems})
+        rows.append((row, out, after.get(out, {})))
+    return rows
+
+
 def score(cli, sample, folder, pages):
     with pikepdf.open(sample) as pdf:
         total, had_problems = len(pdf.pages), bool(pdf.check_pdf_syntax())
     rows = []
     for index in range(min(total, pages)):
-        def listed(path, page=index + 1):
-            return lambda n: [{"tool": "doc_open", "args": {"path": str(path)}}, {"tool": "text_paragraphs", "args": {"doc": n, "page": page}}]
-
-        paragraphs = value(run(cli, [listed(sample)], folder)[0][1]).get("paragraphs", [])
+        paragraphs = value(run(cli, [opened(sample, index + 1)], folder)[0][1]).get("paragraphs", [])
         before = Page(sample, index)
         page_text = "".join(c.text for c in before.chars())
-        groups, plan = [], []
+        tries = []
         for paragraph in paragraphs:
             for kind in EDITS:
                 new = draft(kind, paragraph["editor_text"], page_text)
-                if new is None or new == paragraph["editor_text"]:
-                    continue
-                out = pathlib.Path(folder) / f"{sample.stem}-{index}-{paragraph['paragraph']}-{EDITS.index(kind)}.pdf"
-                groups.append(
-                    lambda n, page=index + 1, number=paragraph["paragraph"], new=new, out=str(out): listed(sample)(n)
-                    + [
-                        {"tool": "text_edit", "args": {"doc": n, "page": page, "paragraph": number, "text": new}},
-                        {"tool": "doc_save", "args": {"doc": n, "path": out}},
-                    ]
-                )
-                plan.append((paragraph, kind, new, out))
-        results = run(cli, groups, folder)
-        saved = [p[3] for p in plan if p[3].exists()]
-        after = {str(out): value(r[-1]) for out, r in zip(saved, run(cli, [listed(out) for out in saved], folder))}
-        for (paragraph, kind, new, out), steps in zip(plan, results):
-            step = next((s for s in steps if s.get("error")), steps[min(2, len(steps) - 1)])
-            row = {"file": sample.name, "page": index + 1, "paragraph": paragraph["paragraph"], "edit": kind, "text": paragraph["text"][:60]}
-            reply = value(step)
-            if not out.exists() or step.get("error"):
-                row["refused"] = str(step.get("error") or "not saved")[:160]
-            else:
-                row["match"] = reply.get("font_match") or reply.get("paragraph", {}).get("font_match")
-                row["growth"] = out.stat().st_size - sample.stat().st_size
-                row["faults"] = judge(before, str(out), index, paragraph, new, after[str(out)], len(paragraphs), {"had_problems": had_problems})
-                out.unlink()
-            rows.append(row)
+                if new is not None and new != paragraph["editor_text"]:
+                    tries.append((sample, before, paragraphs, paragraph, kind, new, had_problems))
+        first = attempt(cli, folder, index + 1, tries)
         before.close()
-    return rows
+        rows += [row for row, _, _ in first]
+        second = []
+        for (row, out, listing), (_, _, _, _, kind, new, _) in zip(first, tries):
+            if kind != "add words" or "faults" not in row:
+                continue
+            blocks = listing.get("paragraphs", [])
+            block = next((b for b in blocks if squeeze(b["editor_text"]) == squeeze(new)), None)
+            newer = block and draft("letter", block["editor_text"], page_text)
+            if newer:
+                second.append((out, Page(str(out), index), blocks, block, AGAIN, newer, had_problems))
+        rows += [row for row, _, _ in attempt(cli, folder, index + 1, second)]
+        for _, page, *_ in second:
+            page.close()
+        for path in pathlib.Path(folder).glob("*.pdf"):
+            path.unlink()
+    return [{"file": sample.name, **row} for row in rows]
 
 
 def table(rows):
@@ -274,7 +350,7 @@ def table(rows):
 
         growth = max((r["growth"] for r in done), default=0) / 1024
         n = len(mine)
-        cells = [sum(not r["faults"] for r in done), without("font"), without("split"), without("blank"), without("text"), without("moved", "overlap", "pixels", "page")]
+        cells = [sum(not r["faults"] for r in done), without("font"), without("split"), without("blank"), without("text"), without("moved", "overlap", "off", "left", "shape", "pixels", "page")]
         lines.append(f"| {name} | {n} | " + " | ".join(f"{100 * c / n:.0f}%" if n else "-" for c in cells) + f" | {growth:.0f} KB |")
     return "\n".join(lines)
 
@@ -298,7 +374,9 @@ def main():
         raise SystemExit("no test PDFs found")
     print(table(rows))
     causes = collections.Counter(f.split(":")[0] for r in rows for f in r.get("faults", [])) + collections.Counter("refused" for r in rows if "refused" in r)
-    print("\nFaults:", ", ".join(f"{k} {n}" for k, n in causes.most_common()) or "none")
+    kinds = {k: [r for r in rows if r["edit"] == k] for k in (*EDITS, AGAIN)}
+    print("\nBy edit:", ", ".join(f"{k} {100 * sum(r.get('faults') == [] for r in mine) / len(mine):.0f}%" for k, mine in kinds.items() if mine))
+    print("Faults:", ", ".join(f"{k} {n}" for k, n in causes.most_common()) or "none")
     for r in [r for r in rows if r.get("faults") or "refused" in r][: options.faults]:
         print(f"  {r['file']} p{r['page']} #{r['paragraph']} {r['edit']}: {r.get('faults') or r['refused']} | {r['text']}")
     if options.out:
