@@ -5,9 +5,9 @@ use craft::ui::runtime::env::Env;
 use egui::{Rect, Ui, pos2, vec2};
 
 use super::{inspector, strip, view_island};
-use crate::PdfCraftApp;
 use crate::kit::{glide, region, time};
 use crate::panels::side_panels::{self, PanelId};
+use crate::{PdfCraftApp, RightPanel};
 
 /// The width the document keeps before a panel beside it gives way.
 const DOCUMENT_LEAST: f32 = 340.0;
@@ -39,8 +39,10 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
 fn beside(app: &mut PdfCraftApp, ui: &mut Ui, band: Rect, room: Rect) -> Rect {
     let mut free = room;
     let covered = app.all_tools_full || app.ocr_verify.open;
-    let open = app.right().filter(|_| app.active.is_some() && !covered);
-    let strip = app.active.is_some() && !covered && open.is_none();
+    // The page grid is all the pages already: the strip, or the panel of small pages, would only show them twice.
+    let grid = app.active.and_then(|at| app.views.get(at)).is_some_and(|view| view.organize);
+    let open = app.right().filter(|panel| app.active.is_some() && !covered && !(grid && *panel == RightPanel::Pages));
+    let strip = app.active.is_some() && !covered && !grid && open.is_none();
     let wanted = inspector::wanted(app).filter(|_| !covered);
     let kept = wanted.is_some() || !covered && inspector::edits(app);
 

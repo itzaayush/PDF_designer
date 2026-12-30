@@ -430,6 +430,28 @@ impl Painted {
     }
 }
 
+impl Painted {
+    /// Lets what was cut at the sides of `room` show `by` points past them. The framework cuts a grid of pages at its own
+    /// edges, through the insert buttons that stand on the edges of the outer pages.
+    pub fn past_sides(self, ctx: &Context, room: Rect, by: f32) {
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(self.layer) else { return };
+            for at in self.from..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, _| {
+                        if (clip.left() - room.left()).abs() < 1.0 {
+                            clip.min.x -= by;
+                        }
+                        if (clip.right() - room.right()).abs() < 1.0 {
+                            clip.max.x += by;
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
 /// Fields drawn since `painted` was taken lose their strong edge: where there are many, their fill and their mark tell
 /// them, and a box round each makes a fence of them. The one with the focus keeps its ring.
 pub(crate) fn quiet_fields(ui: &Ui, painted: Painted) {

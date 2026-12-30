@@ -73,7 +73,11 @@ const SCENES: &[Scene] = &[
         s.option("mode", "comment");
         s.option("panel", "comments");
     }),
-    scene("pages", "word-calibri.pdf", |s| s.option("mode", "pages")),
+    scene("pages", "word-calibri.pdf", |s| {
+        s.command("page.duplicate");
+        s.option("mode", "pages");
+        s.command("page.organize");
+    }),
     scene("forms", "word-calibri.pdf", |s| s.option("mode", "forms")),
     scene("protect", "word-calibri.pdf", |s| s.option("mode", "protect")),
     scene("palette", "word-calibri.pdf", |s| s.option("palette", "open")),

@@ -98,7 +98,8 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect, sizes:
     page_box(app, ui, index, field);
     let (count, _) = ui.allocate_exact_size(vec2(sizes.count, height), Sense::hover());
     let brush = Brush::new(ui);
-    let color = brush.tokens().color.text.muted;
+    let free = !crate::menus::gated(app);
+    let color = if free { brush.tokens().color.text.muted } else { brush.tokens().color.text.disabled };
     brush.text(count.center(), Align2::CENTER_CENTER, position, brush.font(TypeRole::Label, Weight::Regular), color, sizes.count);
     button(ui, "chevron_down", "view.next_page");
     rule(ui, sizes, height);
@@ -113,7 +114,7 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect, sizes:
     let two = app.views.get(index).is_some_and(|view| view.view.display == PageDisplay::TwoUp);
     // The rows' marks come from the commands' checked state (the catalog), not from here.
     let icon = if two { "columns-2" } else { "file-text" };
-    let opener = IconButton::new(IconId::new(icon)).label(tl!("Page display")).popup(PopupKind::Menu).show_at(ui, layout);
+    let opener = IconButton::new(IconId::new(icon)).label(tl!("Page display")).popup(PopupKind::Menu).enabled(free).show_at(ui, layout);
     let top = app.rail_controls_top;
     Menu::new(tl!("Page display")).opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
         for (at, group) in LAYOUT.iter().enumerate() {
@@ -137,6 +138,7 @@ fn rule(ui: &mut Ui, sizes: &Sizes, height: f32) {
 }
 
 fn page_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
+    let free = !crate::menus::gated(app);
     let Some(view) = app.views.get_mut(index) else { return };
     let Some(doc) = app.session.get(view.id) else { return };
     // Taken once, in the pass that shows the field, also while the field is not focused.
@@ -144,7 +146,7 @@ fn page_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
     let input = view.page_input_id();
     let focus_page = ui.ctx().data_mut(|data| data.remove_temp::<bool>(input.with("rail-placement-focus"))).unwrap_or_default();
     let field = TextField::new("Current page", Bind::bound(&mut view.page_input)).id(input).look(FieldLook::Quiet).centred();
-    let field = field.select_on_focus().select_all(reselect).submits();
+    let field = field.select_on_focus().select_all(reselect).submits().enabled(free);
     let field = if focus_page { field.request_focus(focus::FocusRequest::Take) } else { field };
     let edit = field.show_at(ui, rect);
     if !edit.events.is_empty() {
@@ -174,6 +176,7 @@ fn page_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
 }
 
 fn zoom_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
+    let free = !crate::menus::gated(app);
     let Some(view) = app.views.get_mut(index) else { return };
     let page = app.session.get(view.id).and_then(|doc| doc.info.pages.get(view.current()));
     let size = page.map_or(Size::new(1.0, 1.0), |page| Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0))));
@@ -188,7 +191,7 @@ fn zoom_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
     let bare = |env: &mut Overrides| {
         let _ = env.values.set(NumberLook::Plain);
     };
-    let field = with_env(ui, bare, |ui| ZoomField::new("Zoom", view.canvas_view(), size).scale(ZoomScale::Points).show_at(ui, rect));
+    let field = with_env(ui, bare, |ui| ZoomField::new("Zoom", view.canvas_view(), size).scale(ZoomScale::Points).enabled(free).show_at(ui, rect));
     // Asked before the data is locked: the question reads the context too.
     let focused = focus::is_focused(ui.ctx(), field.response.id);
     ui.data_mut(|data| data.insert_temp(typing, focused));
