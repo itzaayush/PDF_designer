@@ -272,6 +272,8 @@ pub(crate) fn open_copies(app: &mut PdfCraftApp, doc: DocId, name: String, widge
 /// pass from the dialogs' results.
 pub(crate) fn pass(app: &mut PdfCraftApp, ctx: &Context) {
     let Some(dialog) = app.dialogs.get::<FieldTableDialog>() else { return };
+    // The hint asked for the area this window is for. A notice lies above the window and would keep Escape from it.
+    crate::notices::withdraw(ctx, &crate::prepare::FieldTool::TextTable.hint());
     let (doc, page, generation) = (dialog.draft.doc, dialog.draft.page, dialog.draft.generation);
     // The window belongs to one page of one document, while that document is being prepared.
     let belongs = app.active_ids().map(|(_, id)| id) == Some(doc)
