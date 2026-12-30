@@ -383,10 +383,10 @@ fn page_shadows_are_an_observable_app_wide_preference() {
 #[test]
 fn control_button_focus_preserves_document_undo_redo_shortcuts() {
     let (mut h, c) = harness_pages(2);
-    ok(&mut h, &c, "ui.focus", json!({"label": "Convert"}));
+    ok(&mut h, &c, "ui.focus", json!({"label": "Forms"}));
     ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
-    let tabs = ok(&mut h, &c, "ui.inspect", json!({"query": "All tools", "role": "Tab"}));
-    let id = tabs["widgets"][0]["id"].as_str().expect("the All tools mode tab");
+    let tabs = ok(&mut h, &c, "ui.inspect", json!({"query": "Comment", "role": "Tab"}));
+    let id = tabs["widgets"][0]["id"].as_str().expect("the Comment mode's tab");
     ok(&mut h, &c, "ui.click", json!({"id": id}));
     assert!(h.ctx.egui_wants_keyboard_input());
     assert!(!h.ctx.text_edit_focused());
@@ -1378,29 +1378,18 @@ fn ctrl_dragging_a_thumbnail_through_the_control_channel_copies_the_page() {
 }
 
 #[test]
-fn a_docked_toolbar_opens_the_editor_from_its_gear() {
-    let (mut h, c) = harness();
-    ok(&mut h, &c, "ui.panel", json!({"panel":"tools","open":false}));
-    ok(&mut h, &c, "ui.panel", json!({"panel":"toolbar","edge":"left"}));
-    h.run_steps(3);
-    let widgets = ok(&mut h, &c, "ui.inspect", json!({}));
-    let gear = widgets["widgets"].as_array().unwrap().iter().find(|w| w["label"] == "Edit toolbar").unwrap();
-    click_center(&mut h, &c, gear);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::TextInput, "Search Tools").is_some(), "the editor opens beside the docked rail");
-}
-
-#[test]
-fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
+fn the_mode_switch_and_the_page_controls_align_with_their_neighbours() {
     use egui::accesskit::Role;
     let (h, _) = harness();
     let midpoint = |role, name| h.get_by_role_and_label(role, name).rect().center();
-    let menu = midpoint(Role::MenuItem, "File");
-    // The Tools panel's title is a tab of the same name.
-    let mode = h.get_by_role_and_label(Role::TabList, "Modes").get_by_role_and_label(Role::Tab, "All tools").rect().center();
-    assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
-    let pages = midpoint(Role::Button, "Page thumbnails");
-    let zoom = midpoint(Role::Button, "Zoom in");
-    assert!((pages.x - zoom.x).abs() <= 1.0, "the view controls align with the panel icons: {pages:?}, {zoom:?}");
+    let modes = h.get_by_role_and_label(Role::TabList, "Modes");
+    let mode = modes.get_by_role_and_label(Role::Tab, "Comment").rect().center();
+    for neighbour in ["Undo", "Highlight text", "Save"] {
+        let at = midpoint(Role::Button, neighbour);
+        assert!((at.y - mode.y).abs() <= 2.0, "the modes and {neighbour} share a line: {at:?}, {mode:?}");
+    }
+    let (page, zoom) = (midpoint(Role::Button, "Next page"), midpoint(Role::Button, "Zoom in"));
+    assert!((page.y - zoom.y).abs() <= 1.0, "the page and zoom controls share a line: {page:?}, {zoom:?}");
 }
 
 #[test]
@@ -1742,32 +1731,6 @@ fn dock(h: &mut Harness<'static, PdfCraftApp>, c: &ControlClient) -> Value {
     ok(h, c, "ui.panel", json!({"panel": "side"}))["side_panels"].clone()
 }
 
-/// Dropping the toolbar on the page's top or bottom edge reserves its controls and grip.
-#[test]
-fn a_horizontal_toolbar_fits_its_controls_above_or_below_the_page() {
-    use egui::accesskit::Role;
-    for edge in ["Top", "Bottom"] {
-        let (mut h, c) = harness();
-        ok(&mut h, &c, "ui.set", json!({"key":"mode","value":"edit"}));
-        h.run_steps(3);
-        let dock_bottom = h.get_by_role_and_label(Role::Canvas, "Pages").rect().bottom();
-        ok(&mut h, &c, "ui.dock.apply", json!({"action":{"Move":{"panel":"toolbar","anchor":"document","placement":{"Edge":edge}}}}));
-        for width in [1400.0, 820.0, 1400.0] {
-            h.set_size(egui::vec2(width, 900.0));
-            h.run_steps(6);
-            let rail = h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-            let pages = h.get_by_role_and_label(Role::Canvas, "Pages").rect();
-            let grip = h.get_by_role_and_label(Role::Button, "Toolbar").rect();
-            let gap = if edge == "Top" { pages.top() - rail.bottom() } else { grip.top() - pages.bottom() + dock_bottom - rail.bottom() };
-            let sizes = craft::ui::docking::DockSizes::of(&h.ctx);
-            // The dock also enforces its theme's minimum panel body and strip height.
-            let floor = (sizes.least_pane + sizes.strip - grip.height() - rail.height()).max(0.0);
-            assert!((-1.0..=floor + sizes.gap + 1.0).contains(&gap), "{edge}, width {width}: {gap} blank points between the toolbar and the pages");
-            assert!(rail.contains(h.get_by_role_and_label(Role::Button, "Edit toolbar").rect().center()));
-        }
-    }
-}
-
 #[test]
 fn ui_panel_opens_closes_and_sizes_panes_and_survives_restore() {
     let (mut h, c) = harness();
@@ -1798,11 +1761,11 @@ fn ui_panel_opens_closes_and_sizes_panes_and_survives_restore() {
     // The ui.command form and the reset command.
     ok(&mut reloaded, &client, "ui.command", json!({"id":"ui.panel", "params":{"panel":"tools", "open":true}}));
     assert_eq!(dock(&mut reloaded, &client)["tools_open"], true);
-    ok(&mut reloaded, &client, "ui.set", json!({"key":"tools-side", "value":"right"}));
-    assert_eq!(dock(&mut reloaded, &client)["tools_side"], "right");
+    ok(&mut reloaded, &client, "ui.set", json!({"key":"tools-side", "value":"left"}));
+    assert_eq!(dock(&mut reloaded, &client)["tools_side"], "left");
     ok(&mut reloaded, &client, "ui.command", json!({"id":"ui.dock.reset"}));
     let state = ok(&mut reloaded, &client, "ui.state", json!({}))["side_panels"].clone();
-    assert_eq!((state["tools_side"].clone(), state["tools_open"].clone()), (json!("left"), json!(true)), "reset puts the Tools pane back");
+    assert_eq!((state["tools_side"].clone(), state["tools_open"].clone()), (json!("right"), json!(false)), "reset puts the Tools pane back");
     assert_eq!(ok(&mut reloaded, &client, "ui.state", json!({}))["documents"][0]["pages"], 5);
 }
 
@@ -1882,13 +1845,16 @@ fn malformed_panel_settings_preserve_other_preferences() {
 }
 
 #[test]
-fn rail_opens_a_panel_then_closes_the_open_one() {
+fn the_side_panel_opens_switches_and_closes_without_touching_the_document() {
     let (mut h, c) = harness();
     let document = ok(&mut h, &c, "ui.state", json!({}))["documents"].clone();
+    h.get_by_label("Show or hide the side panel").click();
+    h.run_steps(4);
+    assert_eq!(dock(&mut h, &c)["side_open"], true);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(4);
     h.get_by_label("This document has no bookmarks.");
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
+    h.get_by_label("Close the side panel").click();
     h.run_steps(4);
     assert_eq!(dock(&mut h, &c)["side_open"], false);
     assert!(h.query_by_label("This document has no bookmarks.").is_none());
@@ -1942,13 +1908,13 @@ fn control_quit_retains_blocked_content_typing_after_cancel() {
 }
 
 #[test]
-fn read_mode_retains_existing_rail_click_to_close_policy() {
+fn read_mode_stays_on_when_the_side_panel_closes() {
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.set", json!({"key":"panel", "value":"bookmarks"}));
     ok(&mut h, &c, "ui.set", json!({"key":"mode", "value":"read"}));
     h.run_steps(3);
     assert_eq!(dock(&mut h, &c)["side_panel"], "Bookmarks");
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
+    h.get_by_label("Close the side panel").click();
     h.run_steps(3);
     assert_eq!(dock(&mut h, &c)["side_open"], false);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Read);
@@ -2176,10 +2142,11 @@ fn navigation_history_for_os(os: egui::os::OperatingSystem) {
     let before = h.state().session.get(h.state().views[0].id).unwrap().bytes.clone();
     ok(&mut h, &c, "ui.set", json!({"key": "page", "value": "4"}));
     assert!(enabled(ok(&mut h, &c, "ui.commands", json!({})), "view.previous_view"));
-    // The real rail button is accessible and invokes the same history, not the adjacent page.
-    // The toolbar names its slots by their commands (L-233).
+    // The real row under Page display is accessible and invokes the same history, not the adjacent page.
+    ok(&mut h, &c, "ui.click", json!({"label": "Page display"}));
+    h.run_steps(3);
     ok(&mut h, &c, "ui.click", json!({"label": "Previous view"}));
-    // `IconButton::command` queues `view.previous_view` on the command board during the click's pass;
+    // The row queues `view.previous_view` on the command board during the click's pass;
     // the app drains fired commands in the next frame's `prepare_raw_input`.
     h.step();
     assert_eq!(h.state().views[0].current(), 0);
@@ -2297,17 +2264,22 @@ fn accessible_labels_on_format_text_and_pin_dialog() {
     assert!(char_spin["count"].as_u64().unwrap() >= 1, "character spacing spin button has accessible label: {char_spin}");
 }
 
-/// Format text's size field keeps room for its value in the Tools pane at its default width, beside the colour well, the list
+/// Format text's size field keeps room for its value in the inspector at its default width, beside the colour well, the list
 /// buttons and the alignment menu (the field was 38 points, "tT" with no readable value, at production's 272).
 #[test]
 fn format_text_size_field_keeps_room_for_its_value() {
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.command", json!({"id": "edit.text"}));
     h.run_steps(6);
+    // A box to type in, which the inspector then has the settings of.
+    let middle = h.state().views[0].page_screen_rect(0).unwrap().center();
+    ok(&mut h, &c, "ui.click", json!({"x": middle.x, "y": middle.y}));
+    h.run_steps(4);
     let size = h.get_by_label_contains("Font size").rect();
     assert!(size.width() >= 64.0, "the size field is {} wide: {size:?}", size.width());
     let align = h.get_by_label_contains("Alignment").rect();
-    assert!(align.max.x <= 330.0, "the alignment menu stays inside the pane: {align:?}");
+    let pane = h.get_by_role_and_label(egui::accesskit::Role::Group, "Text and pictures").rect();
+    assert!(pane.contains_rect(align) && pane.contains_rect(size), "the alignment menu stays inside the pane {pane:?}: {align:?}");
 }
 
 #[test]
