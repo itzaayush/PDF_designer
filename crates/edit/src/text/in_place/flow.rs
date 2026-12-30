@@ -80,9 +80,14 @@ pub(super) enum Item {
     Typed(Typed),
     /// The break before this row of the source, which only wrapped there, and the space it stands
     /// for where the text goes on in the same row.
-    Soft { row: usize, space: Option<Typed> },
+    Soft {
+        row: usize,
+        space: Option<Typed>,
+    },
     /// A break that was typed: before this row of the source, or in the edit.
-    Hard { row: Option<usize> },
+    Hard {
+        row: Option<usize>,
+    },
 }
 
 /// Where a piece of the text goes.
@@ -95,6 +100,8 @@ pub(super) struct Placed {
 /// A row after the edit.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct NewRow {
+    /// Its pieces of the text, the break it ends in included. The rows' together are all there are.
+    pub(super) items: Range<usize>,
     pub(super) across: f64,
     /// Its text from the first to the last glyph that isn't a space.
     pub(super) start: f64,
@@ -147,7 +154,8 @@ pub(super) fn set(par: &Paragraph, items: &[Item], setting: &Setting) -> Layout 
         })
         .collect();
     let blank = |c: usize| par.clusters.get(c).is_some_and(|c| c.blank);
-    let trails = par.rows.iter().skip(1).zip(setting.hard.iter().skip(1)).any(|(row, hard)| !hard && row.clusters.start > 0 && blank(row.clusters.start - 1));
+    let trails =
+        par.rows.iter().skip(1).zip(setting.hard.iter().skip(1)).any(|(row, hard)| !hard && row.clusters.start > 0 && blank(row.clusters.start - 1));
     Flow { par, items, setting, at, ink, breaks: breaks(par, items), spaces: Spaces::of(par, setting.align == Align::Justify), trails }.rows()
 }
 
@@ -171,6 +179,8 @@ impl Flow<'_> {
         let mut out = Layout { places: vec![None; self.items.len()], rows: Vec::new() };
         // The next item, the source row it would be in and whether it continues the row above.
         let (mut i, mut old, mut wrapped) = (0, Some(0), false);
+        // The break before it is one the source has, typed or not.
+        let mut there = false;
         // The source row the row above ended as.
         let mut above: Option<usize> = None;
         while i < self.items.len() {
@@ -180,7 +190,7 @@ impl Flow<'_> {
                 _ if out.rows.is_empty() => 0.0,
                 // The step the page has between these two rows.
                 (Some(r), Some(a)) if r == a + 1 && wrapped => self.across(a) - self.across(r),
-                (Some(r), _) if r > 0 && !wrapped && self.hard(r) => self.across(r - 1) - self.across(r),
+                (Some(r), _) if r > 0 && !wrapped && (self.hard(r) || there) => self.across(r - 1) - self.across(r),
                 _ if wrapped => self.setting.lead,
                 _ => self.setting.lead + self.setting.apart,
             };
@@ -190,18 +200,17 @@ impl Flow<'_> {
                 && let Some(next) = self.unchanged(r)
                 && !self.pulls(r, next)
             {
-                self.follow(r, out.rows.len(), across, (wrapped, fresh), &mut out);
-                (i, old, above) = (next, Some(r + 1), Some(r));
-                wrapped = !self.hard(r + 1);
-                if matches!(self.items.get(i), Some(Item::Hard { .. })) {
-                    i += 1;
-                }
+                there = matches!(self.items.get(next), Some(Item::Hard { .. }));
+                let after = next + usize::from(there);
+                self.follow(r, i..after, across, (wrapped, fresh), &mut out);
+                (i, old, above, wrapped) = (after, Some(r + 1), Some(r), !there);
                 continue;
             }
             let (to, end, same) = self.end(i, old, wrapped);
             self.lay(i..to, &end, old, (wrapped, fresh), across, &mut out);
             above = old.filter(|_| same);
             i = to;
+            there = matches!(self.items.get(to), Some(Item::Hard { row: Some(_) }));
             (old, wrapped) = match end {
                 End::Wrap => (above.map(|r| r + 1), true),
                 End::Text => (None, false),
@@ -282,9 +291,10 @@ impl Flow<'_> {
         self.width(new) <= room - CLOSE && b.end - a.start > room
     }
 
-    /// Places source row `r` as it was, at `across`.
-    fn follow(&self, r: usize, n: usize, across: f64, (wrapped, fresh): (bool, bool), out: &mut Layout) {
+    /// Places source row `r`, which `items` are, as it was, at `across`.
+    fn follow(&self, r: usize, items: Range<usize>, across: f64, (wrapped, fresh): (bool, bool), out: &mut Layout) {
         let Some(row) = self.par.rows.get(r) else { return };
+        let n = out.rows.len();
         for c in row.clusters.clone() {
             if let Some(cluster) = self.par.clusters.get(c)
                 && let Some(slot) = self.at.get(c).copied().flatten().and_then(|i| out.places.get_mut(i))
@@ -292,7 +302,7 @@ impl Flow<'_> {
                 *slot = Some(Placed { row: n, start: cluster.start });
             }
         }
-        out.rows.push(NewRow { across, start: row.start, end: row.end, source: Some(r), wrapped, fresh });
+        out.rows.push(NewRow { items, across, start: row.start, end: row.end, source: Some(r), wrapped, fresh });
     }
 
     /// The room for a row, given the source row it is and whether it continues the one above.
@@ -323,14 +333,14 @@ impl Flow<'_> {
         old.and_then(|r| self.par.rows.get(r)).or(self.par.rows.first()).map_or(0.0, |r| (r.start + r.end) / 2.0)
     }
 
-
     /// Where the row that starts at item `i` ends, how, and whether that is where the source row it is ended.
     fn end(&self, i: usize, old: Option<usize>, wrapped: bool) -> (usize, End, bool) {
         let stop = (i..self.items.len()).find(|i| matches!(self.items.get(*i), Some(Item::Hard { .. }))).unwrap_or(self.items.len());
         let last = if stop < self.items.len() { End::Hard } else { End::Text };
         let room = self.room(old, wrapped);
         // The break the source row ended in, when it is still there.
-        let same = old.and_then(|r| (i..stop).find(|i| matches!(self.items.get(*i), Some(Item::Soft { row, .. }) if *row == r + 1)).map(|b| (r, b + 1)));
+        let same =
+            old.and_then(|r| (i..stop).find(|i| matches!(self.items.get(*i), Some(Item::Soft { row, .. }) if *row == r + 1)).map(|b| (r, b + 1)));
         if let Some((r, next)) = same {
             let (new, was) = (self.width(i..next), self.source_width(r));
             let (size, reached) = self.par.rows.get(r).map_or((0.0, 0.0), |r| (r.size, r.end));
@@ -341,7 +351,8 @@ impl Flow<'_> {
                 (true, Align::Justify) => room * SMALL_CHANGE,
                 (true, _) => (room * SMALL_CHANGE).min(size * OVERHANG).max(self.setting.loose),
             };
-            let fits = new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
+            let fits =
+                new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
             let word = (next..stop).take_while(|i| !self.blank(*i)).last().map_or(0.0, |last| self.width(next..last + 1));
             let more = new + self.spaces.typical + word <= room - CLOSE;
             if self.setting.one_line || (fits && (!more || (small && !self.pulls_after(r, next, i, room)))) {
@@ -360,7 +371,8 @@ impl Flow<'_> {
 
     /// As [`Flow::pulls`], for a row that changed too: whether the word after its break fits now and did not before.
     fn pulls_after(&self, r: usize, next: usize, i: usize, room: f64) -> bool {
-        let kept = matches!(self.items.get(next), Some(Item::Kept(c)) if self.ink.get(r + 1).and_then(Option::as_ref).is_some_and(|ink| ink.start == *c));
+        let kept =
+            matches!(self.items.get(next), Some(Item::Kept(c)) if self.ink.get(r + 1).and_then(Option::as_ref).is_some_and(|ink| ink.start == *c));
         let word = (next..self.items.len()).take_while(|i| !self.blank(*i)).last().map(|last| next..last + 1);
         !kept && word.is_some_and(|word| self.width(i..next) + self.spaces.typical + self.width(word) <= room - CLOSE)
     }
@@ -408,7 +420,8 @@ impl Flow<'_> {
         };
         let row = out.rows.len();
         let mut x = start;
-        let gone = |i: usize| matches!((end, self.items.get(i)), (End::Wrap, Some(Item::Typed(_)))) && !self.trails && last.is_some_and(|last| i > last);
+        let gone =
+            |i: usize| matches!((end, self.items.get(i)), (End::Wrap, Some(Item::Typed(_)))) && !self.trails && last.is_some_and(|last| i > last);
         for i in items.clone() {
             if i < from || gone(i) {
                 continue;
@@ -422,8 +435,9 @@ impl Flow<'_> {
             }
         }
         let start = start + indent;
+        let items = items.start..items.end + usize::from(matches!(end, End::Hard));
         let end = last.and_then(|i| Some(out.places.get(i).copied()??.start + self.ink_width(i))).unwrap_or(start);
-        out.rows.push(NewRow { across, start, end, source: None, wrapped, fresh });
+        out.rows.push(NewRow { items, across, start, end, source: None, wrapped, fresh });
     }
 
     /// From the start of item `i` to the start of the one after it, in the same row, which ends before item `end`.
@@ -478,6 +492,9 @@ impl Flow<'_> {
     }
 }
 
+/// The least gap that is written for a space, in sizes of the text: a page is read as having a space from a fifth on.
+const LEAST_GAP: f64 = 0.21;
+
 /// How wide the spaces of a paragraph are when nothing stretches them.
 pub(super) struct Spaces {
     /// As they are drawn, over what their font says; 1 where justification stretched them.
@@ -505,8 +522,8 @@ impl Spaces {
         let typical = match median(&mut naturals) {
             Some(natural) => natural * drawn,
             // Spaces are gaps here: a justified row's are wider than the last row's.
-            None if justified => steps.iter().copied().fold(size * 0.28, f64::min).max(size * 0.2),
-            None => median(&mut steps).unwrap_or(size * 0.27).clamp(size * 0.2, size * 0.6),
+            None if justified => steps.iter().copied().fold(size * 0.28, f64::min).max(size * LEAST_GAP),
+            None => median(&mut steps).unwrap_or(size * 0.27).clamp(size * LEAST_GAP, size * 0.6),
         };
         Self { drawn, typical }
     }

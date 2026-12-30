@@ -185,7 +185,8 @@ fn reapplying_paragraph_spacing_replaces_the_gap() {
 }
 
 /// A word processor can put each body paragraph in a text object, using extra space
-/// between objects or just the short final line of justified text to mark the break.
+/// between objects or just the short final line of justified text to mark the break. A row added
+/// to the first moves the second down with it, as it is.
 #[test]
 fn separate_body_paragraphs_keep_their_neighbour_when_edited() {
     for (extra, word_spacing) in [(0.0, 0.0), (0.0, 0.6), (3.0, 0.0), (6.0, 0.0)] {
@@ -205,7 +206,12 @@ fn separate_body_paragraphs_keep_their_neighbour_when_edited() {
         text::replace_block(&mut doc, 0, 0, "One row\nTwo rows\nThree rows").unwrap();
         let saved = text::text_blocks(&reopen(&doc), 0).unwrap();
         assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].editor_text, "One row\nTwo rows\nThree rows");
         assert_eq!(saved[1].text, neighbour.text);
-        assert_eq!(saved[1].rect, neighbour.rect);
+        let grown = blocks[0].rect[1] - saved[0].rect[1];
+        assert!(grown >= 13.5 - 0.01, "a row was added: {grown}");
+        let [x0, y0, x1, y1] = neighbour.rect;
+        let moved = [x0, y0 - grown, x1, y1 - grown];
+        assert!(saved[1].rect.iter().zip(moved).all(|(a, b)| (a - b).abs() < 0.01), "{:?} is not {moved:?}", saved[1].rect);
     }
 }

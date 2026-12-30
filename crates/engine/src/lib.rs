@@ -86,6 +86,7 @@ pub use links::{
 pub use live_scripts::{MAX_TIMER_RUNS, ScriptRun};
 pub use mark_picture::{MAX_MARK_PICTURE_SIDE, MarkPicture, mark_picture};
 pub use pdfcraft_edit::strip_subset_tag;
+pub use pdfcraft_edit::text::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow, TextEditLayout};
 pub use pdfcraft_edit::{FontCheck, FontMatch};
 pub use rich_copy::RichCopy;
 pub use signature_image::{ImageSignaturePreview, SignatureImage};

@@ -101,6 +101,14 @@ fn places(op: &Op) -> bool {
     matches!(op.op.as_slice(), b"Td" | b"TD" | b"Tm" | b"T*")
 }
 
+/// Whether what operator `op` shows can go elsewhere or be written again, as [`patches`] does.
+pub(super) fn changeable(ops: &[Op], stands: &HashMap<usize, Stand>, op: usize) -> bool {
+    let Some(begin) = ops.get(..op).and_then(|before| before.iter().rposition(|op| op.is("BT"))) else { return false };
+    let end = ops.iter().skip(op).position(|op| op.is("ET")).map_or(ops.len(), |i| op + i);
+    let plain = ops.get(begin..end).is_some_and(|ops| !ops.iter().any(|op| op.is("q") || op.is("Q") || op.is("cm")));
+    plain && stands.get(&op).is_some_and(|s| s.pen().is_some() && s.inward((0.0, 0.0)).is_some())
+}
+
 /// The operators written instead of each changed one, or `None` when the page draws its text in a way this
 /// can't change.
 pub(super) fn patches(ops: &[Op], stands: &HashMap<usize, Stand>, changes: Changes) -> Option<HashMap<usize, Vec<Op>>> {
@@ -122,7 +130,9 @@ pub(super) fn patches(ops: &[Op], stands: &HashMap<usize, Stand>, changes: Chang
         for i in begin..end {
             let op = ops.get(i)?;
             // The next text placed by this operator, and where it goes.
-            let next = (i + 1..end).take_while(|i| !ops.get(*i).is_some_and(|op| places(op) || op.is("'") || op.is("\""))).find(|i| ops.get(*i).is_some_and(shows));
+            let next = (i + 1..end)
+                .take_while(|i| !ops.get(*i).is_some_and(|op| places(op) || op.is("'") || op.is("\"")))
+                .find(|i| ops.get(*i).is_some_and(shows));
             let want = |i: usize| if redrawn.contains_key(&i) { None } else { Some(moved.get(&i).copied().unwrap_or((0.0, 0.0))) };
             if places(op) {
                 let absolute = op.is("Tm");
@@ -136,7 +146,10 @@ pub(super) fn patches(ops: &[Op], stands: &HashMap<usize, Stand>, changes: Chang
                         let [a, b, c, d, e, f] = op.nums::<6>()?;
                         let ctm = stands.get(&next?)?.ctm;
                         let (x, y) = linear(&ctm).invert()?.apply(to.0, to.1);
-                        out.insert(i, vec![Op::new("Tm", [a, b, c, d].map(Object::Real).into_iter().map(tidy).chain([number(e + x), number(f + y)]).collect())]);
+                        out.insert(
+                            i,
+                            vec![Op::new("Tm", [a, b, c, d].map(Object::Real).into_iter().map(tidy).chain([number(e + x), number(f + y)]).collect())],
+                        );
                     }
                 } else if to != now {
                     let (x, y) = stands.get(&next?)?.inward((to.0 - now.0, to.1 - now.1))?;
@@ -230,12 +243,10 @@ fn redraw(stand: &Stand, pieces: &[Piece], now: Move, fresh: bool, follows: bool
     let mut font: Option<&str> = None;
     let mut rise = 0.0;
     let mut text: Vec<Object> = Vec::new();
-    let flush = |text: &mut Vec<Object>, out: &mut Vec<Op>| {
-        match std::mem::take(text) {
-            text if text.is_empty() => {}
-            text if matches!(text.as_slice(), [Object::String(_)]) => out.push(Op::new("Tj", text)),
-            text => out.push(Op::new("TJ", vec![Object::Array(text)])),
-        }
+    let flush = |text: &mut Vec<Object>, out: &mut Vec<Op>| match std::mem::take(text) {
+        text if text.is_empty() => {}
+        text if matches!(text.as_slice(), [Object::String(_)]) => out.push(Op::new("Tj", text)),
+        text => out.push(Op::new("TJ", vec![Object::Array(text)])),
     };
     for piece in pieces {
         let (x, y) = (start + piece.x - now.0, piece.y - now.1);
@@ -317,7 +328,8 @@ pub(super) fn reads_as(op: &Op, text: &str, properties: &dyn Fn(&[u8]) -> Option
 /// The marker of a break an earlier edit wrote right before operator `op`: its two operators.
 pub(super) fn break_marker(ops: &[Op], op: usize) -> Option<[usize; 2]> {
     let near = op.saturating_sub(4)..op;
-    let open = near.rev().find(|i| ops.get(*i).is_some_and(|op| (op.is("BMC") || op.is("BDC")) && matches!(op.name(0), Some(b"PCSoft" | b"PCHard"))))?;
+    let open =
+        near.rev().find(|i| ops.get(*i).is_some_and(|op| (op.is("BMC") || op.is("BDC")) && matches!(op.name(0), Some(b"PCSoft" | b"PCHard"))))?;
     ops.get(open + 1).filter(|op| op.is("EMC")).map(|_| [open, open + 1])
 }
 
@@ -398,15 +410,15 @@ mod tests {
     #[test]
     fn text_that_moves_keeps_its_operator_and_text_after_it_its_place() {
         // An absolute place is changed itself.
-        assert_eq!(apply("BT 1 0 0 1 72 700 Tm (ab) Tj ET", |at, c| drop(c.moved.insert(at[0], (0.0, -14.0)))), "BT 1 0 0 1 72 686 Tm (ab) Tj ET");
+        assert_eq!(apply("BT 1 0 0 1 72 700 Tm (ab) Tj ET", |at, c| c.moved.extend([(at[0], (0.0, -14.0))])), "BT 1 0 0 1 72 686 Tm (ab) Tj ET");
         // A relative one too, and the next goes back.
         assert_eq!(
-            apply("BT 72 700 Td (ab) Tj 0 -20 Td (cd) Tj 0 -20 Td (ef) Tj ET", |at, c| drop(c.moved.insert(at[1], (3.0, -14.0)))),
+            apply("BT 72 700 Td (ab) Tj 0 -20 Td (cd) Tj 0 -20 Td (ef) Tj ET", |at, c| c.moved.extend([(at[1], (3.0, -14.0))])),
             "BT 72 700 Td (ab) Tj 3 -34 Td (cd) Tj -3 -6 Td (ef) Tj ET"
         );
         // Text on the same line, placed by the pen, is moved on its own.
         assert_eq!(
-            apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj ET", |at, c| drop(c.moved.insert(at[1], (0.0, -14.0)))),
+            apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj ET", |at, c| c.moved.extend([(at[1], (0.0, -14.0))])),
             "BT 72 700 Td (ab) Tj 20 -14 Td (cd) Tj -20 14 Td [-4000] TJ (ef) Tj ET"
         );
     }
@@ -425,7 +437,9 @@ mod tests {
     #[test]
     fn a_letter_of_another_font_leaves_the_font_as_it_was() {
         let other = Piece { font: Some("PCCut0".into()), code: vec![0, 1], advance: 7.0, ..piece(10.0, 0.0, 0) };
-        let out = apply("BT /F1 10 Tf 72 700 Td (ab) Tj ET", |at, c| drop(c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a'), other, piece(17.0, 0.0, b'b')])));
+        let out = apply("BT /F1 10 Tf 72 700 Td (ab) Tj ET", |at, c| {
+            drop(c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a'), other, piece(17.0, 0.0, b'b')]))
+        });
         assert_eq!(out, "BT /F1 10 Tf 72 700 Td (a) Tj /PCCut0 10 Tf <0001> Tj /F1 10 Tf (b) Tj ET");
     }
 }

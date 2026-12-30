@@ -501,7 +501,7 @@ fn text_lines_in(
     let pieces = joined(&content_streams(doc, &p.dict)?);
     let ops = pieces.parse().ops;
     let properties = res.get(b"Properties").and_then(|o| doc.dict(o)).unwrap_or_default();
-    carry.containers = std::rc::Rc::new(super::containers::Containers::collect(doc, &ops, &res));
+    carry.containers = std::sync::Arc::new(super::containers::Containers::collect(doc, &ops, &res));
     let shown = interpret(doc, &ops, &res, &mut cache, &mut carry, None, actual_text.then_some(&properties))?;
     if let Some(blank_clips) = blank_clips {
         blank_clips.extend(shown.iter().filter(|s| (4..=7).contains(&s.state.render_mode) && !s.may_draw_outline).map(|s| s.op));
@@ -555,6 +555,7 @@ fn text_lines_in(
             l.runs.push((s.text.clone(), l.ink.len(), spaced, String::from_utf8_lossy(&s.font).into_owned()));
             l.ops.push(s.op);
             l.ops.extend(s.extra_ops.iter().copied());
+            l.tagged[1] = s.tagged;
             l.decodable &= s.decodable;
             l.actual_text |= s.actual_text;
             l.clips |= s.state.render_mode >= 4;
@@ -584,6 +585,7 @@ fn text_lines_in(
                 face: s.face.clone(),
                 stream: si,
                 scope: s.scope,
+                tagged: [s.tagged; 2],
                 paint: s.paint.clone(),
                 containers: s.containers.clone(),
                 logical_order: s.logical_order,
@@ -880,6 +882,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
         l.runs.push((s.text.clone(), l.ink.len(), spaced, String::from_utf8_lossy(&s.font).into_owned()));
         l.ops.push(s.op);
         l.ops.extend(s.extra_ops.iter().copied());
+        l.tagged[1] = s.tagged;
         l.decodable &= s.decodable;
         l.actual_text |= s.actual_text;
         l.clips |= s.state.render_mode >= 4;
@@ -908,6 +911,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             face: s.face.clone(),
             stream,
             scope: s.scope,
+            tagged: [s.tagged; 2],
             paint: s.paint.clone(),
             containers: s.containers.clone(),
             logical_order: s.logical_order,
@@ -1120,7 +1124,7 @@ pub(super) fn reading_lines(doc: &Document, page: usize) -> Result<(Vec<TextLine
         name: &[u8],
         ts: Ts,
         text_left: &mut usize,
-        containers: std::rc::Rc<super::containers::Containers>,
+        containers: std::sync::Arc<super::containers::Containers>,
         at: Vec<usize>,
     ) -> Result<(), EditError> {
         let Some(form) = form_call(w.doc, resources, name, ts.ctm, &w.path, &mut w.budget) else { return Ok(()) };
@@ -1167,7 +1171,7 @@ pub(super) fn reading_lines(doc: &Document, page: usize) -> Result<(Vec<TextLine
     let pieces = joined(&streams);
     let ops = pieces.parse().ops;
     let stream_of = |i: usize| ops.get(i).map_or(0, |op| pieces.pieces_of(op).0);
-    carry.containers = std::rc::Rc::new(super::containers::Containers::collect(doc, &ops, &res));
+    carry.containers = std::sync::Arc::new(super::containers::Containers::collect(doc, &ops, &res));
     walk(&mut w, &ops, &res, &mut carry, &stream_of)?;
     let mut lines = w.lines;
     read_visual_indic_fonts(&mut lines);

@@ -1187,7 +1187,7 @@ pub(crate) fn rewrite_block_from(
     }
     if let Some(draft) = text {
         let draft = if draft == b.text { &b.editor_text } else { draft };
-        if let Some(edit) = super::in_place::edit(doc, page, &lines, &blocks, block, draft, style)? {
+        if let Some(edit) = super::in_place::edit(doc, page, super::in_place::Source { lines: &lines, blocks: &blocks, block }, draft, style)? {
             return Ok(edit);
         }
     }

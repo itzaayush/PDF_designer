@@ -3441,9 +3441,14 @@ fn mixed_script_runs_use_source_and_fallback_advances_for_alignment() {
 #[test]
 fn mixed_script_paragraph_batches_only_missing_glyphs_and_refuses_atomically() {
     let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Latin text) Tj ET");
-    // Cyrillic also uses bundled Inter in builds without craft-fonts.
+    // The twin of Helvetica draws them, stored with nothing but these five letters.
     text::rewrite_block_with_limit(&mut doc, 0, 0, Some("Latin шалом text"), &Default::default(), 2).unwrap();
-    assert_eq!(page_font_programs(&doc).iter().filter(|(subtype, _)| subtype == b"Type3").count(), 3);
+    assert_eq!(shown_in(&doc, "F1"), b"Latin  text", "the letters it had keep their font");
+    let programs = page_font_programs(&doc);
+    assert!(programs.iter().all(|(subtype, _)| subtype != b"Type3"));
+    let [cut] = programs.iter().filter(|(subtype, _)| subtype == b"Type0").collect::<Vec<_>>()[..] else { panic!("one font for them") };
+    assert!(cut.1.as_ref().is_some_and(|program| program.len() < 60_000), "{:?}", cut.1.as_ref().map(Vec::len));
+    assert_eq!(shown_in(&doc, "PCCut0"), [0, 1, 0, 2, 0, 3, 0, 4, 0, 5]);
     let before = write_full(&doc, &Default::default()).unwrap();
     assert!(text::replace_block(&mut doc, 0, 0, "Latin \u{FDFD} text").is_err());
     assert_eq!(write_full(&doc, &Default::default()).unwrap(), before);
@@ -3499,7 +3504,8 @@ fn mixed_source_subset_without_space_keeps_fallback_runs_after_reopen() {
 
 /// #2593: the craft-fonts faces are Japanese, and part of the Cyrillic (Uzbek қ ғ ҳ, Kazakh ә ө ү
 /// ұ һ) is in none of them. The bundled Inter face has it, so the replacement is written instead of
-/// being refused, and a build without craft-fonts can do it too.
+/// being refused, and a build without craft-fonts can do it too. In a paragraph the bundled twin
+/// of its Arial draws them, stored in the file.
 #[test]
 fn uzbek_and_kazakh_cyrillic_use_the_bundled_latin_face() {
     for replacement in ["The quick brown fox jumps over the lazy dog қизил", "әже", "ўзбекча ғўза"] {
@@ -3507,19 +3513,28 @@ fn uzbek_and_kazakh_cyrillic_use_the_bundled_latin_face() {
             let mut doc = text_page("BT /F2 12 Tf 72 700 Td (ab) Tj ET");
             let edit =
                 if paragraph { text::replace_block(&mut doc, 0, 0, replacement) } else { text::replace_line(&mut doc, 0, 0, replacement) }.unwrap();
+            let reopened = reopen(&doc);
+            if paragraph {
+                assert_eq!(
+                    (edit.substituted.as_deref(), edit.matches),
+                    (Some("Liberation Sans"), crate::font_check::FontMatch::Close),
+                    "{replacement}"
+                );
+                assert_eq!(text::text_blocks(&reopened, 0).unwrap()[0].text, replacement);
+                let own: String = replacement.chars().filter(|ch| ['a', 'b'].contains(ch)).collect();
+                assert_eq!(shown_in(&reopened, "F2").iter().filter(|b| own.as_bytes().contains(b)).count(), own.len(), "{replacement}");
+                let cut =
+                    page_font_programs(&reopened).into_iter().find(|(subtype, _)| subtype == b"Type0").and_then(|(_, program)| program).unwrap();
+                let shown = shown_in(&reopened, "PCCut0").len() / 2;
+                assert_eq!(shown, replacement.chars().filter(|ch| *ch != ' ' && !['a', 'b'].contains(ch)).count(), "{replacement}");
+                assert!(cut.len() < 60_000, "{}", cut.len());
+                continue;
+            }
             assert_eq!(edit.substituted.as_deref(), Some("Inter Type3"), "{replacement}: {edit:?}");
             let content = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
             assert!(content.contains("/PCLat"), "{replacement}: {content}");
-            let reopened = reopen(&doc);
             let lines = text::text_lines(&reopened, 0).unwrap();
-            if paragraph {
-                assert_eq!(text::text_blocks(&reopened, 0).unwrap()[0].text, replacement);
-                for ch in ['a', 'b'].into_iter().filter(|ch| replacement.contains(*ch)) {
-                    assert!(lines.iter().any(|line| line.text.contains(ch) && line.base_font == "ABCDEF+Arial"), "{lines:?}");
-                }
-            } else {
-                assert_eq!(lines[0].text, replacement);
-            }
+            assert_eq!(lines[0].text, replacement);
             for ch in replacement.chars().filter(|ch| !ch.is_ascii()) {
                 assert!(
                     lines.iter().any(|line| line.text.contains(ch) && line.base_font == "Inter-Regular"),
@@ -4212,12 +4227,16 @@ fn a_subset_without_a_space_glyph_keeps_its_font_when_editing_words() {
 /// `/W` lists most used glyphs, writes 0 for some it dropped, and leaves `a` and `y` to `/DW`;
 /// `z` has a ToUnicode entry but no glyph in the program (its CID is past the last glyph).
 fn skia_subset_page() -> Document {
+    skia_subset_page_with(include_bytes!("../../../assets/fonts/Inter-Regular.ttf"))
+}
+
+fn skia_subset_page_with(program: &[u8]) -> Document {
     // Inter's glyph ids: P 375, o 790, l 736, a 507, n 773, d 597, G 141, e 614, r 852, m 766, y 998, space 1777.
     let mut doc = text_page(
         "BT /F3 12 Tf 72 700 Td <0177031602E001FB03050255> Tj ET \
          BT /F3 12 Tf 72 650 Td <008D0266035402FE01FB030503E606F101FB0305025506F102FE031603540266> Tj ET",
     );
-    let program = doc.add(Object::Stream(Stream::flate(Dict::new(), include_bytes!("../../../assets/fonts/Inter-Regular.ttf"))));
+    let program = doc.add(Object::Stream(Stream::flate(Dict::new(), program)));
     let unicode = doc.add(Object::Stream(Stream::flate(
         Dict::new(),
         b"1 begincodespacerange <0000> <FFFF> endcodespacerange 13 beginbfchar <0177> <0050> <0316> <006F> <02E0> <006C> \
@@ -4330,9 +4349,41 @@ fn a_subset_keeps_its_font_for_glyphs_left_to_the_default_width() {
         let lines = text::text_lines(&reopen(&doc), 0).unwrap();
         assert_eq!(lines.iter().find(|l| l.text == text).unwrap().font, "F3");
     }
-    // `z` maps to a CID the program has no glyph for: that still needs another font.
+    // `z` maps to a CID the program has no glyph for: that code is never written. The program has the
+    // letter under another number, and draws it from there.
     let mut doc = doc.clone();
+    assert_eq!(text::replace_block(&mut doc, 0, 0, "Graz").unwrap().substituted, None);
+    let shown = [0x00, 0x8D, 0x03, 0x54, 0x01, 0xFB];
+    assert!(shown_in(&doc, "F3").starts_with(&shown) && !page_content(&doc).contains("<1000>") && !page_content(&doc).contains("01FB1000"));
+    assert_eq!(shown_in(&doc, "PCCut0"), [0, 1]);
+    assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].text, "Graz");
+    // A program without it still needs another font.
+    let z = inter_glyph('z');
+    let mut doc = skia_subset_page_with(&inter_without(&[z]));
     assert!(text::replace_block(&mut doc, 0, 0, "Graz").unwrap().substituted.is_some());
+}
+
+fn inter_glyph(ch: char) -> usize {
+    use skrifa::MetadataProvider as _;
+    let font = skrifa::FontRef::new(include_bytes!("../../../assets/fonts/Inter-Regular.ttf")).unwrap();
+    font.charmap().map(ch).unwrap().to_u32() as usize
+}
+
+/// The bytes the page shows in font resource `font`, one after the other.
+fn shown_in(doc: &Document, font: &str) -> Vec<u8> {
+    let mut now = false;
+    let mut out = Vec::new();
+    for op in pdfcraft_content::parse(&page_content_bytes(doc, 0)).ops {
+        match op.op.as_slice() {
+            b"Tf" => now = op.name(0) == Some(font.as_bytes()),
+            b"Tj" | b"TJ" if now => {
+                let strings = op.operands.iter().flat_map(|o| o.as_array().cloned().unwrap_or_else(|| vec![o.clone()]));
+                strings.filter_map(|o| o.as_string().map(|s| s.bytes.clone())).for_each(|bytes| out.extend(bytes));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Inter with the glyphs of `dropped` (Inter's glyph ids) left empty, as a subsetter leaves the
@@ -4394,8 +4445,11 @@ fn letters_a_subset_dropped_take_another_font_whatever_its_widths_say() {
     // `w` and `e` have widths but no glyphs: written in the subset, they would draw as boxes.
     let mut grown = doc.clone();
     assert!(text::replace_block(&mut grown, 0, 0, "20wwewewe").unwrap().substituted.is_some(), "the new letters need another font");
-    let lines = text::text_lines(&reopen(&grown), 0).unwrap();
-    assert!(lines.iter().filter(|l| !l.text.trim().is_empty()).all(|l| l.font != "F3"), "{lines:?}");
+    let grown = reopen(&grown);
+    assert_eq!(text::text_blocks(&grown, 0).unwrap()[0].text, "20wwewewe");
+    // The letters that were there keep theirs.
+    assert_eq!(shown_in(&grown, "F3"), b"20");
+    assert_eq!(shown_in(&grown, "PCCut0").len(), 2 * "wwewewe".len());
 }
 
 #[test]
@@ -4658,20 +4712,21 @@ fn rewritten_scales(mut doc: Document) -> (Vec<String>, String) {
 /// A line joined across two subsets of one font (#3661) is measured run by run, each in its own
 /// resource's widths. Measured in the first subset alone, the words only the second one can
 /// encode counted for nothing, the line seemed narrower than it is drawn, and a paragraph edit
-/// stretched every row to make up for it (`200 Tz` in the issue's file, #5769).
+/// stretched every row to make up for it (`200 Tz` in the issue's file, #5769). An edit sets no
+/// scale at all.
 #[test]
 fn a_paragraph_across_two_subsets_of_one_font_keeps_its_scale() {
     let doc = two_type3_subsets("BT /F1 20 Tf 72 700 Td (ab ) Tj /F2 20 Tf (cd) Tj /F1 20 Tf 0 -24 Td (ba ) Tj /F2 20 Tf (dc) Tj ET", 0);
     let (scales, content) = rewritten_scales(doc);
-    assert_eq!(scales, ["100 Tz"; 3], "{content}");
+    assert!(scales.is_empty(), "{content}");
     assert!(content.contains("(ba ) Tj") && content.contains("(cd) Tj"), "{content}");
 }
 
 /// The general case of the run-by-run measure: three subsets, the space only in the middle one.
 /// The edited row draws its first space as that subset's glyph, then joins its last word across a
 /// 5 pt gap, which reading turns into a space measured in the line's font. That subset has no
-/// space, so its face's space is used (the middle subset's 250 units), and the row, drawn exactly
-/// that wide, keeps `100 Tz`. Leaving the joined space out measured the row 5 pt short.
+/// space, so its face's space is used (the middle subset's 250 units), and the row stays as wide
+/// as it was: the words after the edited one stay where they are, as they are.
 #[test]
 fn a_space_joined_between_subsets_is_measured_in_the_face() {
     let subsets: [&[(u32, &str, u32)]; 3] = [&[(97, "a", 500), (98, "b", 500)], &[(32, "space", 250)], &[(99, "c", 500), (100, "d", 500)]];
@@ -4680,19 +4735,21 @@ fn a_space_joined_between_subsets_is_measured_in_the_face() {
     let lines = text::text_lines(&doc, 0).unwrap();
     assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["ab cd ba", "dc"]);
     let (scales, content) = rewritten_scales(doc);
-    assert_eq!(scales, ["100 Tz"; 4], "{content}");
+    assert!(scales.is_empty(), "{content}");
+    let rest = "/F2 20 Tf ( ) Tj /F3 20 Tf (cd) Tj /F1 20 Tf 50 0 Td (ba) Tj /F3 20 Tf -50 -24 Td (dc) Tj ET";
+    assert!(content.contains("(ba) Tj") && content.contains(rest), "{content}");
 }
 
-/// The run-by-run measure reads every run's font, also one past the first 256 resources that are
-/// read for the paragraph up front: the kerning a word is drawn with (here 3 pt inside `ab`) is
-/// kept the same way wherever the second subset is listed.
+/// An edit reads every run's font, also one past the first 256 resources that are looked at for
+/// other subsets: the same text is drawn the same way wherever the paragraph's fonts are listed,
+/// and the kerning of the row that stays (here 3 pt inside `ba`) stays.
 #[test]
 fn a_subset_past_the_first_256_fonts_is_measured_too() {
     let content = "BT /F1 20 Tf 72 700 Td [(a) -150 (b )] TJ /F2 20 Tf (cd) Tj /F1 20 Tf 0 -24 Td [(b) -150 (a )] TJ /F2 20 Tf (dc) Tj ET";
-    let (near, _) = rewritten_scales(two_type3_subsets(content, 0));
-    assert!(near[0] == near[1] && near[0] != "100 Tz" && near[2] == "100 Tz", "the kerning is calibrated: {near:?}");
-    let (far, content) = rewritten_scales(two_type3_subsets(content, 300));
-    assert_eq!(far, near, "{content}");
+    let (scales, near) = rewritten_scales(two_type3_subsets(content, 0));
+    assert!(scales.is_empty() && near.contains("(ba ) Tj") && near.contains("[(b) -150 (a )] TJ /F2 20 Tf (dc) Tj"), "{near}");
+    let (_, far) = rewritten_scales(two_type3_subsets(content, 300));
+    assert_eq!(far, near);
 }
 
 /// The words of the page's first line, each with where it starts and ends.
@@ -4704,20 +4761,24 @@ fn first_line_words(doc: &Document) -> Vec<(String, [f64; 2])> {
 }
 
 /// A justified row's gaps are not letters: deleting a word used to stretch the ones left to the
-/// width of the whole row (#2255). They keep their width, and the gaps between them theirs,
-/// whether the row's spaces are glyphs or only gaps, widened or tightened.
+/// width of the whole row (#2255). They keep their width, whether the row's spaces are glyphs or
+/// only gaps, widened or tightened. Where the last row shows that the text is justified, the row
+/// still ends at the edge, its gaps alike; else the gaps keep their width too.
 #[test]
 fn deleting_a_word_from_a_justified_row_keeps_the_letters_as_wide_as_they_were() {
-    let second = "0 -14 Td (and a last row) Tj ET";
-    for row in [
-        "[(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "[(one) -1200 (two) -1200 (three) -1200 (four)] TJ",
-        "[(one ) 60 (two ) 60 (three ) 60 (four)] TJ",
-        "0.7 Tc 80 Tz [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "-0.3 Tc 3 Tw [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "[(one ) -900 (t) 40 (wo ) -900 (three ) -900 (four)] TJ",
-    ] {
-        let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td {row} {second}"));
+    for (justified, row) in [false, true].into_iter().flat_map(|justified| {
+        [
+            "[(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "[(one) -1200 (two) -1200 (three) -1200 (four)] TJ",
+            "[(one ) 60 (two ) 60 (three ) 60 (four)] TJ",
+            "0.7 Tc 80 Tz [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "-0.3 Tc 3 Tw [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "[(one ) -900 (t) 40 (wo ) -900 (three ) -900 (four)] TJ",
+        ]
+        .map(|row| (justified, row))
+    }) {
+        let last = if justified { "consequently so" } else { "consequently" };
+        let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td {row} 0 -14 Td ({last}) Tj ET"));
         let before = first_line_words(&doc);
         let draft = text::text_blocks(&doc, 0).unwrap()[0].editor_text.replacen("three ", "", 1);
         assert!(draft.contains('\n'), "{draft:?}");
@@ -4728,8 +4789,13 @@ fn deleting_a_word_from_a_justified_row_keeps_the_letters_as_wide_as_they_were()
             let [from, to] = before.iter().find(|(source, _)| source == word).unwrap().1;
             assert!(((end - start) / (to - from) - 1.0).abs() < 0.03, "{row}: {word} was {} wide and is {}", to - from, end - start);
         }
-        let gap = |words: &[(String, [f64; 2])]| words[1].1[0] - words[0].1[1];
-        assert!((gap(&after) - gap(&before)).abs() < 0.3, "{row}: the gap was {} and is {}", gap(&before), gap(&after));
+        let gap = |words: &[(String, [f64; 2])], i: usize| words[i + 1].1[0] - words[i].1[1];
+        if justified {
+            assert!((after[2].1[1] - before[3].1[1]).abs() < 0.3, "{row}: ended at {} and ends at {}", before[3].1[1], after[2].1[1]);
+            assert!((gap(&after, 0) - gap(&after, 1)).abs() < 0.3, "{row}: {after:?}");
+        } else {
+            assert!((gap(&after, 0) - gap(&before, 0)).abs() < 0.3, "{row}: the gap was {} and is {}", gap(&before, 0), gap(&after, 0));
+        }
     }
 }
 
@@ -5327,9 +5393,9 @@ fn missing_glyphs_substitute_helvetica_and_impossible_text_is_refused() {
 }
 
 /// #4280: two paragraphs in subsets without Ç or Ã, one regular and one bold. Each edit that adds
-/// an accent sets the paragraph in a standard font of its own weight. Editing the bold one must
-/// not turn the regular one, set in its stand-in earlier, bold too, and the editor's frame for the
-/// bold one must not reach the regular one.
+/// an accent draws it in a bundled font of the paragraph's weight. Editing the bold one must
+/// not turn the regular one, whose accents have a stand-in already, bold too, and the editor's
+/// frame for the bold one must not reach the regular one.
 #[test]
 fn a_bold_stand_in_font_leaves_an_earlier_regular_one_alone() {
     let widths = vec!["600"; 26].join(" ");
@@ -5348,20 +5414,25 @@ fn a_bold_stand_in_font_leaves_an_earlier_regular_one_alone() {
     ]);
     let block = |doc: &Document, text: &str| text::text_blocks(doc, 0).unwrap().iter().position(|b| b.text == text).unwrap();
     let acao = block(&doc, "ACAO");
-    assert_eq!(text::replace_block(&mut doc, 0, acao, "AÇÃO").unwrap().substituted.as_deref(), Some("Times-Roman"));
+    assert_eq!(text::replace_block(&mut doc, 0, acao, "AÇÃO").unwrap().substituted.as_deref(), Some("Caladea"));
     let first = text::text_lines(&doc, 0).unwrap().into_iter().find(|l| l.text == "AÇÃO").unwrap();
+    let drawn = |doc: &Document| page_content(doc).split("ET").next().unwrap().to_owned();
+    let regular = drawn(&doc);
 
     let tensao = block(&doc, "TENSAO");
     let layout = text::text_edit_layout(&doc, 0, tensao, "TENSÃO", &text::BlockStyle::default()).unwrap();
     let draft = layout.draft_rect.unwrap();
     assert!(draft[3] < first.rect[1] || draft[1] > first.rect[3], "the frame {draft:?} reaches the regular paragraph at {:?}", first.rect);
-    assert_eq!(text::replace_block(&mut doc, 0, tensao, "TENSÃO").unwrap().substituted.as_deref(), Some("Times-Bold"));
+    assert_eq!(text::replace_block(&mut doc, 0, tensao, "TENSÃO").unwrap().substituted.as_deref(), Some("Caladea Bold"));
 
     let doc = reopen(&doc);
-    let lines = text::text_lines(&doc, 0).unwrap();
-    let font_of = |text: &str| lines.iter().find(|l| l.text == text).map(|l| l.base_font.clone());
-    assert_eq!(font_of("AÇÃO").as_deref(), Some("Times-Roman"), "{lines:?}");
-    assert_eq!(font_of("TENSÃO").as_deref(), Some("Times-Bold"), "{lines:?}");
+    assert_eq!(drawn(&doc), regular, "the regular paragraph is drawn as before");
+    assert_eq!((shown_in(&doc, "F1"), shown_in(&doc, "F2")), (b"AO".to_vec(), b"TENSO".to_vec()), "the letters they had keep their font");
+    let page = pdfcraft_model::pages(&doc).remove(0);
+    let fonts = doc.dict(doc.dict(page.dict.get(b"Resources").unwrap()).unwrap().get(b"Font").unwrap()).unwrap();
+    let name = |resource: &[u8]| String::from_utf8_lossy(doc.dict(fonts.get(resource).unwrap()).unwrap().name(b"BaseFont").unwrap()).into_owned();
+    assert!(name(b"PCCut0").ends_with("+Caladea") && name(b"PCCut1").ends_with("+Caladea-Bold"), "{} {}", name(b"PCCut0"), name(b"PCCut1"));
+    assert_eq!((shown_in(&doc, "PCCut0").len(), shown_in(&doc, "PCCut1").len()), (4, 2));
 }
 
 /// #2517: one blank line at ordinary leading (2 × 1.2 × the font size) is a paragraph break.
@@ -5432,9 +5503,9 @@ fn explicit_leading_is_the_measured_baseline_gap() {
     assert_eq!(blocks.len(), 2, "{:?}", blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>());
 }
 
-/// The neighbour starts one blank line below (two leadings under the second row). Adding a row
-/// puts the new baseline one leading above that neighbour, inside the join window. The neighbour
-/// still has to survive the edit, both saves, and a second edit.
+/// The neighbour starts one blank line below (two leadings under the second row). An added row
+/// moves it down, so the blank line stays. The neighbour still has to survive the edit, both saves,
+/// and a second edit.
 #[test]
 fn growing_into_a_blank_line_keeps_the_neighbour_after_save() {
     let tl = 14.4_f64;
@@ -5452,10 +5523,7 @@ fn growing_into_a_blank_line_keeps_the_neighbour_after_save() {
     let lines = text::text_lines(&doc, 0).unwrap();
     let bases: Vec<f64> = lines.iter().map(|l| l.origin_baseline()).collect();
     assert_eq!(bases.len(), 4, "{bases:?}");
-    let grown = bases[2] - bases[3];
-    // The new paragraph takes half the size (6 pt) of the blank line's room: no spacing is set.
-    assert!((grown - (tl - 6.0)).abs() < 0.05, "the new row is {grown} pt above the neighbour, not one leading less half the size");
-    assert!(grown < tl * 1.5, "this gap is outside the join window, so the test would pass without the marker");
+    assert!((bases[2] - bases[3] - opening).abs() < 0.05, "the neighbour is {} pt below the new row, not {opening}", bases[2] - bases[3]);
     let texts = |doc: &Document| text::text_blocks(doc, 0).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>();
     assert_eq!(texts(&doc), ["One Two Three", "Neighbour"]);
     let content = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
@@ -5640,14 +5708,21 @@ fn adding_a_row_does_not_make_the_next_paragraph_number_mean_charlie() {
 fn a_partial_rewrite_of_the_only_paragraph_stays_one_block() {
     let src = "BT /F1 12 Tf 14.4 TL 1 0 0 1 72 700 Tm (Alpha first row.) Tj T* (Alpha next row.) Tj ET";
     let mut doc = text_page(src);
-    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    text::replace_block(&mut doc, 0, 0, "Omega first row.\nAlpha next row.").unwrap();
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row."], "{texts:?}");
-    assert_marker_wraps(&page_content(&doc), "/P BMC", "(One.)", "(Alpha next row.)");
+    assert_eq!(texts, ["Omega first row. Alpha next row."], "{texts:?}");
+    assert_marker_wraps(&page_content(&doc), "/P BMC", "(Omega first row.)", "(Alpha next row.)");
+    let doc = reopen(&doc);
+    let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
+    assert_eq!(texts, ["Omega first row. Alpha next row."], "{texts:?}");
+    assert_marker_wraps(&page_content(&doc), "/P BMC", "(Omega first row.)", "(Alpha next row.)");
+    // A first row that gets short takes the next words in: the rows are still one paragraph.
+    let mut doc = doc;
+    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
     let doc = reopen(&doc);
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
     assert_eq!(texts, ["One. Alpha next row."], "{texts:?}");
-    assert_marker_wraps(&page_content(&doc), "/P BMC", "(One.)", "(Alpha next row.)");
+    assert_marker_wraps(&page_content(&doc), "/P BMC", "(One. ", "(row.)");
     let mut doc = doc;
     text::replace_block(&mut doc, 0, 0, "One.\nTwo.").unwrap();
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
@@ -5661,12 +5736,12 @@ fn a_partial_rewrite_of_the_only_paragraph_stays_one_block() {
 fn a_partial_rewrite_closes_before_the_operator_that_follows_the_paragraph() {
     let src = "BT /F1 12 Tf 14.4 TL 1 0 0 1 72 700 Tm (Alpha first row.) Tj T* (Alpha next row.) Tj ET 0 0 0 RG";
     let mut doc = text_page(src);
-    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    text::replace_block(&mut doc, 0, 0, "Omega first row.\nAlpha next row.").unwrap();
     let doc = reopen(&doc);
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row."], "{texts:?}");
+    assert_eq!(texts, ["Omega first row. Alpha next row."], "{texts:?}");
     let content = page_content(&doc);
-    assert_marker_wraps(&content, "/P BMC", "(One.)", "(Alpha next row.)");
+    assert_marker_wraps(&content, "/P BMC", "(Omega first row.)", "(Alpha next row.)");
     let start = content.find("/P BMC").expect("marker");
     let close = content[start..].find("EMC").map(|at| start + at).expect("close");
     let after = content.find("0 0 0 RG").expect("the following operator is gone");
@@ -5680,11 +5755,11 @@ fn a_partial_rewrite_of_the_last_marked_paragraph_stays_inside_its_region() {
     let src = "/H1 << /MCID 0 >> BDC BT /F1 12 Tf 14.4 TL 1 0 0 1 72 700 Tm (Alpha first row.) Tj T* (Alpha next row.) Tj ET EMC";
     let mut doc = text_page(src);
     assert_eq!(text::text_blocks(&doc, 0).unwrap().len(), 1);
-    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    text::replace_block(&mut doc, 0, 0, "Omega first row.\nAlpha next row.").unwrap();
     let doc = reopen(&doc);
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row."], "{texts:?}");
-    assert_marker_wraps(&page_content(&doc), "/MCID 0", "(One.)", "(Alpha next row.)");
+    assert_eq!(texts, ["Omega first row. Alpha next row."], "{texts:?}");
+    assert_marker_wraps(&page_content(&doc), "/MCID 0", "(Omega first row.)", "(Alpha next row.)");
 }
 
 /// A partial rewrite must not insert `/P BMC` across two existing marked-content regions.
@@ -5695,16 +5770,16 @@ fn a_partial_rewrite_keeps_the_next_marked_region_closed() {
                /P << /MCID 1 >> BDC BT /F1 12 Tf 14.4 TL 1 0 0 1 72 656.8 Tm (Neighbor stays.) Tj ET EMC";
     let mut doc = text_page(src);
     assert_eq!(text::text_blocks(&doc, 0).unwrap().len(), 2);
-    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    text::replace_block(&mut doc, 0, 0, "Omega first row.\nAlpha next row.").unwrap();
     let doc = reopen(&doc);
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row.", "Neighbor stays."], "{texts:?}");
+    assert_eq!(texts, ["Omega first row. Alpha next row.", "Neighbor stays."], "{texts:?}");
     let content = page_content(&doc);
-    assert_marker_wraps(&content, "/MCID 0", "(One.)", "(Alpha next row.)");
+    assert_marker_wraps(&content, "/MCID 0", "(Omega first row.)", "(Alpha next row.)");
     assert_marker_wraps(&content, "/MCID 1", "(Neighbor stays.)", "(Neighbor stays.)");
     let neighbour = content.find("/MCID 1").expect("neighbour region");
     let close = content[neighbour..].find("EMC").map(|at| neighbour + at).expect("neighbour close");
-    assert!(!content[neighbour..close].contains("(One.)"), "the rewrite was pulled into the neighbour's marker: {content}");
+    assert!(!content[neighbour..close].contains("(Omega first row.)"), "the rewrite was pulled into the neighbour's marker: {content}");
 }
 
 /// The paragraph being edited is not in a marked region. The next one is. Closing the new
@@ -5732,13 +5807,13 @@ fn a_partial_rewrite_inside_one_marked_region_leaves_the_neighbour_inside_it() {
                BT /F1 12 Tf 14.4 TL 1 0 0 1 72 656.8 Tm (Neighbor stays.) Tj ET EMC";
     let mut doc = text_page(src);
     assert_eq!(text::text_blocks(&doc, 0).unwrap().len(), 2);
-    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    text::replace_block(&mut doc, 0, 0, "Omega first row.\nAlpha next row.").unwrap();
     let doc = reopen(&doc);
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row.", "Neighbor stays."], "{texts:?}");
+    assert_eq!(texts, ["Omega first row. Alpha next row.", "Neighbor stays."], "{texts:?}");
     let content = page_content(&doc);
     let region = region_through_matching_close(&content, "/MCID 0");
-    assert!(region.contains("(One.)") && region.contains("(Neighbor stays.)"), "the region closed before the neighbour: {content}");
+    assert!(region.contains("(Omega first row.)") && region.contains("(Neighbor stays.)"), "the region closed before the neighbour: {content}");
 }
 
 /// Bytes from `open` through the `EMC` that balances the marked region it begins.
@@ -5812,21 +5887,28 @@ fn marker_crosses_a_text_object(content: &str) -> bool {
     text != 0 || opened_outside != 0 || opened_inside != 0
 }
 
-/// A blank line is one extra leading, so the fourth row of a grown paragraph sits on the
-/// neighbour's baseline. Changing the box width must not treat that neighbour as a duplicate
-/// drawing and delete it.
+/// A paragraph that grows by rows moves the next one down, a blank line below it as before. In a file
+/// an older edit wrote, its fourth row can sit on the neighbour's baseline: changing the box width
+/// must not treat that neighbour as a duplicate drawing and delete it.
 #[test]
 fn resizing_a_grown_paragraph_keeps_the_neighbour() {
-    let src = "BT /F1 12 Tf 14.4 TL 1 0 0 1 72 410 Tm (Alpha first row.) Tj T* (Alpha next row.) Tj ET \
-               BT /F1 12 Tf 14.4 TL 1 0 0 1 72 366.8 Tm (Neighbor stays.) Tj ET";
-    let mut doc = text_page(src);
+    let neighbour = "BT /F1 12 Tf 14.4 TL 1 0 0 1 72 366.8 Tm (Neighbor stays.) Tj ET";
     let text = "Alpha first row.\nthis is another\nalpha test\nAlpha next row.";
+    let gap = |doc: &Document| {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let base = |text: &str| lines.iter().find(|l| l.text.contains(text)).unwrap().origin_baseline();
+        base("Alpha next row.") - base("Neighbor")
+    };
+    let mut doc = text_page(&format!("BT /F1 12 Tf 14.4 TL 1 0 0 1 72 410 Tm (Alpha first row.) Tj T* (Alpha next row.) Tj ET {neighbour}"));
     text::replace_block(&mut doc, 0, 0, text).unwrap();
-    let lines = text::text_lines(&doc, 0).unwrap();
-    let added = lines.iter().find(|l| l.text.contains("Alpha next row.")).unwrap();
-    let neighbour = lines.iter().find(|l| l.text.contains("Neighbor")).unwrap();
-    // The two rows the edit added are new paragraphs, half the size (6 pt) each below the blank line.
-    assert!((neighbour.origin_baseline() - added.origin_baseline() - 12.0).abs() < 0.5, "the new row is not 12 pt below the neighbour");
+    assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].editor_text, text);
+    assert!((gap(&doc) - 28.8).abs() < 0.05, "the neighbour is {} pt below the last row", gap(&doc));
+
+    let rows = "/P BMC BT /F1 12 Tf 14.4 TL 1 0 0 1 72 410 Tm (Alpha first row.) Tj T* (this is another) Tj 0 -20.4 Td (alpha test) Tj \
+                0 -20.4 Td (Alpha next row.) Tj ET EMC";
+    let doc = text_page(&format!("{rows} {neighbour}"));
+    assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].editor_text, text);
+    assert!((gap(&doc) + 12.0).abs() < 0.5, "the last row is not 12 pt below the neighbour");
     let width = text::text_blocks(&doc, 0).unwrap()[0].rect[2] - text::text_blocks(&doc, 0).unwrap()[0].rect[0];
     for factor in [0.6_f64, 1.6] {
         let mut copy = doc.clone();
@@ -6029,9 +6111,14 @@ fn paragraphs_are_found_and_rewrapped() {
     assert!((lines[0].rect[0] - 72.0).abs() < 0.01);
     let spacing = lines[blocks[0].lines[0]].origin_baseline() - lines[blocks[0].lines[1]].origin_baseline();
     assert!((spacing - 12.0).abs() < 0.01, "{spacing}");
-    // The next paragraph is untouched, and the new text is blue like the old.
+    // The next paragraph moved down by the rows added, and the new text is blue like the old.
     assert_eq!(blocks[1].text, "Next paragraph");
-    assert_eq!(blocks[1].rect, next);
+    let added = 12.0 * (blocks[0].lines.len() - 3) as f64;
+    assert!(
+        blocks[1].rect.iter().zip([next[0], next[1] - added, next[2], next[3] - added]).all(|(a, b)| (a - b).abs() < 0.01),
+        "{:?}",
+        blocks[1].rect
+    );
     let content = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
     assert!(content.contains("0 0 1 rg"), "{content}");
     // Shorter text: fewer lines.
@@ -9237,9 +9324,9 @@ fn text_a_damaged_stream_runs_on_into_is_not_edited() {
     assert_eq!(pdfcraft_model::pages(&doc)[0].dict.get(b"Contents").cloned(), listed);
 }
 
-/// A content stream that doesn't decode is never written over. A partial rewrite of the page's
-/// last paragraph closes its marker past the last operator read, in the page's last stream, here
-/// one that doesn't decode: the rewrite is refused, not that stream replaced by the close. An
+/// A content stream that doesn't decode is never written over. The marker around the page's last
+/// paragraph would close past the last operator read, in the page's last stream, here one that
+/// doesn't decode: the paragraph is edited without a marker, and that stream stays as stored. An
 /// empty stream there takes the close.
 #[test]
 fn a_content_stream_that_does_not_decode_is_never_written_over() {
@@ -9247,17 +9334,22 @@ fn a_content_stream_that_does_not_decode_is_never_written_over() {
     let mut doc = split_page(src, "");
     let mut dict = pdfcraft_cos::Dict::new();
     dict.set(b"Filter".to_vec(), Object::name("NoSuchFilter"));
-    doc.set(pdfcraft_cos::ObjRef::new(5, 0), pdfcraft_cos::Stream::from_raw(dict, b"0 0 1 rg 0 0 10 10 re f".to_vec()));
-    let contents = |doc: &Document| pdfcraft_model::pages(doc)[0].dict.get(b"Contents").cloned();
-    let listed = contents(&doc);
-    let refused = text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap_err();
-    assert!(refused.to_string().contains("can't be decoded"), "{refused}");
-    assert_eq!(contents(&doc), listed);
+    let unread = pdfcraft_cos::Stream::from_raw(dict, b"0 0 1 rg 0 0 10 10 re f".to_vec());
+    doc.set(pdfcraft_cos::ObjRef::new(5, 0), unread.clone());
+    let texts = |doc: &Document| text::text_blocks(doc, 0).unwrap().into_iter().map(|b| b.text).collect::<Vec<_>>();
+    text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
+    let doc = reopen(&doc);
+    assert_eq!(texts(&doc), ["One. Alpha next row."]);
+    let Some(Object::Array(listed)) = pdfcraft_model::pages(&doc)[0].dict.get(b"Contents").cloned() else { panic!("no list of streams") };
+    assert_eq!(listed.last(), Some(&Object::Ref(pdfcraft_cos::ObjRef::new(5, 0))), "still drawn, after the text");
+    let Object::Stream(kept) = &*doc.get(pdfcraft_cos::ObjRef::new(5, 0)) else { panic!("not a stream") };
+    assert_eq!((&kept.raw, kept.dict.get(b"Filter")), (&unread.raw, unread.dict.get(b"Filter")), "stored as it was");
 
     let mut doc = split_page(src, "");
     text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap();
-    let texts: Vec<_> = text::text_blocks(&reopen(&doc), 0).unwrap().into_iter().map(|b| b.text).collect();
-    assert_eq!(texts, ["One. Alpha next row."]);
+    let doc = reopen(&doc);
+    assert_eq!(texts(&doc), ["One. Alpha next row."]);
+    assert!(page_content(&doc).starts_with("/P BMC") && page_content(&doc).trim_end().ends_with("EMC"), "{}", page_content(&doc));
 }
 
 /// A content stream that doesn't decode at all is no damage to write over: it is kept as stored,
@@ -11525,7 +11617,7 @@ fn explicit_editor_rows_survive_single_run_edit_and_reopen() {
     let blocks = text::text_blocks(&reopen(&doc), 0).unwrap();
     assert_eq!(blocks[0].editor_text, text);
     assert_eq!(blocks[0].rows.len(), 3);
-    assert_eq!(Some(blocks[0].rect), layout.draft_rect);
+    assert_same_box(layout.draft_rect.unwrap(), blocks[0].rect);
 }
 
 #[test]
@@ -13476,7 +13568,7 @@ fn turned_single_row_wraps_at_the_page_margin() {
     let blocks = text::text_blocks(&reopened, 0).unwrap();
     assert_eq!(blocks.len(), 1, "wrapped turned rows stay one paragraph: {blocks:?}");
     assert_eq!(blocks[0].text, draft);
-    assert_eq!(layout.draft_rect, Some(blocks[0].rect));
+    assert_same_box(layout.draft_rect.unwrap(), blocks[0].rect);
 
     // Reading downwards (90° CW) from y = 200: bottom margin is at y = 36.
     let mut doc = text_page("BT /F1 12 Tf 0 -1 1 0 300 200 Tm (A single turned row) Tj ET");
@@ -13697,8 +13789,12 @@ fn kept_rows_stay_in_place_when_rows_wrap_or_move_with_quote_operators() {
 
 /// A page whose `/F1` is Inter embedded as a simple WinAnsi TrueType font, under `base_font`.
 fn embedded_program_page(content: &str, base_font: &str) -> Document {
+    embedded_program_page_with(include_bytes!("../../../assets/fonts/Inter-Regular.ttf"), content, base_font)
+}
+
+fn embedded_program_page_with(program: &[u8], content: &str, base_font: &str) -> Document {
     let mut doc = text_page(content);
-    let program = doc.add(Object::Stream(Stream::flate(Dict::new(), include_bytes!("../../../assets/fonts/Inter-Regular.ttf"))));
+    let program = doc.add(Object::Stream(Stream::flate(Dict::new(), program)));
     let mut descriptor = Dict::new();
     descriptor.set(b"Type".to_vec(), Object::name("FontDescriptor"));
     descriptor.set(b"FontName".to_vec(), Object::name(base_font));
@@ -13862,14 +13958,20 @@ fn a_shaped_run_is_one_text_object_with_each_glyph_where_shaping_put_it() {
 }
 
 #[test]
-fn a_subset_program_is_not_trusted_for_new_characters_and_the_error_names_the_character() {
+fn a_subset_program_draws_only_new_characters_it_has_and_the_error_names_the_character() {
     let mut doc = embedded_program_page("BT /F1 12 Tf 72 700 Td (Stable text) Tj ET", "ABCDEF+Inter-Regular");
-    // The subset's own program is not trusted for a character: a fallback face draws it through a
-    // generated font instead (the subset may map a code whose outline was dropped). The Japanese
-    // sans face leads the fallbacks when built with craft-fonts; the bundled Inter face otherwise.
+    // The subset's own program draws a character it has an outline for, whatever the font's codes.
     let edit = text::rewrite_block(&mut doc, 0, 0, Some("Stable tőxt"), &text::BlockStyle::default()).unwrap();
-    let face = pdfcraft_fonts::document_japanese_font_for_style(false, false).map_or("Inter", |f| f.family);
-    assert_eq!(edit.substituted, Some(format!("{face} Type3")));
+    assert_eq!((edit.substituted, edit.matches), (None, crate::font_check::FontMatch::Exact));
+    assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].editor_text, "Stable tőxt");
+    let own = |font: &(Vec<u8>, Option<Vec<u8>>)| font.1.as_deref() == Some(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").as_slice());
+    assert_eq!(page_font_programs(&doc).iter().filter(|font| own(font)).count(), 2, "both fonts draw from the one program");
+    // It can map a character whose outline was dropped: a font that has the letter draws it.
+    let dropped = inter_without(&[inter_glyph('ő')]);
+    let mut doc = embedded_program_page_with(&dropped, "BT /F1 12 Tf 72 700 Td (Stable text) Tj ET", "ABCDEF+HouseGrotesk");
+    let edit = text::rewrite_block(&mut doc, 0, 0, Some("Stable tőxt"), &text::BlockStyle::default()).unwrap();
+    assert_eq!(edit.matches, crate::font_check::FontMatch::Substitute, "{edit:?}");
+    assert_eq!(shown_in(&doc, "F1"), b"Stable txt");
     assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].editor_text, "Stable tőxt");
     // A character no fallback face has is refused, named, and left as it was.
     let mut doc = embedded_program_page("BT /F1 12 Tf 72 700 Td (Stable text) Tj ET", "ABCDEF+Inter-Regular");
@@ -13880,6 +13982,56 @@ fn a_subset_program_is_not_trusted_for_new_characters_and_the_error_names_the_ch
     assert_eq!(page_content_bytes(&doc, 0), before);
 }
 
+/// The same box, but for how numbers are rounded when they are written.
+fn assert_same_box(a: [f64; 4], b: [f64; 4]) {
+    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4), "{a:?} is not {b:?}");
+}
+
+/// Checks that the draft `text` of paragraph `block` shows what applying it draws: the same rows, every letter where the
+/// saved page has it and in the font it has there, and the box around them. Returns the layout and the saved page.
+fn assert_draft_is_drawn(doc: &Document, block: usize, text: &str) -> (text::TextEditLayout, Document) {
+    let layout = text::text_edit_layout(doc, 0, block, text, &text::BlockStyle::default()).unwrap();
+    let letters = layout.letters.as_ref().expect("edited in place");
+    let mut applied = doc.clone();
+    text::rewrite_block(&mut applied, 0, block, Some(text), &text::BlockStyle::default()).unwrap();
+    let saved = reopen(&applied);
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let blocks = text::text_blocks(&saved, 0).unwrap();
+    let after = blocks.iter().position(|b| words(&b.text) == words(text)).unwrap_or_else(|| panic!("{text:?} is not in {blocks:?}"));
+
+    let chars: Vec<char> = text.chars().collect();
+    let part = |range: &std::ops::Range<usize>| chars[range.clone()].iter().collect::<String>();
+    let rows: Vec<String> = letters.rows.iter().map(|row| words(&part(&row.chars))).collect();
+    assert_eq!(rows, blocks[after].editor_text.lines().map(words).collect::<Vec<_>>(), "{text:?}: the rows");
+    assert_eq!(letters.rows.iter().map(|row| row.chars.len()).sum::<usize>(), chars.len(), "every character is in a row");
+
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let drawn = text::drawn(&saved, 0, after);
+    let pieces = letters.rows.iter().flat_map(|row| letters.pieces[row.pieces.clone()].iter().map(move |piece| (row, piece)));
+    let pieces: Vec<_> = pieces.filter(|(_, piece)| !piece.blank).collect();
+    assert_eq!(pieces.len(), drawn.len(), "{text:?}: {drawn:?}");
+    for ((row, piece), (shown, [start, end, across], font)) in pieces.iter().zip(&drawn) {
+        assert_eq!(&part(&piece.chars), shown, "{text:?}");
+        let at = near(piece.start, *start) && near(piece.start + piece.width, *end) && near(row.baseline + piece.raised, *across);
+        assert!(at, "{text:?}: {shown:?} is drawn from {start} to {end} at {across}, not {piece:?} on {}", row.baseline);
+        match &piece.font {
+            text::DraftFont::Page(name) => assert_eq!(name, font, "{text:?}: {shown:?}"),
+            // A complete font stands for the cut of it in the file, for a font the file doesn't have, and shapes words.
+            text::DraftFont::Face(face) => {
+                let own = ["F1", "F2", "F3", "F4"].contains(&font.as_str()) && page_font_programs(&saved)[0].1.is_some();
+                assert!(!own || !shown.is_ascii(), "{text:?}: {shown:?} is in {font}");
+                assert!(pdfcraft_fonts::embedding::covers(letters.faces[*face].bytes(), shown), "{shown:?} in {:?}", letters.faces[*face]);
+            }
+        }
+    }
+    let lines = text::text_lines(&saved, 0).unwrap();
+    let ink = |l: &text::TextLine| [l.rect[0], l.rect[1], l.ink.iter().map(|i| i[2]).fold(f64::NEG_INFINITY, f64::max), l.rect[3]];
+    let around = blocks[after].lines.iter().map(|i| ink(&lines[*i])).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    let (shown, around) = (layout.draft_rect.unwrap(), around.unwrap());
+    assert!(shown.iter().zip(around).all(|(a, b)| near(*a, b)), "{text:?}: the box is {around:?}, not {shown:?}");
+    (layout, saved)
+}
+
 #[test]
 fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
     let content = "BT /F1 12 Tf 14 TL 72 700 Td (A first paragraph of words) Tj T* (with a second row) Tj ET \
@@ -13888,25 +14040,145 @@ fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
     let block = text::text_blocks(&doc, 0).unwrap().into_iter().position(|b| b.text.starts_with("A first")).unwrap();
     let source = text::text_blocks(&doc, 0).unwrap()[block].clone();
     for draft in [
+        source.editor_text.clone(),
         source.editor_text.replacen("words", "many more words than before", 1),
         source.editor_text.replacen(" of words", "", 1),
+        source.editor_text.replacen("second row", "sécond row", 1),
         format!("{}\nand a third row", source.editor_text),
     ] {
-        let layout = text::text_edit_layout(&doc, 0, block, &draft, &text::BlockStyle::default()).unwrap();
-        // Apply the same edit and measure every run that isn't one of the page's other runs.
-        let mut applied = doc.clone();
-        text::rewrite_block(&mut applied, 0, block, Some(&draft), &text::BlockStyle::default()).unwrap();
-        let others: Vec<_> =
-            text::text_lines(&doc, 0).unwrap().into_iter().enumerate().filter(|(i, _)| !source.lines.contains(i)).map(|(_, l)| l.rect).collect();
-        let drawn = text::text_lines(&applied, 0)
-            .unwrap()
-            .into_iter()
-            .map(|l| l.rect)
-            .filter(|r| !others.contains(r))
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
-        assert_eq!(layout.draft_rect, drawn, "{draft:?}");
+        let (layout, _) = assert_draft_is_drawn(&doc, block, &draft);
         assert_eq!(layout.source_rect, source.rect);
+        assert_eq!(layout.letters.unwrap().beneath, 0, "nothing else moves");
     }
+    // Rows as they are typed: a break at the end starts one that the page doesn't get.
+    let letters = text::text_edit_layout(&doc, 0, block, &format!("{}\n", source.editor_text), &Default::default()).unwrap().letters.unwrap();
+    let [_, second, last] = &letters.rows[..] else { panic!("{:?}", letters.rows) };
+    assert!(second.broken && last.chars.is_empty() && last.baseline < second.baseline - 14.0 + 0.01, "{:?}", letters.rows);
+    let letters = text::text_edit_layout(&doc, 0, block, "", &Default::default()).unwrap().letters.unwrap();
+    assert_eq!((letters.rows.len(), letters.rows[0].baseline, letters.rows[0].start), (1, 700.0, 72.0), "the caret of an empty paragraph");
+}
+
+/// A space typed in a font without one is a gap, wide enough to be read as the space it is.
+#[test]
+fn a_space_typed_in_a_font_without_one_reads_back() {
+    // Letters of 6 pt, a space of none.
+    let mut doc = text_page("BT /F4 12 Tf 72 700 Td (ab ba) Tj ET");
+    let font =
+        "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+NoSuchFace /FirstChar 97 /LastChar 99 /Widths [500 520 0] /Encoding /WinAnsiEncoding >>";
+    let font = build(&["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", font])
+        .get(pdfcraft_cos::ObjRef::new(3, 0))
+        .as_ref()
+        .clone();
+    let page = pdfcraft_model::pages(&doc).remove(0).obj;
+    let fonts = Dict::from_iter([(b"F4".to_vec(), font)]);
+    doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
+    assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].text, "ab ba");
+    for typed in ["ba ab", "ab ab ba", "a b a b"] {
+        let mut doc = doc.clone();
+        text::replace_block(&mut doc, 0, 0, typed).unwrap();
+        assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].text, typed);
+    }
+}
+
+/// The rows of justified text end at the edge in the draft as on the page, whatever is typed.
+#[test]
+fn a_draft_of_a_justified_paragraph_is_drawn_as_it_shows() {
+    let wide = |row: &str| {
+        let line = text::text_lines(&text_page(&format!("BT /F1 10 Tf 72 700 Td ({row}) Tj ET")), 0).unwrap().remove(0);
+        line.rect[2] - line.rect[0]
+    };
+    let row = |row: &str| {
+        let words: Vec<&str> = row.split(' ').collect();
+        let gap = (160.0 - wide(row)) / (words.len() - 1) as f64;
+        format!("[({})] TJ 0 -12 Td", words.join(&format!(") {} ( ", -gap * 100.0)))
+    };
+    let rows = ["The quick brown fox jumps over", "the lazy dog and runs far away", "to the end of the long road"].map(row).join(" ");
+    let doc = text_page(&format!("BT /F1 10 Tf 72 700 Td {rows} (by the sea.) Tj ET BT /F1 10 Tf 72 630 Td (Below it) Tj ET"));
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    assert_eq!(source.lines().count(), 4, "{source:?}");
+    for (from, to) in
+        [("quick", "quack"), ("lazy ", ""), ("fox", "fox and hare and"), ("sea.", "sea. The sea was calm and the road was long that day.")]
+    {
+        let (layout, _) = assert_draft_is_drawn(&doc, 0, &source.replacen(from, to, 1));
+        let rows = layout.letters.unwrap().rows;
+        assert!(rows.iter().rev().skip(1).all(|row| (row.end - 232.0).abs() < 0.1), "{to:?}: the rows end at 232: {rows:?}");
+        assert!(rows.last().unwrap().end < 230.0, "but the last: {rows:?}");
+    }
+}
+
+/// Text typed into a cell of a table wraps inside it; the cell beside it stays, and what is below moves in the page beneath
+/// the draft as on the saved page.
+#[test]
+fn a_draft_of_a_table_cell_and_the_page_beneath_it_are_drawn_as_they_show() {
+    let rules = "0.5 w 72 680 100 24 re S 172 680 100 24 re S 72 656 100 24 re S 172 656 100 24 re S";
+    let doc = text_page(&format!(
+        "{rules} BT /F1 10 Tf 76 688 Td (Paper) Tj 100 0 Td (12 boxes) Tj -100 -24 Td (Ink) Tj 100 0 Td (3 jars) Tj ET BT /F1 10 Tf 72 630 Td (After the table) Tj ET"
+    ));
+    let find = |doc: &Document, text: &str| text::text_blocks(doc, 0).unwrap().iter().position(|b| b.text == text).unwrap();
+    let paper = find(&doc, "Paper");
+    let (small, _) = assert_draft_is_drawn(&doc, paper, "Papers");
+    assert_eq!((small.letters.as_ref().unwrap().pushed, small.letters.unwrap().beneath), (0.0, 0));
+    let typed = "Paper for the new printer in the hall";
+    let (layout, saved) = assert_draft_is_drawn(&doc, paper, typed);
+    let letters = layout.letters.unwrap();
+    assert!(letters.rows.len() > 1 && letters.rows.iter().all(|row| row.end < 172.0), "inside the cell: {:?}", letters.rows);
+    assert!(letters.pushed > 5.0 && letters.beneath != 0, "{} {}", letters.pushed, letters.beneath);
+    let (before, after) = (text::text_blocks(&doc, 0).unwrap(), text::text_blocks(&saved, 0).unwrap());
+    let lower = |b: &text::TextBlock| after.iter().any(|a| a.text == b.text && (b.rect[3] - a.rect[3] - letters.pushed).abs() < 0.01);
+    let moved: Vec<usize> = before.iter().enumerate().filter(|(i, b)| *i != paper && lower(b)).map(|(i, _)| i).collect();
+    assert_eq!(letters.moved, moved, "the paragraphs that go down with it");
+    assert_eq!(moved.len(), 3);
+
+    let mut beneath = doc.clone();
+    text::show_beneath(&mut beneath, 0, paper, typed).unwrap();
+    let beneath = reopen(&beneath);
+    let others = |doc: &Document, own: &str| -> Vec<(String, [i64; 2])> {
+        let lines = text::text_lines(doc, 0).unwrap();
+        let place = |l: &text::TextLine| l.baseline().map(|v| (v * 100.0).round() as i64);
+        let own: Vec<usize> = text::text_blocks(doc, 0).unwrap().iter().filter(|b| b.text == own).flat_map(|b| b.lines.clone()).collect();
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| !own.contains(i) && !l.text.trim().is_empty())
+            .map(|(_, l)| (l.text.trim().to_owned(), place(l)))
+            .collect()
+    };
+    assert_eq!(others(&beneath, typed), others(&saved, typed), "all but the text, where the saved page has it");
+    assert_eq!(others(&beneath, "").len(), 4, "the text itself is not there: {:?}", others(&beneath, ""));
+    let boxes = |doc: &Document| {
+        page_content(doc).split_whitespace().collect::<Vec<_>>().windows(5).filter(|w| w[4] == "re").map(|w| w.join(" ")).collect::<Vec<_>>()
+    };
+    assert_eq!(boxes(&beneath), boxes(&saved), "the cells are as tall as on the saved page");
+    assert_ne!(boxes(&saved), boxes(&doc));
+
+    // With no room left on the page the draft says so, and is refused.
+    let full = "Paper for the new printer in the hall ".repeat(60);
+    assert!(text::text_edit_layout(&doc, 0, paper, full.trim(), &Default::default()).unwrap().letters.unwrap().no_room);
+    assert!(text::rewrite_block(&mut doc.clone(), 0, paper, Some(full.trim()), &Default::default()).is_err());
+}
+
+/// Letters the file lacks show in the font the page gets them from, and a Hindi word is shaped as a whole.
+#[test]
+fn a_draft_shows_letters_from_other_fonts_and_hindi_words_as_they_are_drawn() {
+    let doc = text::subset_page("ABCDEF+ArialMT", "Total for the north\nand the south");
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    let (layout, _) = assert_draft_is_drawn(&doc, 0, &source.replacen("north", "quick north", 1));
+    let letters = layout.letters.unwrap();
+    let font = |ch: usize| letters.pieces.iter().find(|p| p.chars.contains(&ch)).unwrap().font.clone();
+    assert_eq!(font(0), text::DraftFont::Page("F1".into()));
+    let text::DraftFont::Face(face) = font("Total for the ".len()) else { panic!("the q is not in the file: {:?}", letters.pieces) };
+    assert_eq!(pdfcraft_fonts::embedding::names(letters.faces[face].bytes()).unwrap().0, "Liberation Sans");
+
+    // कम दाम यह नया / का काम
+    let doc = shaped_indic_page("Mangal", "BT /F1 12 Tf 72 700 Td (FI MEI D NDE) Tj 0 -16 Td (FE FEI) Tj ET");
+    let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
+    let typed = source.replacen("\u{0926}\u{093e}\u{092e}", "\u{0915}\u{093f}\u{0924}\u{093e}\u{092c} \u{0915}\u{094d}\u{0937}\u{092e}\u{093e}", 1);
+    assert_ne!(typed, source);
+    let (layout, _) = assert_draft_is_drawn(&doc, 0, &typed);
+    let letters = layout.letters.unwrap();
+    let words = typed.split_whitespace().count();
+    assert_eq!(letters.pieces.iter().filter(|p| !p.blank).count(), words, "a word is one piece: {:?}", letters.pieces);
+    assert!(letters.pieces.iter().filter(|p| !p.blank).all(|p| matches!(p.font, text::DraftFont::Face(_))), "shaped by a complete font");
 }
 
 #[test]
@@ -14267,17 +14539,18 @@ fn removing_marks_strips_wrappers_that_closed_open_state() {
 
 /// A line break in the edited text keeps a row of its own (the editor's rows); with a paragraph
 /// spacing set, that much more space goes before it, and unset, half the size does. A row the
-/// page already had stays where it was, shifted by the spacing added above it.
+/// page already had stays where it was, shifted by the spacing added above it. A one-line source
+/// has no row step of its own: text typed into it gets the step it would wrap at, 1.2 × the size,
+/// and text set again in another style 1.5 × the size.
 #[test]
 fn paragraph_breaks_get_their_own_spacing() {
     let baselines = |doc: &Document| -> Vec<f64> { text::text_lines(&reopen(doc), 0).unwrap().iter().map(|l| l.rect[1]).collect() };
     let gap_after_first = |b: &[f64]| b[0] - b[1];
-    // A one-line source has no row step of its own: 1.5 × the size stands in.
     let mut doc = text_page("BT /F1 10 Tf 72 700 Td (The quick brown fox) Tj ET");
     text::rewrite_block(&mut doc, 0, 0, Some("First one\nSecond one"), &text::BlockStyle::default()).unwrap();
     let b = baselines(&doc);
     assert_eq!(b.len(), 2, "{b:?}");
-    assert!((gap_after_first(&b) - 20.0).abs() < 0.5, "the row step and half the size: {b:?}");
+    assert!((gap_after_first(&b) - 17.0).abs() < 0.5, "the row step and half the size: {b:?}");
     let mut doc = text_page("BT /F1 10 Tf 72 700 Td (The quick brown fox) Tj ET");
     text::rewrite_block(&mut doc, 0, 0, Some("First one\nSecond one"), &text::BlockStyle { paragraph_spacing: Some(20.0), ..Default::default() })
         .unwrap();
@@ -19046,8 +19319,8 @@ fn review_inside_scope_group_move_matches_direct_transform_under_outer_scale() {
 /// #6145: a paragraph whose gap after its bullet is a tab (drawn as a glyph with `/ActualText`
 /// U+0009, as Word writes a list) edits whatever is typed. No font has a tab glyph: the paragraph
 /// rewritten run by run handed the tab to a substitute font that can't show it either, and every
-/// edit was refused with "the source font cannot show the replacement text". It is written as a
-/// space, as the paragraph rewritten in one style writes it.
+/// edit was refused with "the source font cannot show the replacement text". One that is typed is
+/// written as a space, as the paragraph rewritten in one style writes it; the one the page has stays.
 #[test]
 fn a_paragraph_with_a_tab_edits_when_rewritten_run_by_run() {
     // A subset with glyphs for a and b only (F2), as the reporter's file has a subset of Arial.
@@ -19062,10 +19335,8 @@ fn a_paragraph_with_a_tab_edits_when_rewritten_run_by_run() {
     text::replace_block(&mut doc, 0, 0, &replacement).unwrap_or_else(|e| panic!("{control:?}: {e}"));
     let doc = reopen(&doc);
     let after: Vec<String> = text::text_lines(&doc, 0).unwrap().into_iter().map(|l| l.text).collect();
-    assert_eq!(after.len(), 2, "{control:?}: {after:?}");
-    assert!(after.iter().all(|l| l.starts_with("ab") && l.ends_with("ba") && !l.contains(control)), "{control:?}: {after:?}");
     // Written as a space, not dropped.
-    assert_eq!(after[1], "ab ba", "{control:?}: {after:?}");
+    assert_eq!(after, ["ab\tba", "ab ba"], "{control:?}");
 }
 
 /// A page that names one font under 300 resource names builds its metrics once: each alias
