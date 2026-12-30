@@ -1,4 +1,4 @@
-use super::{Edit, FillMark, ImageEdit, Label, LineEnding, MarkKind, Markup, PageBox, ReviewState, Shape, field_table};
+use super::{Arrangement, Edit, FillMark, ImageEdit, Label, LineEnding, MarkKind, Markup, PageBox, ReviewState, Shape, field_table};
 
 /// Every wording [`Edit::label`] can produce, for an interface to translate. `Edit::Batch` is not
 /// here: its wording is only the hole, because a batch carries its name as text (see
@@ -133,6 +133,8 @@ pub const EDIT_LABELS: &[&str] = &[
     "Prepare grouped text",
     "Load document font",
     "Move object",
+    "Align objects",
+    "Distribute objects",
     "Move objects",
     "Move image",
     "Transform image",
@@ -331,6 +333,8 @@ impl Edit {
             Edit::PrepareText { .. } => Label::of("Prepare grouped text"),
             Edit::RegisterTextFont { .. } => Label::of("Load document font"),
             Edit::MoveObjects { objects, .. } => plural("Move object", "Move objects", objects.len()),
+            Edit::ArrangeObjects { how: Arrangement::Align, .. } => Label::of("Align objects"),
+            Edit::ArrangeObjects { how: Arrangement::Distribute, .. } => Label::of("Distribute objects"),
             Edit::EditPageImage { change, .. } => Label::of(match change {
                 ImageEdit::Move(_) => "Move image",
                 ImageEdit::Transform(_) => "Transform image",

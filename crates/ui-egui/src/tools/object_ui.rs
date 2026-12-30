@@ -16,8 +16,13 @@ use egui::{Pos2, Rect, Ui, Vec2};
 use pdfcraft_engine::{Document, Edit, EditableObject, MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget};
 use pdfcraft_render::DocInfo;
 
+use super::arrange::Arrange;
+use super::snap::{Guide, Stops};
 use crate::canvas::page_parts::{Owner, PageLayer, PagePart, PagePress};
 use crate::canvas::{DocView, PageGeometry, PageSession, PageXform};
+
+/// How near the edge or the middle of something a drag snaps to it, in points on the screen.
+const SNAP_REACH: f64 = 6.0;
 
 #[derive(Default)]
 pub(crate) struct ObjectSelection {
@@ -164,13 +169,18 @@ impl ObjectSelection {
         }
     }
 
+    /// The selection as it will be once each object moved by its own offset, to find it again after the edit.
+    fn expect(&mut self, offsets: impl IntoIterator<Item = [f64; 2]>) {
+        let moved = self.selected.iter().zip(offsets).map(|(object, [x, y])| {
+            let [left, bottom, right, top] = object.rect;
+            EditableObject { rect: [left + x, bottom + y, right + x, top + y], ..object.clone() }
+        });
+        self.pending = Some(moved.collect());
+    }
+
     /// The move of the whole selection by `offset` (user space). The selection follows it.
     fn move_by(&mut self, page: usize, offset: [f64; 2]) -> Edit {
-        let mut expected = self.selected.clone();
-        for object in &mut expected {
-            object.rect = [object.rect[0] + offset[0], object.rect[1] + offset[1], object.rect[2] + offset[0], object.rect[3] + offset[1]];
-        }
-        self.pending = Some(expected);
+        self.expect(std::iter::repeat(offset));
         Edit::MoveObjects { page, objects: self.selected.iter().map(|o| o.target).collect(), offset }
     }
 
@@ -186,6 +196,43 @@ impl ObjectSelection {
 
 fn screen(xf: &PageXform, info: &DocInfo, page: usize, object: &EditableObject) -> Rect {
     xf.user_rect(info, page, object.rect.map(|v| v as f32))
+}
+
+/// Where a drag of the selected objects by `by` ends on the screen: lined up with another item of the page or with its
+/// middle when one is near, and the lines it then sits on. With Alt (Option) held it ends where it is.
+fn lined_up(objects: &ObjectSelection, info: &DocInfo, page: usize, xf: &PageXform, by: Vec2, mods: Mods) -> (Vec2, Vec<Guide>) {
+    if by == Vec2::ZERO || mods.alt {
+        return (by, Vec::new());
+    }
+    let sides = |r: Rect| [r.left(), r.top(), r.right(), r.bottom()].map(f64::from);
+    let Some(Ok(all)) = objects.cache.get(&page) else { return (by, Vec::new()) };
+    let moving = objects.selected.iter().fold(Rect::NOTHING, |all, o| all.union(screen(xf, info, page, o)));
+    let resting = all.iter().filter(|o| !objects.selected.iter().any(|s| s.target == o.target));
+    let stops = Stops::new(resting.map(|o| sides(screen(xf, info, page, o))), sides(xf.rect));
+    let ([x, y], guides) = stops.snap(sides(moving), [f64::from(by.x), f64::from(by.y)], SNAP_REACH);
+    (egui::vec2(x as f32, y as f32), guides)
+}
+
+/// Lines up or spaces out the objects selected together, as they are seen on the screen. Nothing while an edit waits
+/// to be applied, or when they are arranged so already.
+pub(crate) fn arrange(view: &mut DocView, doc: &Document, how: Arrange) -> Option<Edit> {
+    let info = &doc.info;
+    let page = view.session.objects.page.filter(|_| view.session.pending_edit.is_none() && view.session.objects.count() >= how.least())?;
+    let xf = view.session.page_xform(page, view.geometry())?;
+    let session = &mut view.session;
+    let rects: Vec<Rect> = session.objects.selected.iter().map(|o| screen(&xf, info, page, o)).collect();
+    let to_page = |by: Vec2| {
+        let c = xf.rect.center();
+        let (a, b) = (xf.screen_to_view(c), xf.screen_to_view(c + by));
+        if by.length() < 0.01 { Ok([0.0, 0.0]) } else { doc.object_move_offset(page, [f64::from(b.0 - a.0), f64::from(b.1 - a.1)]) }
+    };
+    let offsets: Vec<[f64; 2]> = how.offsets(&rects).into_iter().map(to_page).collect::<Result<_, _>>().ok()?;
+    if offsets.iter().all(|by| *by == [0.0, 0.0]) {
+        return None;
+    }
+    session.objects.expect(offsets.iter().copied());
+    let moves = session.objects.selected.iter().map(|o| o.target).zip(offsets).collect();
+    Some(Edit::ArrangeObjects { page, moves, how: how.step() })
 }
 
 fn single(session: &PageSession, page: usize) -> Option<ObjectTarget> {
@@ -426,14 +473,13 @@ pub(crate) fn object_controls(
         if s.page != Some(page) || s.selected.is_empty() {
             continue;
         }
-        let offset = presses
-            .iter()
-            .filter(|p| p.page == page && matches!(p.owner, Owner::Objects { .. } | Owner::Frame { .. }))
-            .find_map(|p| match &p.phase {
-                PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => Some(*pos - start.origin),
+        let dragged = presses.iter().filter(|p| p.page == page && matches!(p.owner, Owner::Objects { .. } | Owner::Frame { .. })).find_map(|p| {
+            match &p.phase {
+                PressPhase::DragStart { start, pos, .. } | PressPhase::Drag { start, pos, .. } => Some((*pos - start.origin, p.mods)),
                 _ => None,
-            })
-            .unwrap_or(Vec2::ZERO);
+            }
+        });
+        let (offset, guides) = dragged.map_or_else(Default::default, |(by, mods)| lined_up(s, info, page, &xf, by, mods));
         let rects: Vec<Rect> = s.selected.iter().map(|o| screen(&xf, info, page, o)).collect();
         let shown: Vec<BezPath> = rects.iter().map(|r| outline_path(body, r.translate(offset))).collect();
         SelectionOutline::solid(tl!("Selected object"), &shown).color(accent_ink(ui, 1.0)).show(ui);
@@ -441,6 +487,12 @@ pub(crate) fn object_controls(
             let union = rects.iter().fold(Rect::NOTHING, |u, r| u.union(*r)).translate(offset).expand(4.0);
             let group = [outline_path(body, union)];
             SelectionOutline::faint(tl!("Selected objects"), &group).color(accent_ink(ui, 1.0)).show(ui);
+        }
+        let ink = egui::Stroke::new(1.0, accent_ink(ui, 1.0).0);
+        for guide in guides {
+            let (at, from, to) = (guide.at as f32, guide.from as f32, guide.to as f32);
+            let ends = if guide.vertical { [Pos2::new(at, from), Pos2::new(at, to)] } else { [Pos2::new(from, at), Pos2::new(to, at)] };
+            ui.painter().line_segment(ends, ink);
         }
     }
     None
@@ -490,7 +542,7 @@ pub(crate) fn page_parts(
 /// A press of a part [`object_controls`] registered: the objects selected together, or the frame of
 /// the paragraph open for typing, which selects its box and moves it. The drag shows the move; the
 /// release past 3 points returns it as one edit, and one within 3 changes nothing.
-pub(crate) fn objects_press(session: &mut PageSession, doc: &Document, _info: &DocInfo, press: &PagePress, geo: PageGeometry<'_>) -> Option<Edit> {
+pub(crate) fn objects_press(session: &mut PageSession, doc: &Document, info: &DocInfo, press: &PagePress, geo: PageGeometry<'_>) -> Option<Edit> {
     let page = press.page;
     match press.phase {
         PressPhase::Down { .. } => {
@@ -514,7 +566,8 @@ pub(crate) fn objects_press(session: &mut PageSession, doc: &Document, _info: &D
                 return None;
             }
             let xf = session.page_xform(page, geo)?;
-            let (a, b) = (xf.screen_to_view(start.origin), xf.screen_to_view(pos));
+            let (by, _) = lined_up(&session.objects, info, page, &xf, pos - start.origin, press.mods);
+            let (a, b) = (xf.screen_to_view(start.origin), xf.screen_to_view(start.origin + by));
             match doc.object_move_offset(page, [f64::from(b.0 - a.0), f64::from(b.1 - a.1)]) {
                 Ok(offset) => Some(session.objects.move_by(page, offset)),
                 Err(_) => {
@@ -525,7 +578,6 @@ pub(crate) fn objects_press(session: &mut PageSession, doc: &Document, _info: &D
         }
         _ => None,
     }
-    // `info` is the page geometry every press handler takes; the move itself needs none.
 }
 
 /// An arrow key moves the selected objects, else the selected picture, a point (`far`: ten points), as
@@ -590,6 +642,102 @@ pub(crate) fn accent_ink(ui: &egui::Ui, share: f32) -> craft::ui::style::DataCol
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PdfCraftApp;
+    use egui::{Event, Modifiers, PointerButton};
+    use egui_kittest::Harness;
+
+    /// A page with three labels whose left edges differ.
+    fn labels() -> Vec<u8> {
+        let content = "BT /F1 12 Tf 100 700 Td (One) Tj ET BT /F1 12 Tf 160 600 Td (Two) Tj ET BT /F1 12 Tf 240 450 Td (Three) Tj ET";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut at = Vec::new();
+        for (n, object) in objects.iter().enumerate() {
+            at.push(out.len());
+            out.extend(format!("{} 0 obj\n{object}\nendobj\n", n + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        out.extend(at.iter().flat_map(|at| format!("{at:010} 00000 n \n").into_bytes()));
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+        out
+    }
+
+    fn editing_labels() -> Harness<'static, PdfCraftApp> {
+        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+            PdfCraftApp::install_runtime(&cc.egui_ctx);
+            let mut app = PdfCraftApp::for_unit_tests();
+            app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+            app.open_bytes(&cc.egui_ctx, "labels.pdf", None, labels()).unwrap();
+            app.set_option(&cc.egui_ctx, "tool", "edit").unwrap();
+            app
+        });
+        h.run_steps(6);
+        h
+    }
+
+    fn label(app: &PdfCraftApp, text: &str) -> EditableObject {
+        let doc = app.session.get(app.views[0].id).unwrap();
+        doc.editable_objects(0).unwrap().into_iter().find(|o| o.text.as_deref() == Some(text)).unwrap()
+    }
+
+    #[test]
+    fn what_is_selected_lines_up_and_stays_selected() {
+        let mut h = editing_labels();
+        let ctx = h.ctx.clone();
+        assert!(!h.state_mut().execute(&ctx, "object.align_left"), "nothing is selected yet");
+        {
+            let app = h.state_mut();
+            select_all(&mut app.views[0], app.session.docs().first().unwrap());
+        }
+        h.run_steps(2);
+        assert_eq!(h.state().views[0].session.objects.count(), 3);
+        assert!(h.state_mut().execute(&ctx, "object.align_left"));
+        h.run_steps(3);
+        let app = h.state();
+        let [one, two, three] = ["One", "Two", "Three"].map(|text| label(app, text).rect);
+        assert!((two[0] - one[0]).abs() < 0.05 && (three[0] - one[0]).abs() < 0.05, "{one:?} {two:?} {three:?}");
+        assert!((two[1] - 597.5).abs() < 3.0, "it stays at its height: {two:?}");
+        assert_eq!(app.session.get(app.views[0].id).unwrap().can_undo(), Some("Align objects"));
+        assert_eq!(app.views[0].session.objects.count(), 3);
+    }
+
+    #[test]
+    fn a_dragged_paragraph_snaps_to_its_neighbour_unless_alt_is_held() {
+        for (modifiers, snaps) in [(Modifiers::NONE, true), (Modifiers::ALT, false)] {
+            let mut h = editing_labels();
+            let two = label(h.state(), "Two");
+            h.state_mut().views[0].session.objects.select_paragraph_next(0, two.target.index);
+            h.run_steps(3);
+            let (from, to) = {
+                let app = h.state();
+                let (view, doc) = (&app.views[0], app.session.get(app.views[0].id).unwrap());
+                let xf = view.session.page_xform(0, view.geometry()).expect("the page is on the screen");
+                let [one, two] = [label(app, "One"), two].map(|o| screen(&xf, &doc.info, 0, &o));
+                // Four points short of the first label's left edge.
+                (two.center(), two.center() + egui::vec2(one.left() - two.left() + 4.0, 30.0))
+            };
+            h.event(Event::PointerMoved(from));
+            h.step();
+            h.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers });
+            h.step();
+            for t in [0.3, 0.7, 1.0] {
+                h.event_modifiers(Event::PointerMoved(from + (to - from) * t), modifiers);
+                h.step();
+            }
+            h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers });
+            h.run_steps(4);
+            let gap = label(h.state(), "Two").rect[0] - label(h.state(), "One").rect[0];
+            assert_eq!(gap.abs() < 0.05, snaps, "{modifiers:?}: {gap} points apart");
+            assert!(gap.abs() < 10.0, "it moved: {gap}");
+        }
+    }
 
     fn t(kind: ObjectKind, index: usize) -> ObjectTarget {
         ObjectTarget { kind, index }
