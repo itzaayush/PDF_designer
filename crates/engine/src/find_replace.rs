@@ -128,6 +128,12 @@ pub struct Replacement {
     pub skipped: BTreeMap<Skip, usize>,
     /// What the engine said about the paragraphs it refused (at most [`MAX_REFUSALS`]).
     pub refusals: Vec<String>,
+    /// How close the replaced text comes to the text around it, at worst.
+    pub font_match: pdfcraft_edit::FontMatch,
+    /// The font that draws, or for a match left alone would have to draw, the letters in `missing`.
+    pub stand_in: Option<String>,
+    /// The letters of the new text that a paragraph's own font can't draw.
+    pub missing: Vec<char>,
 }
 
 /// Refusal messages kept in a [`Replacement`].
@@ -142,6 +148,16 @@ impl Replacement {
     /// counted, so one is counted as [`Skip::Refused`] and the page is named in the refusals.
     pub fn unreadable_page(&mut self, page: usize, why: &str) {
         refused(self, 1, page, format!("its text could not be read: {why}"));
+    }
+
+    /// Note the letters `check` found missing, and the font for them.
+    fn note_missing(&mut self, check: pdfcraft_edit::FontCheck) {
+        for ch in check.missing {
+            if !self.missing.contains(&ch) {
+                self.missing.push(ch);
+            }
+        }
+        self.stand_in = check.stand_in.or(self.stand_in.take());
     }
 
     fn skip(&mut self, why: Skip, n: usize) {
@@ -259,7 +275,12 @@ impl Document {
                             out.pages.push(page);
                         }
                     }
-                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: Some(_) })) => out.skip(Skip::MissingGlyphs, count),
+                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: Some(_) })) => {
+                        out.skip(Skip::MissingGlyphs, count);
+                        if let Ok(check) = pdfcraft_edit::font_check(&work, page, k, Some(edits_text(block, &ranges, &query.with).as_str())) {
+                            out.note_missing(check);
+                        }
+                    }
                     Ok(Err(e)) => refused(&mut out, count, page, e.to_string()),
                     Err(panic) => refused(&mut out, count, page, panic),
                 }
@@ -273,6 +294,11 @@ impl Document {
         };
         Ok(out)
     }
+}
+
+/// `block`'s text with `with` in place of `ranges`.
+fn edits_text(block: &pdfcraft_edit::TextBlock, ranges: &[Range<usize>], with: &str) -> String {
+    block.replaced(ranges, with).map(|(text, _)| text).unwrap_or_default()
 }
 
 fn find(text: &str, query: &Replace, limit: usize) -> Vec<Range<usize>> {

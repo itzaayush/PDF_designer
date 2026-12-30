@@ -114,6 +114,17 @@ impl PdfCraftApp {
                 })?;
                 self.language = language.to_string();
             }
+            ("accent", _) => {
+                let known = crate::look::accents().iter().find(|accent| accent.id == value);
+                self.accent = known.map(|accent| accent.id.clone()).ok_or("accent must be the name of one of the accents")?;
+            }
+            ("menu-bar", _) => {
+                self.full_menu_bar = match value {
+                    "full" => true,
+                    "button" => false,
+                    _ => return Err("menu-bar must be full or button".into()),
+                };
+            }
             ("theme", _) => {
                 let preference = match value {
                     "system" => craft::theme::ModeChoice::System,
@@ -165,16 +176,12 @@ impl PdfCraftApp {
                 self.set_right(panel);
             }
             ("mode", _) => {
-                let mode = Mode::parse(value).unwrap_or(Mode::AllTools);
+                let mode = Mode::parse(value).unwrap_or(Mode::Read);
                 self.mode_override = Some(mode);
-                self.mode = mode;
-                // As switch_mode: another workspace puts the expanded All tools view away.
-                if mode != Mode::AllTools {
-                    self.all_tools_full = false;
-                }
+                self.enter_mode(ctx, mode);
             }
             ("default-mode", _) => {
-                self.default_mode = Mode::parse(value).ok_or("default-mode must be all, read, edit, convert or sign")?;
+                self.default_mode = Mode::parse(value).ok_or("default-mode must be read, edit, comment, pages, forms or protect")?;
             }
             ("form-reminder", _) => {
                 self.show_form_field_reminder = match value {
@@ -678,8 +685,7 @@ impl PdfCraftApp {
                 self.sign_draft = None;
                 self.cert_viewer = None;
             }
-            "about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
-            _ => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
+            _ => self.open_about(),
         }
         Ok(())
     }

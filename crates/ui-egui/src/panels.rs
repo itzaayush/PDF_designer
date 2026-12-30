@@ -9,7 +9,6 @@ pub(super) mod all_tools_ui;
 mod attachments;
 pub(crate) mod bookmarks;
 pub(super) mod comments_panel;
-mod dock_room;
 mod edit;
 mod fields;
 pub(super) mod format_text_ui;
@@ -23,7 +22,9 @@ pub mod side_panels;
 mod tools;
 
 pub use bookmarks::BmAction;
+pub(crate) use edit::inspector as edit_inspector;
 pub use tools::left_panel;
+pub(crate) use tools::{footer, has_footer};
 
 // ───────────────────────────────────────────────────────────────────────────── right panels
 

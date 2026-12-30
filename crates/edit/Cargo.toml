@@ -32,3 +32,5 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 hayro-syntax = { workspace = true }
 pdfcraft-render = { workspace = true }
 proptest = { workspace = true }
+# Builds the subset fonts of the test pages (`text/test_pages.rs`); already in the tree via pdfcraft-fonts.
+skrifa = "0.44"

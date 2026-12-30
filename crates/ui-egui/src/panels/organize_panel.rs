@@ -34,12 +34,8 @@ pub(crate) fn showing(app: &PdfCraftApp) -> bool {
 /// its Close, the grid's Close, or opening a page from the grid): Edit's panel under the Edit
 /// tab, as Acrobat goes back to the tool you came from, and All tools otherwise.
 pub(crate) fn workspace_panel(mode: crate::Mode) -> LeftPanel {
-    match mode {
-        crate::Mode::Edit => LeftPanel::Tool("edit"),
-        crate::Mode::Convert => LeftPanel::Tool("export"),
-        crate::Mode::Sign => LeftPanel::Tool("fill_sign"),
-        _ => LeftPanel::AllTools,
-    }
+    // The grid is Pages' own panel: with it closed there is only the list of all tools.
+    if mode == crate::Mode::Pages { LeftPanel::AllTools } else { mode.panel() }
 }
 
 /// What a row does once clicked.

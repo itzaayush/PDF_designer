@@ -188,6 +188,8 @@ pub(crate) struct Editor {
     pub(crate) field_appearances: pdfcraft_forms::FieldAppearanceCache,
     /// The text blocks last computed for one page, reused while the document is unchanged.
     pub(crate) text_blocks: TextBlocksCache,
+    /// See [`FontCheckCache`].
+    pub(crate) font_check: FontCheckCache,
     /// A signed file that opening appended revisions to (an XFA form's layout, the values from
     /// its data, its open scripts): the file as it was read, which the signatures are validated
     /// against until the user changes something or saves (#2759).
@@ -223,6 +225,21 @@ pub(crate) struct AsOpened {
 #[derive(Default)]
 pub(crate) struct TextBlocksCache(std::sync::Mutex<Option<CachedTextBlocks>>);
 
+/// The paragraph last asked about by [`crate::Document::text_font_check`], reused while the
+/// document is unchanged: the question comes again with every letter typed.
+#[derive(Default)]
+pub(crate) struct FontCheckCache(std::sync::Mutex<Option<CachedFontCheck>>);
+
+/// The document state, the page and the paragraph (0-based), and what answers for it.
+type CachedFontCheck = (pdfcraft_cos::ReadState, usize, usize, pdfcraft_edit::FontChecker);
+
+impl Clone for FontCheckCache {
+    /// A copy of the document asks for itself.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// The document state, the page (0-based) and its text blocks.
 type CachedTextBlocks = (pdfcraft_cos::ReadState, usize, Arc<Vec<pdfcraft_edit::TextBlock>>);
 
@@ -234,6 +251,21 @@ impl Clone for TextBlocksCache {
 }
 
 impl Editor {
+    /// How close `text` typed into paragraph `block` on `page` (both 0-based) comes to its own font.
+    pub(crate) fn font_check(&self, page: usize, block: usize, text: Option<&str>) -> Result<pdfcraft_edit::FontCheck, EditError> {
+        let mut cache = self.font_check.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((state, p, b, checker)) = cache.as_ref()
+            && (*p, *b) == (page, block)
+            && state.matches(&self.cos)
+        {
+            return Ok(checker.check(text));
+        }
+        let checker = pdfcraft_edit::FontChecker::open(&self.cos, page, block)?;
+        let check = checker.check(text);
+        *cache = Some((self.cos.read_state(), page, block, checker));
+        Ok(check)
+    }
+
     /// `step` was undone or redone. When it is one that brought the original back, the original and the saved file
     /// trade places again; returns whether it was.
     pub(crate) fn trade_saved(&mut self, step: HistoryStep) -> bool {

@@ -30,14 +30,9 @@ fn check_for_updates_opens_the_download_page() {
     assert!(matches!(&opened[..], [only] if only.contains("https://github.com/itzaayush/PDF_designer/releases")), "{opened:?}");
 }
 
-/// Runs frames until the node labelled `label` exists and has stopped moving, then returns it. A table row is named by
-/// its first cell, so a name may be the row's and its cell's: the first (outer) node is the one returned.
-///
-/// The About dialog is a modal centred on its own size, and switching tabs changes that size, so
-/// for a few frames afterwards the modal grows and recentres and every control in it moves. A
-/// fixed number of frames is a guess at how long that takes: it was too few after the 0.5.0
-/// contributors refresh (78 names instead of 5) on some machines, the click on Table landed where
-/// the button had been, and the table never opened (#671).
+/// Runs frames until the node labelled `label` exists and has stopped moving, then returns it. A modal is centred on
+/// its own size, so for a few frames after it opens everything in it moves, and a fixed number of frames is a guess at
+/// how long that takes.
 fn settled<'a>(h: &'a mut Harness<'static, PdfCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     let mut last = None;
     for _ in 0..60 {
@@ -51,19 +46,18 @@ fn settled<'a>(h: &'a mut Harness<'static, PdfCraftApp>, label: &'a str) -> egui
     panic!("{label:?} never appeared or never stopped moving");
 }
 
+/// About names the app, its version and the project it is based on, which that project's licences ask for.
 #[test]
-fn about_dialog_has_contributors_and_models_tabs() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "dialog", "about").unwrap());
-    settled(&mut h, "Contributors").click();
-    // The owner is always in the compiled-in credits (contributors/contributors.json), shown by username.
-    settled(&mut h, "@echelon");
-    settled(&mut h, "Table").click();
-    settled(&mut h, "PRs");
-    settled(&mut h, "Display name").click();
-    settled(&mut h, "Brandon Thomas");
-    settled(&mut h, "Models").click();
-    h.run_steps(4);
-    assert!(h.query_all_by_label("Anthropic").count() >= 1);
+fn about_names_the_version_and_the_project_the_app_is_based_on() {
+    let mut h = harness(|app| {
+        app.build_version = Some(NIGHTLY.to_owned());
+        app.set_option(&egui::Context::default(), "dialog", "about").unwrap();
+    });
+    settled(&mut h, "Copy version info");
+    assert!(h.query_by_label_contains(NIGHTLY).is_some());
+    let origin = h.get_by_label_contains("Based on PdfCraft by the ArtCraft team");
+    let said = origin.label().or_else(|| origin.value()).unwrap_or_default();
+    assert!(said.contains("MIT OR Apache-2.0") && said.contains("Not affiliated with or endorsed by them"), "{said}");
 }
 
 #[test]

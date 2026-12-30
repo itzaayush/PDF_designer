@@ -4,11 +4,6 @@
 
 use craft::ui::primitives::{AppIcons, register_app_icons};
 
-// PLAN: the writer round's file deletion removed every assets/icons/*.svg; the 83 files listed in `ICONS` and
-// circle-check, triangle-alert and circle-x (the source of crates/sign/src/status_layers.rs's path data, entries kept
-// in ATTRIBUTION.toml) must be restored from the base (`git checkout <base> -- assets/icons/<name>.svg`), byte for
-// byte, so `include_bytes!` and the SHA-256 entries hold. The other 105 stay deleted.
-
 /// One icon document of `assets/icons/`, named as its file.
 macro_rules! icon {
     ($name:literal) => {
@@ -106,9 +101,12 @@ const ICONS: &[(&str, &[u8])] = &[
     icon!("user-round"),
 ];
 
-/// The app's set, registered beside the catalogue by [`register`]. Its documents are drawn as drawn: they carry
-/// Lucide's own stroke width.
-pub(crate) static PDFCRAFT: AppIcons = AppIcons::new("pdfcraft", None, ICONS);
+/// The stroke of every icon in Lucide's 24-point box: the catalogue's icons are drawn with the same (`stroke.icon` in
+/// `look/sizes.json`), so all icons have one weight.
+const STROKE: f32 = 1.776;
+
+/// The app's set, registered beside the catalogue by [`register`].
+pub(crate) static PDFCRAFT: AppIcons = AppIcons::new("pdfcraft", Some(STROKE), ICONS);
 
 /// Makes the app's icons known to every icon lookup; runs before the first pass.
 pub(crate) fn register() {
@@ -187,7 +185,12 @@ mod tests {
         let missing: Vec<String> =
             named.filter(|(_, name)| !has_icon(&IconId::from(name.clone()))).map(|(owner, name)| format!("{owner}: {name}")).collect();
         assert!(missing.is_empty(), "icons nobody has: {missing:?}");
-        assert!(has_icon(&IconId::new(crate::chrome::HOME_ICON)), "the title bar Home icon resolves");
+        for mode in crate::Mode::ALL {
+            let tools = mode.tools().iter().map(|tool| tool.icon).chain(mode.more().iter().map(|group| group.icon)).chain([mode.icon()]);
+            for name in tools {
+                assert!(has_icon(&IconId::new(name)), "{mode:?}: {name}");
+            }
+        }
         for name in ["circle-check", "circle-x", "triangle-alert"] {
             assert!(has_icon(&IconId::new(name)), "signature notice icon {name}");
         }

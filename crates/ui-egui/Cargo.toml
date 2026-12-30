@@ -31,7 +31,6 @@ pdfcraft-render = { workspace = true }
 pdfcraft-model = { workspace = true }
 pdfcraft-platform = { workspace = true }
 egui = { workspace = true, features = ["bytemuck", "default_fonts", "monochrome_emoji_fonts"] }
-egui_extras = { workspace = true }
 # `glow` is always on: `eframe::App::on_exit` takes a GL context when that feature is enabled.
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "glow", "accesskit", "persistence", "links", "clipboard"] }
 serde = { workspace = true }
@@ -111,10 +110,6 @@ proptest = { workspace = true }
 # `tempfile::tempdir` in the Reduce File Size test (optimize_ui), which runs on every
 # platform, and `tempdir_in` in the cfg(linux) part of the update-download test.
 tempfile = "3.27"
-
-[build-dependencies]
-serde_json = { workspace = true }
-toml = "1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Only synthetic attribute fixtures use xattr; product reads/writes use rustix.

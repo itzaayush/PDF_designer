@@ -108,6 +108,22 @@ pub(crate) fn parse_align(al: &str) -> Result<TextAlign> {
 /// Most entries `aligns` takes: one per paragraph, and no text has this many.
 const MAX_ALIGNS: usize = 4096;
 
+/// Refuses text that needs a font that only resembles the paragraph's, unless the caller allows it.
+pub(crate) fn allow_font(a: &Args, check: &pdfcraft_engine::FontCheck) -> Result<()> {
+    if check.matches < pdfcraft_engine::FontMatch::Substitute || check.stand_in.is_some() && a.opt_bool("allow_substitute")?.unwrap_or(false) {
+        return Ok(());
+    }
+    let hint = if check.stand_in.is_some() { " (allow_substitute: true)" } else { "" };
+    Err(ToolError::Failed(format!("{}{hint}", check.substitute_message())))
+}
+
+/// Says in a tool's result how close the font of the new text comes to the text around it.
+pub(crate) fn report_font(out: &mut Value, matches: pdfcraft_engine::FontMatch, stand_in: Option<&str>, missing: &[char]) {
+    out["font_match"] = json!(matches.key());
+    out["stand_in"] = json!(stand_in);
+    out["missing"] = json!(missing.iter().collect::<String>());
+}
+
 /// `aligns`: each paragraph's (line's) own alignment, or inherit/null where it follows `align`.
 pub(crate) fn opt_aligns(a: &Args) -> Result<Option<Vec<Option<TextAlign>>>> {
     let Some(v) = a.get("aligns") else { return Ok(None) };

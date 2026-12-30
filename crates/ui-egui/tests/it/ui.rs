@@ -571,7 +571,7 @@ fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
     for accessibility in [false, true] {
         tool_row(&h, "Add a stamp").click();
         h.run_steps(4);
-        assert_eq!((h.state().mode, h.state().left), (Mode::AllTools, LeftPanel::Tool("stamp")));
+        assert_eq!((h.state().mode, h.state().left), (Mode::Comment, LeftPanel::Tool("stamp")));
         assert_eq!(h.query_all_by_label("Back to all tools").count(), 1);
         let back = h.get_by_label("Back to all tools");
         if accessibility {
@@ -582,7 +582,7 @@ fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
             h.key_press(egui::Key::Enter);
         }
         h.run_steps(4);
-        assert_eq!((h.state().mode, h.state().left), (Mode::AllTools, LeftPanel::AllTools));
+        assert_eq!((h.state().mode, h.state().left), (Mode::Comment, LeftPanel::AllTools));
         tool_row(&h, "Add a stamp");
     }
     // The workspace tabs already provide the route out of their own tool panels.
@@ -921,7 +921,7 @@ fn expanding_all_tools_from_read_mode_restores_the_right_panel() {
     h.set_option("tools", "full").unwrap();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
-    assert_eq!((h.state().mode, right(h.state())), (Mode::AllTools, Some(RightPanel::Bookmarks)));
+    assert_eq!((h.state().mode, right(h.state())), (Mode::Comment, Some(RightPanel::Bookmarks)));
 }
 
 #[test]
@@ -934,7 +934,7 @@ fn expanding_all_tools_from_edit_puts_edit_text_down() {
     h.set_option("tools", "full").unwrap();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
-    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::AllTools, QuickTool::Select));
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Comment, QuickTool::Select));
     assert_eq!(h.state().left, LeftPanel::AllTools, "collapsing goes back to the All tools list");
 }
 
@@ -1415,7 +1415,7 @@ fn read_mode_closes_the_panes_and_leaving_it_brings_them_back() {
     assert!(h.query_by_label_contains("Check the numbers").is_none(), "the Comments panel is hidden");
     run_command(&mut h, "view.read_mode");
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
     // A pane opened in Read mode stays open on the way out.
     run_command(&mut h, "view.read_mode");
@@ -1442,7 +1442,7 @@ fn read_mode_hides_the_quick_toolbar() {
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     run_command(&mut h, "view.read_mode");
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Select");
 }
 
@@ -1452,11 +1452,11 @@ fn read_mode_hides_the_quick_toolbar() {
 fn edit_a_pdf_from_all_tools_turns_on_editing() {
     use pdfcraft_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     h.get_by_label("Edit a PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::AllTools, "the workspace stays All tools, with its way back");
+    assert_eq!(h.state().mode, Mode::Comment, "the workspace stays All tools, with its way back");
     assert_eq!(h.query_all_by_label("Back to all tools").count(), 1);
     assert_eq!(h.query_all_by_label("Close Edit a PDF").count(), 1);
     assert!(h.query_by_label("Close panel").is_none(), "only the dock header offers Close");
@@ -1488,7 +1488,7 @@ fn edit_a_pdf_from_all_tools_turns_on_editing() {
 fn opening_into_read_mode_puts_the_tool_down() {
     use pdfcraft_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     h.set_option("quick", "hand").unwrap();
     h.set_option("default-mode", "read").unwrap();
     let ctx_h = h.ctx.clone();
@@ -1519,7 +1519,7 @@ fn a_pane_closed_in_read_mode_stays_closed_when_leaving_it() {
     // Leave Read mode through the toolbar.
     h.get_by_label("All tools").click();
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(right(h.state()), None, "the pane closed in Read mode stays closed");
     assert!(h.state().comments_panel_closed);
     // The same through the Read mode command.
@@ -2182,7 +2182,7 @@ fn host_app(jobs: std::sync::Arc<dyn craft::host::Jobs>, intake: craft::platform
     let host = Host::builder(info).jobs(jobs).files(std::sync::Arc::new(ScriptedFiles::new())).build();
     let services =
         pdfcraft_ui_egui::AppServices::new(Wake::none(), Clipboard::new(SystemClipboard::new()), None, intake, FileWatch::new(Wake::none()).inline());
-    PdfCraftApp::with_host(std::sync::Arc::new(host), services)
+    crate::support::app_over(std::sync::Arc::new(host), services)
 }
 
 /// A window whose app takes the OS's file requests from the returned sender (`FileIntake`). Its
@@ -2348,7 +2348,7 @@ fn an_open_finishing_after_combine_keeps_the_combine_tab() {
 #[test]
 fn default_workspace_mode_persists_and_tolerates_invalid_settings() {
     use pdfcraft_ui_egui::Mode;
-    for mode in [Mode::AllTools, Mode::Read, Mode::Edit, Mode::Convert, Mode::Sign] {
+    for mode in [Mode::Comment, Mode::Read, Mode::Edit, Mode::Pages, Mode::Forms] {
         let mut app = crate::control::new_app();
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.default_mode = mode;
@@ -2364,9 +2364,9 @@ fn default_workspace_mode_persists_and_tolerates_invalid_settings() {
         let mut app = crate::control::new_app();
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.apply_settings(&pdfcraft_ui_egui::settings::import_json(json).0);
-        assert_eq!(app.default_mode, Mode::AllTools);
+        assert_eq!(app.default_mode, Mode::Comment);
         app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).unwrap();
-        assert_eq!(app.mode, Mode::AllTools);
+        assert_eq!(app.mode, Mode::Comment);
     }
     // Chosen in Preferences, the default applies to the next open.
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "dialog", "preferences").unwrap());
@@ -2374,7 +2374,7 @@ fn default_workspace_mode_persists_and_tolerates_invalid_settings() {
     h.get_by_label("OK").click();
     h.run_steps(2);
     assert_eq!(h.state().default_mode, Mode::Read);
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     let ctx_h = h.ctx.clone();
     h.state_mut().open_bytes(&ctx_h, "fixture.pdf", None, FIXTURE.to_vec()).unwrap();
     assert_eq!(h.state().mode, Mode::Read);
@@ -2406,7 +2406,7 @@ fn newly_opened_pdfs_use_the_default_workspace() {
 fn explicit_mode_overrides_default_before_and_after_open() {
     use pdfcraft_ui_egui::Mode;
     for before in [false, true] {
-        for (value, mode) in [("all", Mode::AllTools), ("read", Mode::Read), ("edit", Mode::Edit), ("convert", Mode::Convert), ("sign", Mode::Sign)] {
+        for (value, mode) in [("all", Mode::Comment), ("read", Mode::Read), ("edit", Mode::Edit), ("convert", Mode::Pages), ("sign", Mode::Forms)] {
             let mut app = crate::control::new_app();
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.default_mode = Mode::Read;
@@ -2496,7 +2496,7 @@ fn opening_a_pdf_keeps_a_closed_left_panel_and_the_chosen_tool() {
     app.set_option(&egui::Context::default(), "tool", "export").unwrap();
     app.open_bytes(&egui::Context::default(), "first.pdf", None, FIXTURE.to_vec()).unwrap();
     app.open_bytes(&egui::Context::default(), "second.pdf", None, FIXTURE.to_vec()).unwrap();
-    assert_eq!(app.mode, Mode::AllTools);
+    assert_eq!(app.mode, Mode::Comment);
     assert_eq!(app.left, LeftPanel::Tool("export"));
 }
 
@@ -2938,7 +2938,7 @@ fn the_edit_tab_turns_on_edit_text_and_images() {
     assert_eq!(h.state().quick_tool, QuickTool::EditText);
     h.get_by_label("All tools").click();
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::AllTools);
+    assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     // Another tool picked inside Edit is not taken away by leaving it.
     support::outside_menus(&h, "Edit").click();

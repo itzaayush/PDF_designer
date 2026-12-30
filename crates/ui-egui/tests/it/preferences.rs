@@ -121,7 +121,7 @@ fn cases() -> Vec<Case> {
                 // A choice row is a drop-down: its options show once it opens.
                 choose(h, "Default workspace mode", "E-Sign");
             },
-            applied: |a| a.default_mode == Mode::Sign,
+            applied: |a| a.default_mode == Mode::Forms,
         },
         Case {
             name: "layout and continuous on the active view",

@@ -33,6 +33,10 @@ pub struct Layout {
     pub pinned_folders_collapsed: Option<String>,
     pub pinned_tools: Option<Vec<String>>,
     pub theme: Option<ModeChoice>,
+    /// The name of one of the accents of `look/verdigris.json`.
+    pub accent: Option<String>,
+    /// Every menu in a row in the title bar, instead of one Menu.
+    pub full_menu_bar: Option<bool>,
     pub scroll_speed: Option<crate::scroll_speed::ScrollSpeed>,
     pub invert_middle_drag: Option<bool>,
     pub animation_effects: Option<MotionChoice>,
@@ -203,6 +207,8 @@ pub struct Dock {
     /// Whether the rail's view controls (page number, page stepping, zoom, page display) sit in a bar above the
     /// document instead of in the rail.
     pub rail_controls_top: Option<bool>,
+    /// The width the user gave the inspector.
+    pub inspector_width: Option<f64>,
 }
 
 impl Dock {
@@ -642,6 +648,8 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             pinned_folders_collapsed: r.text("pinned_folders_collapsed"),
             pinned_tools: r.list("pinned_tools"),
             theme,
+            accent: None,
+            full_menu_bar: None,
             scroll_speed: r.typed("scroll_speed"),
             invert_middle_drag: r.bool("invert_middle_drag"),
             animation_effects,
@@ -761,15 +769,16 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
         let saved_side = r.text("rail_side").and_then(|t| serde_json::from_str::<String>(&t).ok());
         let controls_top = r.bool("rail_controls_top");
         match r.text("dock") {
-            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top },
+            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top, inspector_width: None },
             // Settings from before the dock keep their panels in `side_panels` or `docking`.
             None => match crate::side_panels::migrate(&Value::Object(root.clone())) {
                 Some(m) => Dock {
                     dock: serde_json::to_string(&m.workspace).ok(),
                     rail_side: serde_json::to_value(m.rail_side).ok().and_then(|v| v.as_str().map(str::to_string)),
                     rail_controls_top: controls_top,
+                    inspector_width: None,
                 },
-                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top },
+                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top, inspector_width: None },
             },
         }
     };

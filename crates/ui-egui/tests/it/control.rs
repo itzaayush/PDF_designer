@@ -41,7 +41,7 @@ pub(crate) fn services() -> AppServices {
 
 /// An app on `host`.
 pub(crate) fn app_on(host: Host) -> PdfCraftApp {
-    PdfCraftApp::with_host(Arc::new(host), services())
+    crate::support::app_over(Arc::new(host), services())
 }
 
 /// An app on the default host: threads run its jobs and every picker answers Cancelled.

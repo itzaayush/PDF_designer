@@ -713,8 +713,21 @@ impl Automation {
                 let moved = [block.rect[0] + dx, block.rect[1] + dy, block.rect[2] + dx, block.rect[3] + dy];
                 let wanted: String = text.split_whitespace().collect();
                 let own_text = a.get("text").is_none() && !self.doc(&a)?.allows_copying();
+                // A font the caller names is the caller's choice; without one, the paragraph's own
+                // font is kept, and what stands in for the letters it lacks is reported.
+                let chosen = style.family.is_some() || style.resource.is_some();
+                let check = if a.get("text").is_some() && !chosen { self.doc(&a)?.text_font_check(page, index, Some(&text)).ok() } else { None };
+                if let Some(check) = &check {
+                    content::allow_font(&a, check)?;
+                    style.allow_substitute = true;
+                }
                 let edit = Edit::EditTextBlock { page, block: index, text, style };
                 let mut out = self.apply(&a, edit).map_err(|e| unnamed_character(e, own_text))?;
+                if !chosen {
+                    let check = check.as_ref();
+                    let matches = check.map(|c| c.matches).unwrap_or_default();
+                    content::report_font(&mut out, matches, check.and_then(|c| c.stand_in.as_deref()), check.map_or(&[][..], |c| &c.missing));
+                }
                 let doc = self.doc(&a)?;
                 let after = doc.text_blocks(page);
                 // Without `text` the paragraph keeps the document's own words: not echoed when
@@ -1019,7 +1032,14 @@ impl Automation {
         // The information separators U+001C to U+001E are not white space to Rust, but the rewrite
         // turns them into spaces, so they count as blank here too.
         let wanted: String = text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '\u{1c}'..='\u{1e}')).collect();
+        let check = self.doc(a)?.text_line_font_check(page, line as usize - 1, &text).ok();
+        if let Some(check) = &check {
+            content::allow_font(a, check)?;
+        }
         let mut out = self.apply(a, Edit::EditTextLine { page, line: line as usize - 1, text })?;
+        if let Some(check) = &check {
+            content::report_font(&mut out, check.matches, check.stand_in.as_deref(), &check.missing);
+        }
         let doc = self.doc(a)?;
         let after = doc.text_lines(page);
         // The edited line is looked for in this order, and only a line that shows the requested

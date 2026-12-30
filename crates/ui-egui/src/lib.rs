@@ -46,7 +46,9 @@ mod shown_boxes;
 pub use edit_text_ui::{CropMode, ImageSelection};
 mod editing;
 mod home;
+mod changes;
 mod hotbar;
+mod modes;
 mod panels;
 pub mod panes;
 pub mod tab_group;
@@ -87,11 +89,12 @@ mod app;
 pub(crate) mod brand;
 pub(crate) mod colour_picker;
 pub mod confined_files;
-pub(crate) mod credits_data;
 pub mod fonts;
 mod frame_guard;
 mod hooks;
 pub(crate) mod icons;
+pub(crate) mod kit;
+pub(crate) mod look;
 pub(crate) mod notices;
 mod persist;
 mod platform;
@@ -252,10 +255,6 @@ pub struct PdfCraftApp {
     pub dock: std::sync::Arc<craft::behavior::dock::Workspace<side_panels::PanelId>>,
     /// The app-scope command states the runtime reads, written each frame only when a command's state changed.
     pub(crate) command_states: craft::ui::contract::Tracked<craft::ui::runtime::commands::CommandStates>,
-    /// What the dock reads of the panels' specs, refreshed before each dock pass.
-    pub(crate) dock_specs: craft::ui::contract::Tracked<side_panels::DockSpecs>,
-    /// The dock panels shown this pass (the rest hidden), moved only when the set changes.
-    pub(crate) dock_shown: craft::ui::contract::Tracked<std::collections::BTreeSet<craft::ui::docking::PanelKey>>,
     /// The side the rail of panel buttons sits on.
     pub rail_side: craft::behavior::DockSide,
     /// Whether the rail's view controls sit in a bar above the document instead of in the rail (#5240).
@@ -307,27 +306,16 @@ pub struct PdfCraftApp {
     pub left: LeftPanel,
     /// The side panel F4 reopens: the one open last.
     pub(crate) last_right: RightPanel,
-    /// The height of the notice bars over the document, as the last pass drew them: the dock keeps the floating
-    /// toolbar below them.
-    pub(crate) notice_inset: f32,
-    /// Whether the Tools pane was in the dock when the floating toolbar was last placed: the toolbar follows the page area's
-    /// left edge as the pane closes and opens.
-    pub(crate) toolbar_tools_open: bool,
-    /// Whether the Tools pane was at the start edge the last time it was open: closing it moves the page area's left edge,
-    /// and so the toolbar, only then.
-    pub(crate) toolbar_tools_at_start: bool,
-    /// The page area's left edge and the floating toolbar's left edge as the last pass that showed the toolbar placed
-    /// them: the toolbar follows that edge as the rail and its panel move it. `None` until the toolbar has shown floating.
-    pub(crate) toolbar_margin: Option<(f32, f32)>,
-    /// The layout is the one the app started with or the settings restored, and no pass has measured the page edge a
-    /// document's panels set since: that pass puts a floating toolbar the layout left over those panels beside the edge
-    /// (`settle_a_restored_toolbar`).
-    pub(crate) toolbar_restored: bool,
-    /// The dock was reset and the floating toolbar still waits for its place beside the page area, which the dock knows
-    /// only once it has placed its columns with the toolbar shown.
-    pub(crate) place_toolbar: bool,
-    /// The last automatic Tools width, for preserving a user-resized dock.
-    pub(crate) default_tools_width: f32,
+    /// The width the user gave the inspector.
+    pub(crate) inspector_width: Option<f32>,
+    /// The tools panel was opened by a tool, not by the user: it goes when another mode is chosen.
+    pub(crate) tools_revealed: bool,
+    /// The mode Read mode was entered from, which its command goes back to.
+    pub(crate) mode_before_read: Mode,
+    /// Whether the title bar shows every menu in a row instead of one Menu that holds them.
+    pub full_menu_bar: bool,
+    /// What was changed in the open documents, for the list under Changes.
+    pub(crate) changes: changes::Changes,
     /// The right panel that was open when the user switched to Read mode, which starts with the
     /// panes closed; leaving Read mode brings it back unless the user opened or closed a pane in
     /// Read mode meanwhile.
@@ -379,6 +367,8 @@ pub struct PdfCraftApp {
     /// Preferences ▸ Invert middle-button drag: the middle button's pan or auto-scroll moves the
     /// view the other way. Off by default.
     pub invert_middle_drag: bool,
+    /// Preferences ▸ Accent colour: the name of one of `look::accents`.
+    pub(crate) accent: String,
     /// Preferences ▸ Animation effects: on, off, or as the system's animation setting says.
     pub animation_effects: craft::theme::MotionChoice,
     /// Preferences ▸ Esc leaves full screen (on by default). Off, only ⌘L / Ctrl+L leaves it, as

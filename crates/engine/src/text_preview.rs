@@ -120,6 +120,23 @@ impl Document {
         })?
     }
 
+    /// What typing into paragraph `block` on `page` (both 0-based) will look like: the letters
+    /// that `text`, as the whole text of the paragraph, needs from another font than its own, and
+    /// how close that font comes. `None` answers for ordinary typing (the letters, digits and
+    /// common punctuation of the paragraph's script). Read-only, and cheap to ask again: when a
+    /// paragraph is selected and after each letter typed.
+    pub fn text_font_check(&self, page: usize, block: usize, text: Option<&str>) -> Result<pdfcraft_edit::FontCheck, String> {
+        guard(|| self.editor.as_ref().ok_or("the document can't be read")?.font_check(page, block, text).map_err(|e| e.to_string()))?
+    }
+
+    /// [`Self::text_font_check`] for the text of one line ([`Self::text_lines`], 0-based).
+    pub fn text_line_font_check(&self, page: usize, line: usize, text: &str) -> Result<pdfcraft_edit::FontCheck, String> {
+        guard(|| {
+            let editor = self.editor.as_ref().ok_or("the document can't be read")?;
+            pdfcraft_edit::line_font_check(&editor.cos, page, line, text).map_err(|e| e.to_string())
+        })?
+    }
+
     /// Embedded source faces for a text editor, bounded and validated as sfnt programs.
     /// This is read-only; no source font is installed or exported.
     pub fn text_editor_fonts(&self, page: usize) -> Vec<pdfcraft_edit::text::TextEditorFont> {

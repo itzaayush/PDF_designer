@@ -372,7 +372,7 @@ impl PrefsDraft {
             reading_colors: Default::default(),
             custom_reading_colors: false,
             custom_reading_params: None,
-            default_mode: Mode::AllTools,
+            default_mode: Mode::Read,
             view_defaults: ViewDefaults::default(),
             full_screen_fill: true,
             full_screen_escape_exits: true,
@@ -626,13 +626,7 @@ fn animation_table<'a>() -> Table<'a, MotionChoice> {
 }
 
 fn mode_table<'a>() -> Table<'a, Mode> {
-    vec![
-        (Mode::AllTools, "all", tl!("All tools")),
-        (Mode::Read, "read", tl!("Read")),
-        (Mode::Edit, "edit", tl!("Edit")),
-        (Mode::Convert, "convert", tl!("Convert")),
-        (Mode::Sign, "sign", tl!("E-Sign")),
-    ]
+    Mode::ALL.into_iter().map(|mode| (mode, mode.id(), tl!(mode.word()))).collect()
 }
 
 fn layout_table<'a>() -> Table<'a, PageDisplay> {
