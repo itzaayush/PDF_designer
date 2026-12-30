@@ -310,6 +310,8 @@ pub struct PdfCraftApp {
     pub(crate) inspector_width: Option<f32>,
     /// The tools panel was opened by a tool, not by the user: it goes when another mode is chosen.
     pub(crate) tools_revealed: bool,
+    /// A tool was chosen with no document in front: the next one opens with it, not in the default mode.
+    pub(crate) tool_awaits_document: bool,
     /// The mode Read mode was entered from, which its command goes back to.
     pub(crate) mode_before_read: Mode,
     /// Whether the title bar shows every menu in a row instead of one Menu that holds them.

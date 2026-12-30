@@ -445,6 +445,7 @@ impl PdfCraftApp {
             self.set_right(opens_with);
         }
         self.views.push(view);
+        let with_tool = activate && std::mem::take(&mut self.tool_awaits_document) && self.active.is_none();
         if activate {
             self.active = Some(self.views.len() - 1);
         }
@@ -488,7 +489,7 @@ impl PdfCraftApp {
         if activate && let Some(mode) = self.mode_override {
             // Explicit mode options do not reset independent --tool / --left choices.
             self.mode = mode;
-        } else if activate && self.mode != self.default_mode {
+        } else if activate && !with_tool && self.mode != self.default_mode {
             // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
             // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
             let left_open = self.left_open();

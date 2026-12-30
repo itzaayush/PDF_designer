@@ -180,7 +180,7 @@ pub(crate) fn open_a11y_options(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let Some((index, id)) = app.active_ids() else { return };
     let Some(doc) = app.session.get(id) else { return };
     let pages = doc.info.pages.len().max(1);
-    let current = app.views.get(index).map_or(1, |v| v.current() + 1);
+    let current = app.views.get(index).map_or(0, |v| v.current());
     let fields = options_fields(&app.a11y_options, pages);
     app.dialogs.open(HostedParamDialog::new(ctx, "a11y.options", fields, move |fields| options_dialog(fields, pages, current)));
 }

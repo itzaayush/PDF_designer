@@ -15,6 +15,10 @@ use crate::{Mode, PdfCraftApp};
 
 /// The least room the tools keep before the switch shows only the icons of the modes that are off.
 const TOOLS_LEAST: f32 = 400.0;
+/// The room More takes, with the gap before it.
+const MORE: f32 = 62.0;
+/// The window width from which Save says its name.
+const NAMED_SAVE_FROM: f32 = 640.0;
 
 /// Draws the deck in the room `ui` has.
 pub(super) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
@@ -63,7 +67,11 @@ fn history(app: &mut PdfCraftApp, ui: &mut Ui) {
 fn output(app: &mut PdfCraftApp, ui: &mut Ui, room: f32) {
     let unsaved = app.active.is_some_and(|index| app.has_unsaved_work(index));
     let look = if unsaved { Variant::PRIMARY } else { Variant::GHOST };
-    Button::command("file.save").painted(tl!("Save")).variant(look).icon(IconId::new("save")).show(ui);
+    if room < NAMED_SAVE_FROM {
+        IconButton::command(IconId::new("save"), "file.save").variant(look).show(ui);
+    } else {
+        Button::command("file.save").painted(tl!("Save")).variant(look).icon(IconId::new("save")).show(ui);
+    }
     let export = if room < 1120.0 {
         IconButton::new(IconId::new("share-2")).label(tl!("Export")).popup(PopupKind::Menu).show(ui).response
     } else {
@@ -91,8 +99,12 @@ fn switch(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) -> Rect {
     let whole = |width: f32| pad * 2.0 + icon + gap + width;
     let widest = widths.iter().fold(0.0, |most: f32, width| most.max(whole(*width)));
     let narrow = room.width() - widths.iter().map(|width| whole(*width)).sum::<f32>() < TOOLS_LEAST;
-    let bare = icon + pad * 1.5;
     let (height, rim) = (tokens.size.control.md, tokens.space.gap.tight * 0.75);
+    let (bare, others) = (icon + pad * 1.5, Mode::ALL.len() as f32 - 1.0);
+    // In the smallest window the switch is six icons in what is left beside More.
+    let spare = room.width() - MORE - rim * 2.0;
+    let icons = narrow && spare < widest + bare * others;
+    let (widest, bare) = if icons { (bare.min(spare / (others + 1.0)), bare.min(spare / (others + 1.0))) } else { (widest, bare) };
 
     let mut spots = Vec::with_capacity(Mode::ALL.len());
     let mut at = rim;
@@ -129,7 +141,7 @@ fn switch(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) -> Rect {
             let shade = if lit.pressed { c.state.pressed } else { c.state.hover };
             brush.faded(if lit.pressed { 1.0 } else { lit.hover }).fill(rect.shrink(1.0), rect.height() / 2.0, shade);
         }
-        let named = !narrow || spot.selected;
+        let named = !narrow || spot.selected && !icons;
         let word = tl!(mode.word());
         let content = if named { icon + gap + brush.width(word, font.clone()) } else { icon };
         let left = rect.center().x - content / 2.0;
