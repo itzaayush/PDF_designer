@@ -45,7 +45,7 @@ What you see while you type is what gets saved. When a paragraph grows, what is 
 | | |
 |---|---|
 | **Read** | Tabs, search, bookmarks, two pages side by side, smooth zoom |
-| **Edit** | Text in its own font, pictures, links, headers, page numbers and watermarks. Things snap into line as you drag them |
+| **Edit** | Text in its own font, bold and italic included. Pictures, links, headers, page numbers and watermarks. Things snap into line as you drag them |
 | **Comment** | Highlights, notes, stamps and drawings that other PDF apps can read |
 | **Pages** | Reorder, rotate, split and combine files |
 | **Forms** | Fill them, make them, and sign by hand or with a certificate |
