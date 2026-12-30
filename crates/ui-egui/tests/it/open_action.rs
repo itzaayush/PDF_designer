@@ -64,9 +64,9 @@ fn settle(h: &mut Harness<'static, PdfCraftApp>) {
 }
 
 /// The page at the top of the window and the user-space height there: where a bookmark made now
-/// (⌘B) goes.
+/// (⇧⌘B) goes.
 fn window_top(h: &mut Harness<'static, PdfCraftApp>) -> (usize, f32) {
-    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
     h.run_steps(3);
     let id = h.state().views[0].id;
     let outline = &h.state().session.get(id).unwrap().info.outline;

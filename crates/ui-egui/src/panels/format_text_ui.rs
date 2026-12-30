@@ -455,6 +455,50 @@ fn pick_installed<'a>(
     wanted.or_else(|| of_family().find(|f| f.face == f.family || face_style(f) == "Regular")).or_else(|| of_family().next())
 }
 
+/// The page's document fonts, by resource and name; `choices` adds the ones that are only there to choose from.
+pub(crate) fn page_fonts(app: &PdfCraftApp, view: usize, page: usize, choices: bool) -> Vec<(String, String)> {
+    let fonts = app.views.get(view).and_then(|v| app.session.get(v.id)).map(|d| d.text_editor_fonts(page)).unwrap_or_default();
+    fonts.into_iter().filter(|f| choices || !f.choice_only).map(|f| (f.resource, f.face)).collect()
+}
+
+/// The text open for typing, as [`panel`] takes it.
+pub(crate) struct OpenText {
+    pub(crate) view: usize,
+    pub(crate) target: Target,
+    pub(crate) fmt: Option<SelectionFormatting>,
+    pub(crate) sources: Vec<(String, String)>,
+}
+
+/// What is being typed in: a paragraph of the page, whose formatting applies as it changes, or a box of added text.
+pub(crate) fn open_text(app: &PdfCraftApp) -> Option<OpenText> {
+    let (view, _) = app.active_ids()?;
+    let session = &app.views.get(view)?.session;
+    if let Some(mut ed) = session.line_editor.clone() {
+        let sources = page_fonts(app, view, ed.page, true);
+        let fmt = ed.selection_formatting(&sources);
+        ed.sync_selection_look(&fmt);
+        return Some(OpenText { view, target: Target::Paragraph(Box::new(ed)), fmt: Some(fmt), sources });
+    }
+    let draft = session.content.draft.clone()?;
+    let sources = page_fonts(app, view, draft.page, false);
+    Some(OpenText { view, target: Target::Draft(Box::new(draft)), fmt: None, sources })
+}
+
+/// Does what the Bold, Italic or Underline button does, for its key.
+pub(crate) fn toggle(ctx: &egui::Context, app: &mut PdfCraftApp, command: &str) {
+    let Some(OpenText { view, target, fmt, sources }) = open_text(app) else { return };
+    let now = values(&target, fmt.as_ref(), &sources).character;
+    let (control, on, change): (_, _, fn(bool) -> CharacterChange) = match command {
+        "text.bold" => (FormatControl::Bold, now.faux_bold, CharacterChange::FauxBold),
+        "text.italic" => (FormatControl::Italic, now.faux_italic, CharacterChange::FauxItalic),
+        _ => (FormatControl::Underline, now.underline, CharacterChange::Underline),
+    };
+    if !unsupported(&target).iter().any(|(off, _)| *off == control) {
+        let change = FormatTextChange::Character(change(on != Some(true)));
+        apply(ctx, app, view, target, &[picked_once(change, &Label::from(tl!("Format text")))]);
+    }
+}
+
 /// Format text for `target`, and its edits applied: the font card of an open paragraph, then the font, the size and
 /// style, the colour, the alignment and the spacing. `fmt` is the open paragraph's ([`values`]); `sources` are the
 /// page's document fonts. The colour picker's answer is applied to the same target when it comes.

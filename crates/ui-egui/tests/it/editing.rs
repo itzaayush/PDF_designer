@@ -5533,6 +5533,36 @@ fn the_format_panel_restyles_the_paragraph_being_edited() {
     assert!(s.views[0].session.line_editor.as_ref().is_some_and(|e| e.extras.underline));
 }
 
+/// The keys every word processor has do what the panel's buttons do.
+#[test]
+fn the_keys_for_bold_italic_and_underline_style_the_open_paragraph() {
+    let mut h = harness(1, |_| {});
+    assert!(h.execute("edit.edit_text"));
+    h.run_steps(2);
+    let r = h.state().views[0].page_screen_rect(0).expect("on screen");
+    let at = egui::pos2(r.left() + 40.0 / 200.0 * r.width(), r.top() + (300.0 - 158.0) / 300.0 * r.height());
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(3);
+    let bookmarks = h.state().session.get(h.state().views[0].id).unwrap().info.outline.len();
+    let mut press = |key| {
+        h.key_press_modifiers(Modifiers::COMMAND, key);
+        h.run_steps(4);
+        let s = h.state();
+        let doc = s.session.get(s.views[0].id).unwrap();
+        assert_eq!(doc.info.outline.len(), bookmarks, "no bookmark is made");
+        let ed = s.views[0].session.line_editor.as_ref().expect("still editing");
+        (doc.text_blocks(0)[0].base_font.clone(), ed.extras.underline)
+    };
+    assert_eq!(press(Key::B), ("Helvetica-Bold".to_owned(), false));
+    assert_eq!(press(Key::I), ("Helvetica-BoldOblique".to_owned(), false));
+    assert_eq!(press(Key::U), ("Helvetica-BoldOblique".to_owned(), true));
+    assert_eq!(press(Key::B), ("Helvetica-Oblique".to_owned(), true), "a second press takes it away");
+}
+
 /// Bold on a selected word keeps the word selected, as Acrobat does, so the next letter typed
 /// replaces it rather than landing after the paragraph's last character.
 #[test]

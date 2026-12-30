@@ -41,7 +41,22 @@ pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
     (PANEL, "Side panel", "panel-right"),
     (DOCUMENT, "Switch to document", "file"),
     ("tool.group", "Tool group", "wrench"),
+    // What the buttons of Format text do to the text that is open for typing.
+    ("text.bold", "Bold", "text_bold"),
+    ("text.italic", "Italic", "text_italic"),
+    ("text.underline", "Underline", "text_underline"),
 ];
+
+/// The key of a style of the open text, as every word processor has it.
+fn style_chord(id: &str) -> Option<Chord> {
+    let key = match id {
+        "text.bold" => "B",
+        "text.italic" => "I",
+        "text.underline" => "U",
+        _ => return None,
+    };
+    menus::chord(engine::Shortcut::cmd(key))
+}
 
 /// Commands whose chords and rows are the framework's clipboard commands.
 const FRAMEWORK_EDIT: &[&str] = &["edit.copy", "edit.paste"];
@@ -108,7 +123,7 @@ pub(crate) fn catalog(mac: bool, windows: bool) -> Result<AppCatalog, CommandDef
             // Window ▸ switching tabs stays available under the full-screen prompt (gated still blocks it under other modals).
             def = def.with_modal(ModalRule::Always);
         }
-        push(def, Vec::new());
+        push(def, style_chord(id).into_iter().collect());
     }
     for (_, name, label) in PANELS {
         push(CommandDef::new(menus::panel_command(name), *label, Scope::app()), Vec::new());
@@ -259,6 +274,9 @@ fn enabled(app: &PdfCraftApp, ctx: &egui::Context, command: &CommandRef) -> bool
         // ⌘V and the platform's delivered paste are this command.
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
+        "text.bold" | "text.italic" | "text.underline" => {
+            view.is_some_and(|v| v.session.line_editor.is_some() || v.session.content.draft.is_some())
+        }
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         id if menus::is_panel_command(id) => menus::panel(command).is_some(),
         id => enabled_id(id),
