@@ -12,7 +12,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Overrides, with_env};
 use craft::ui::runtime::{focus, measure};
 use craft::ui::text::{FieldLook, NumberLook, TextField, ZoomField, ZoomScale};
-use egui::{Align, Align2, Layout, Rect, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Align, Align2, Layout, Rect, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, vec2};
 
 use crate::PdfCraftApp;
 use crate::kit::{Brush, Float, Weight};
@@ -100,7 +100,9 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect, sizes:
     let brush = Brush::new(ui);
     let free = !crate::menus::gated(app);
     let color = if free { brush.tokens().color.text.muted } else { brush.tokens().color.text.disabled };
-    brush.text(count.center(), Align2::CENTER_CENTER, position, brush.font(TypeRole::Label, Weight::Regular), color, sizes.count);
+    let said = brush.text(count.center(), Align2::CENTER_CENTER, position, brush.font(TypeRole::Label, Weight::Regular), color, sizes.count);
+    // A screen reader says it too.
+    ui.interact(said, ui.scope_id().with("page-count"), Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, position));
     button(ui, "chevron_down", "view.next_page");
     rule(ui, sizes, height);
     button(ui, "zoom_out", "view.zoom.out");
