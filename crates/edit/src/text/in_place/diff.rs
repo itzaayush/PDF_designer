@@ -10,7 +10,9 @@ use super::super::blocks::kept_words;
 pub(super) fn kept(old: &[char], new: &[char], wraps: impl Fn(usize) -> bool) -> Vec<Option<usize>> {
     let mut of = vec![None; new.len()];
     let (old_words, new_words) = (words(old), words(new));
-    let texts = |chars: &[char], words: &[std::ops::Range<usize>]| words.iter().map(|w| chars.get(w.clone()).unwrap_or_default().to_vec()).collect::<Vec<_>>();
+    let texts = |chars: &[char], words: &[std::ops::Range<usize>]| {
+        words.iter().map(|w| chars.get(w.clone()).unwrap_or_default().to_vec()).collect::<Vec<_>>()
+    };
     let (a, b) = (texts(old, &old_words), texts(new, &new_words));
     // Past what the word by word comparison takes, only the text around the changes is kept.
     let same = kept_words(&a, &b).unwrap_or_else(|| {

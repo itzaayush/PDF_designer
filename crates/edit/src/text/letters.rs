@@ -169,7 +169,6 @@ impl FontLetters {
         })
     }
 
-
     /// How a letter typed into text in `font` is drawn, and in which font when not its own.
     pub(crate) fn look(&self, font: &RunFont, ch: char) -> (FontMatch, Option<String>) {
         self.letter(font, ch).map_or((FontMatch::Substitute, None), |letter| (letter.matches, letter.face))
@@ -208,7 +207,8 @@ impl FontLetters {
             return named(Used { bytes: program, name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None);
         }
         if let Some(bytes) = self.complete(font)
-            && let Some(letter) = named(Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None)
+            && let Some(letter) =
+                named(Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None)
         {
             return Some(letter);
         }
@@ -229,7 +229,12 @@ impl FontLetters {
     }
 
     /// The bundled font that draws `ch` in place of `font`, how close it is, and its name for people.
-    fn stand_in(&self, font: &RunFont, ch: char, advance: &dyn Fn(char) -> Option<f64>) -> Option<(Used, FontMatch, &'static pdfcraft_fonts::EmbeddedFace)> {
+    fn stand_in(
+        &self,
+        font: &RunFont,
+        ch: char,
+        advance: &dyn Fn(char) -> Option<f64>,
+    ) -> Option<(Used, FontMatch, &'static pdfcraft_fonts::EmbeddedFace)> {
         let family = source_family(&font.base_font);
         let wanted = Wanted {
             base_font: &font.base_font,
@@ -253,7 +258,9 @@ impl FontLetters {
         let face = embedding::face_key(&font.base_font);
         let first = self.page_fonts.iter().filter(|f| f.name == font.resource);
         let rest = self.page_fonts.iter().take(MAX_PAGE_FONTS).filter(move |f| f.name != font.resource && !face.is_empty() && f.face == face);
-        let read = |f: &'a PageFont| f.metrics.get_or_init(|| Some(Metrics::from_dict(&self.doc, &self.doc.dict(&f.font)?))).as_ref().map(|m| (f.name.as_str(), m));
+        let read = |f: &'a PageFont| {
+            f.metrics.get_or_init(|| Some(Metrics::from_dict(&self.doc, &self.doc.dict(&f.font)?))).as_ref().map(|m| (f.name.as_str(), m))
+        };
         // What only stands in for the font is never taken for it.
         first.chain(rest).filter_map(read).filter(|(_, m)| m.stands_in_for.is_none())
     }
@@ -349,10 +356,12 @@ impl FontLetters {
         }
         let dict = self.fonts.get(resource.as_bytes()).and_then(|f| self.doc.dict(f));
         let readable = dict.is_some_and(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f).is_some());
-        let complete = || self.complete(font).map(|bytes| Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None });
+        let complete =
+            || self.complete(font).map(|bytes| Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None });
         let widths = |c: char| self.own(font).find_map(|(_, m)| encode_typed(m, c.encode_utf8(&mut [0; 4])).map(|code| width(m, &code)));
         let outside = || complete().or_else(|| self.stand_in(font, 'a', &widths).map(|(used, ..)| used));
-        let shown = if readable { None } else { outside() }.map_or_else(|| DraftFont::Page(resource.to_owned()), |used| DraftFont::Face(self.program(used)));
+        let shown =
+            if readable { None } else { outside() }.map_or_else(|| DraftFont::Page(resource.to_owned()), |used| DraftFont::Face(self.program(used)));
         self.shown.borrow_mut().insert(resource.to_owned(), shown.clone());
         shown
     }
@@ -369,7 +378,8 @@ impl FontLetters {
                     return known.clone();
                 }
                 let readable = self.doc.dict(&Object::Ref(*object)).and_then(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f));
-                let program = readable.map(|bytes| Used { bytes: FaceProgram::Shown(Arc::new(bytes)), name: font.base_font.clone(), stands_in_for: None });
+                let program =
+                    readable.map(|bytes| Used { bytes: FaceProgram::Shown(Arc::new(bytes)), name: font.base_font.clone(), stands_in_for: None });
                 let shown = program.map_or_else(|| self.shown_in(&font.resource, font), |used| DraftFont::Face(self.program(used)));
                 self.shown.borrow_mut().insert(key, shown.clone());
                 shown

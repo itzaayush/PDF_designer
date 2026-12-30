@@ -15,9 +15,9 @@ use super::regions::{draft_sources, paragraph_marker, splice_with_marker};
 use super::rewrite::{LineEdit, coincident_ops};
 use super::{Dict, Document, EditError, HashMap, Object, Op, Pieces, TextLine};
 use crate::font_check::FontMatch;
-use std::ops::Range;
 use flow::{Align, Item, Layout, NewGlyph, Setting, Spaces, Typed};
 use read::Paragraph;
+use std::ops::Range;
 use write::{Changes, Move, Piece, Stand};
 
 mod diff;
@@ -30,9 +30,9 @@ mod scene;
 mod setting;
 mod write;
 
-pub use draft::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
 #[cfg(test)]
 pub(crate) use draft::drawn;
+pub use draft::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
 
 /// The text after an edit, in pieces, and what drawing it takes.
 struct Draft {
@@ -129,7 +129,24 @@ impl Reading {
         let notes = marks::notes(doc, &p.dict, par.dir);
         let letters = FontLetters::open(doc, page)?;
         let prepared = std::cell::OnceCell::new();
-        Ok(Some(Self { page: p, streams, pieces, ops, resources, par, scene, rows, visible, setting, letters, stands, notes, own, covered, prepared }))
+        Ok(Some(Self {
+            page: p,
+            streams,
+            pieces,
+            ops,
+            resources,
+            par,
+            scene,
+            rows,
+            visible,
+            setting,
+            letters,
+            stands,
+            notes,
+            own,
+            covered,
+            prepared,
+        }))
     }
 
     fn around<'a>(&'a self, of: Source<'a>) -> setting::Around<'a> {
@@ -185,7 +202,13 @@ impl Reading {
 
     /// What has to move with the text set as `layout`: its underlines, highlights and links, and what is below a paragraph
     /// that grows. Returns the changed annotations; `None` when the page draws something in a way that can't be moved.
-    fn make_way(&self, doc: &Document, of: Source<'_>, (items, layout): (&[Item], &Layout), changes: &mut Changes) -> Result<Option<HashMap<usize, Dict>>, EditError> {
+    fn make_way(
+        &self,
+        doc: &Document,
+        of: Source<'_>,
+        (items, layout): (&[Item], &Layout),
+        changes: &mut Changes,
+    ) -> Result<Option<HashMap<usize, Dict>>, EditError> {
         let around = self.around(of);
         let follow = marks::Follow { around: &around, items, layout };
         if follow.shapes(&self.own, &self.ops, changes).is_none() {
@@ -220,10 +243,19 @@ impl Reading {
 
     /// Writes `changes` into the page, with `fonts` as its fonts when they changed. `None`: the page draws its text in a
     /// way this can't change.
-    fn save(&self, doc: &mut Document, changes: Changes, fonts: Option<Dict>, notes: HashMap<usize, Dict>, marker: Option<Range<usize>>) -> Result<Option<()>, EditError> {
+    fn save(
+        &self,
+        doc: &mut Document,
+        changes: Changes,
+        fonts: Option<Dict>,
+        notes: HashMap<usize, Dict>,
+        marker: Option<Range<usize>>,
+    ) -> Result<Option<()>, EditError> {
         let Some(patches) = write::patches(&self.ops, &self.stands, changes) else { return Ok(None) };
         let patched = patches.keys().copied().collect();
-        let spliced = |marker| splice_with_marker(&self.pieces, &self.ops, marker, usize::MAX, Vec::new(), &patched, |i, _| patches.get(&i).cloned().unwrap_or_default());
+        let spliced = |marker| {
+            splice_with_marker(&self.pieces, &self.ops, marker, usize::MAX, Vec::new(), &patched, |i, _| patches.get(&i).cloned().unwrap_or_default())
+        };
         // The marker keeps the paragraph one for later edits. It may end in a stream that can't be changed.
         let marked = marker.is_some().then(|| rewritten_contents(doc, &self.streams, spliced(marker)));
         let contents = match marked {
@@ -358,7 +390,9 @@ impl Builder<'_> {
         let par = self.par;
         let first = par.rows.get(row).map_or(0, |r| r.clusters.start);
         let before = first.checked_sub(1).and_then(|c| par.clusters.get(c));
-        let glued = |c: char| matches!(u32::from(c), 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF) || matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}');
+        let glued = |c: char| {
+            matches!(u32::from(c), 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF) || matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
+        };
         let last = before.and_then(|c| par.text.get(c.text.end.checked_sub(1)?)).copied().unwrap_or(' ');
         let apart = self.soft_gap(row).map_or(!glued(last), |gap| gap > 0) && !last.is_whitespace();
         let show = before.and_then(|c| par.show_of(c)).unwrap_or(0);
@@ -421,7 +455,11 @@ impl Builder<'_> {
                 let letter = |p: &usize| par.text.get(*p).is_some_and(|c| !c.is_whitespace());
                 let state = |s: usize| par.shows.get(s).map(|s| TextState::of(&s.state));
                 let (left, right) = ((0..p).rev().find(letter).and_then(show_at), (p + 1..par.text.len()).find(letter).and_then(show_at));
-                let Some(left) = left.filter(|left| !letter(&p) && state(*left) != state(own) && right.is_none_or(|right| state(right) != state(own))) else { return (own, own) };
+                let Some(left) =
+                    left.filter(|left| !letter(&p) && state(*left) != state(own) && right.is_none_or(|right| state(right) != state(own)))
+                else {
+                    return (own, own);
+                };
                 let mut painted = state(own);
                 if let Some(painted) = &mut painted {
                     painted.font = state(left).and_then(|s| s.font);
@@ -479,7 +517,15 @@ impl Builder<'_> {
         let (em, spacing) = self.scale(show);
         let glyph = NewGlyph { place: letter.place, text: ch.to_string(), x: 0.0, y: 0.0, advance: letter.advance };
         let width = letter.advance * em;
-        Some(Typed { text: ch.to_string(), show, face, glyphs: vec![glyph], advance: width + spacing + flow::tracking(self.par, face), width, blank: false })
+        Some(Typed {
+            text: ch.to_string(),
+            show,
+            face,
+            glyphs: vec![glyph],
+            advance: width + spacing + flow::tracking(self.par, face),
+            width,
+            blank: false,
+        })
     }
 
     /// A word whose letters depend on their neighbours, shaped as a whole.
@@ -507,7 +553,14 @@ struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
-    fn changes(&self, doc: &mut Document, letters: &FontLetters, fonts: &mut Dict, items: &[Item], layout: &Layout) -> Result<Option<Changes>, EditError> {
+    fn changes(
+        &self,
+        doc: &mut Document,
+        letters: &FontLetters,
+        fonts: &mut Dict,
+        items: &[Item],
+        layout: &Layout,
+    ) -> Result<Option<Changes>, EditError> {
         let par = self.par;
         // The letters typed, in the order they are drawn, and where the fonts have them.
         let typed = |i: usize| -> Option<&Typed> {
@@ -521,7 +574,8 @@ impl Drawing<'_> {
                 _ => None,
             }
         };
-        let wanted: Vec<(String, Place)> = (0..items.len()).filter_map(typed).flat_map(|t| t.glyphs.iter().map(|g| (g.text.clone(), g.place.clone()))).collect();
+        let wanted: Vec<(String, Place)> =
+            (0..items.len()).filter_map(typed).flat_map(|t| t.glyphs.iter().map(|g| (g.text.clone(), g.place.clone()))).collect();
         let mut codes = letters.write(doc, fonts, &wanted)?.into_iter();
 
         let mut pieces: Vec<Vec<(Option<usize>, Piece)>> = par.shows.iter().map(|_| Vec::new()).collect();
@@ -551,7 +605,16 @@ impl Drawing<'_> {
                 for g in cluster.glyphs.clone() {
                     let (Some(glyph), Some(stand)) = (par.glyphs.get(g), par.glyphs.get(g).and_then(|g| stands.get(g.show))) else { return Ok(None) };
                     let Some((x, y)) = stand.inward(place.start - cluster.start, down) else { return Ok(None) };
-                    let piece = Piece { x: glyph.at + x, y, rise: 0.0, code: glyph.code.clone(), font: None, advance: glyph.advance, opens: Vec::new(), closes: Vec::new() };
+                    let piece = Piece {
+                        x: glyph.at + x,
+                        y,
+                        rise: 0.0,
+                        code: glyph.code.clone(),
+                        font: None,
+                        advance: glyph.advance,
+                        opens: Vec::new(),
+                        closes: Vec::new(),
+                    };
                     add(glyph.show, Some(g), piece, cluster.blank);
                 }
                 continue;
@@ -568,7 +631,16 @@ impl Drawing<'_> {
                 let marks = (count > 1 || t.text.chars().any(read::joins)).then(|| write::mark_word(&t.text));
                 let (opens, closes) = marks.map_or((None, None), |[open, close]| ((k == 0).then_some(open), (k + 1 == count).then_some(close)));
                 let font = (font != stand.font).then_some(font);
-                let piece = Piece { x, y, rise: glyph.y * stand.size, code, font, advance, opens: opens.into_iter().collect(), closes: closes.into_iter().collect() };
+                let piece = Piece {
+                    x,
+                    y,
+                    rise: glyph.y * stand.size,
+                    code,
+                    font,
+                    advance,
+                    opens: opens.into_iter().collect(),
+                    closes: closes.into_iter().collect(),
+                };
                 add(t.show, None, piece, t.blank);
             }
         }
@@ -590,7 +662,11 @@ impl Drawing<'_> {
         for (s, (show, list)) in par.shows.iter().zip(pieces).enumerate() {
             let whole = list.len() == show.glyphs.len() && list.iter().zip(show.glyphs.clone()).all(|((glyph, _), g)| *glyph == Some(g));
             let first = list.first().zip(par.glyphs.get(show.glyphs.start)).map(|((_, p), g)| (p.x - g.at, p.y));
-            let same = |(x, y): Move| list.iter().zip(show.glyphs.clone()).all(|((_, p), g)| par.glyphs.get(g).is_some_and(|g| (p.x - g.at - x).abs() < 1e-7 && (p.y - y).abs() < 1e-7));
+            let same = |(x, y): Move| {
+                list.iter()
+                    .zip(show.glyphs.clone())
+                    .all(|((_, p), g)| par.glyphs.get(g).is_some_and(|g| (p.x - g.at - x).abs() < 1e-7 && (p.y - y).abs() < 1e-7))
+            };
             let marks: Vec<Op> = list.iter().flat_map(|(_, p)| p.opens.iter().chain(&p.closes).cloned()).collect();
             if let Some(by) = first.filter(|by| whole && same(*by))
                 && marks.len() == list.first().map_or(0, |(_, p)| p.opens.len())
@@ -619,16 +695,28 @@ impl Drawing<'_> {
             Item::Hard { .. } => false,
         };
         let first = layout.places.iter().zip(items).position(|(p, item)| p.is_some_and(|p| p.row == n) && !blank(item)).unwrap_or(0);
-        items.get(..first).unwrap_or_default().iter().rev().take_while(|item| blank(item) || matches!(item, Item::Soft { .. })).filter(|item| blank(item)).count()
+        items
+            .get(..first)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|item| blank(item) || matches!(item, Item::Soft { .. }))
+            .filter(|item| blank(item))
+            .count()
     }
 
     /// Takes away the marks of breaks that are no longer there.
     fn forget_breaks(&self, items: &[Item], layout: &Layout, changes: &mut Changes) {
         for (r, row) in self.par.rows.iter().enumerate().skip(1) {
-            let Some(op) = self.par.clusters.get(row.clusters.start).and_then(|c| self.par.show_of(c)).and_then(|s| self.par.shows.get(s)).map(|s| s.op) else { continue };
+            let Some(op) =
+                self.par.clusters.get(row.clusters.start).and_then(|c| self.par.show_of(c)).and_then(|s| self.par.shows.get(s)).map(|s| s.op)
+            else {
+                continue;
+            };
             let Some(marker) = write::break_marker(self.ops, op) else { continue };
             let starts = items.iter().zip(&layout.places).any(|(item, place)| {
-                matches!(item, Item::Kept(c) if row.clusters.contains(c)) && place.is_some_and(|p| layout.rows.get(p.row).is_some_and(|n| n.source == Some(r)))
+                matches!(item, Item::Kept(c) if row.clusters.contains(c))
+                    && place.is_some_and(|p| layout.rows.get(p.row).is_some_and(|n| n.source == Some(r)))
             });
             if !starts {
                 changes.replaced.extend(marker.map(|i| (i, Vec::new())));

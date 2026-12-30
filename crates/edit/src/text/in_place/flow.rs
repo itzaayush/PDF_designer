@@ -80,9 +80,14 @@ pub(super) enum Item {
     Typed(Typed),
     /// The break before this row of the source, which only wrapped there, and the space it stands
     /// for where the text goes on in the same row.
-    Soft { row: usize, space: Option<Typed> },
+    Soft {
+        row: usize,
+        space: Option<Typed>,
+    },
     /// A break that was typed: before this row of the source, or in the edit.
-    Hard { row: Option<usize> },
+    Hard {
+        row: Option<usize>,
+    },
 }
 
 /// Where a piece of the text goes.
@@ -149,7 +154,8 @@ pub(super) fn set(par: &Paragraph, items: &[Item], setting: &Setting) -> Layout 
         })
         .collect();
     let blank = |c: usize| par.clusters.get(c).is_some_and(|c| c.blank);
-    let trails = par.rows.iter().skip(1).zip(setting.hard.iter().skip(1)).any(|(row, hard)| !hard && row.clusters.start > 0 && blank(row.clusters.start - 1));
+    let trails =
+        par.rows.iter().skip(1).zip(setting.hard.iter().skip(1)).any(|(row, hard)| !hard && row.clusters.start > 0 && blank(row.clusters.start - 1));
     Flow { par, items, setting, at, ink, breaks: breaks(par, items), spaces: Spaces::of(par, setting.align == Align::Justify), trails }.rows()
 }
 
@@ -333,7 +339,8 @@ impl Flow<'_> {
         let last = if stop < self.items.len() { End::Hard } else { End::Text };
         let room = self.room(old, wrapped);
         // The break the source row ended in, when it is still there.
-        let same = old.and_then(|r| (i..stop).find(|i| matches!(self.items.get(*i), Some(Item::Soft { row, .. }) if *row == r + 1)).map(|b| (r, b + 1)));
+        let same =
+            old.and_then(|r| (i..stop).find(|i| matches!(self.items.get(*i), Some(Item::Soft { row, .. }) if *row == r + 1)).map(|b| (r, b + 1)));
         if let Some((r, next)) = same {
             let (new, was) = (self.width(i..next), self.source_width(r));
             let (size, reached) = self.par.rows.get(r).map_or((0.0, 0.0), |r| (r.size, r.end));
@@ -344,7 +351,8 @@ impl Flow<'_> {
                 (true, Align::Justify) => room * SMALL_CHANGE,
                 (true, _) => (room * SMALL_CHANGE).min(size * OVERHANG).max(self.setting.loose),
             };
-            let fits = new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
+            let fits =
+                new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
             let word = (next..stop).take_while(|i| !self.blank(*i)).last().map_or(0.0, |last| self.width(next..last + 1));
             let more = new + self.spaces.typical + word <= room - CLOSE;
             if self.setting.one_line || (fits && (!more || (small && !self.pulls_after(r, next, i, room)))) {
@@ -363,7 +371,8 @@ impl Flow<'_> {
 
     /// As [`Flow::pulls`], for a row that changed too: whether the word after its break fits now and did not before.
     fn pulls_after(&self, r: usize, next: usize, i: usize, room: f64) -> bool {
-        let kept = matches!(self.items.get(next), Some(Item::Kept(c)) if self.ink.get(r + 1).and_then(Option::as_ref).is_some_and(|ink| ink.start == *c));
+        let kept =
+            matches!(self.items.get(next), Some(Item::Kept(c)) if self.ink.get(r + 1).and_then(Option::as_ref).is_some_and(|ink| ink.start == *c));
         let word = (next..self.items.len()).take_while(|i| !self.blank(*i)).last().map(|last| next..last + 1);
         !kept && word.is_some_and(|word| self.width(i..next) + self.spaces.typical + self.width(word) <= room - CLOSE)
     }
@@ -411,7 +420,8 @@ impl Flow<'_> {
         };
         let row = out.rows.len();
         let mut x = start;
-        let gone = |i: usize| matches!((end, self.items.get(i)), (End::Wrap, Some(Item::Typed(_)))) && !self.trails && last.is_some_and(|last| i > last);
+        let gone =
+            |i: usize| matches!((end, self.items.get(i)), (End::Wrap, Some(Item::Typed(_)))) && !self.trails && last.is_some_and(|last| i > last);
         for i in items.clone() {
             if i < from || gone(i) {
                 continue;

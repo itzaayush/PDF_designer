@@ -110,7 +110,8 @@ impl Around<'_> {
         let align = self.align(own_right, size, &wrapped, cell);
         let anchored = matches!(align, Align::Center | Align::Right);
         // Rows set from the middle or the right say how wide the frame is, not where it ends.
-        let wide = |r: usize| if anchored { par.rows.get(r).and_then(|row| Some(row.end - row.start + space + self.first_word(r + 1)?)) } else { reach(r) };
+        let wide =
+            |r: usize| if anchored { par.rows.get(r).and_then(|row| Some(row.end - row.start + space + self.first_word(r + 1)?)) } else { reach(r) };
         let wraps = |r: usize, most: f64| marked(r).unwrap_or_else(|| wide(r - 1).is_none_or(|wide| wide > most + 0.5));
         let own = if anchored { widest } else { own_right };
         let least = (1..par.rows.len()).filter(|r| wraps(*r, own)).filter_map(|r| wide(r - 1)).fold(f64::INFINITY, f64::min);
@@ -150,7 +151,8 @@ impl Around<'_> {
         let [left, right] = [frame.left.min(own_left), frame.right.max(own_right)];
         let loose = if frame.sure || !least.is_finite() { 0.0 } else { least - 0.1 - if anchored { right - left } else { right } };
         // A cell's padding, or all the room there is when nothing tells where the frame ends.
-        let past = if frame.sure { cell.map_or([0.0; 2], |[a, b]| [left - a - size * 0.12, b - right - size * 0.12]) } else { [left - floor, wall - right] };
+        let past =
+            if frame.sure { cell.map_or([0.0; 2], |[a, b]| [left - a - size * 0.12, b - right - size * 0.12]) } else { [left - floor, wall - right] };
         let spare = match align {
             Align::Left | Align::Justify => past[1],
             Align::Right => past[0],
@@ -160,7 +162,19 @@ impl Around<'_> {
         let body = self.body(&hard, size);
         let lead = self.lead(&hard, size);
         let apart = self.apart(&hard, lead, size);
-        Setting { align, left, right, loose: loose.clamp(0.0, (wall - right).max(0.0)), spare: spare.max(0.0), body, wall, lead, apart, hard, one_line: false }
+        Setting {
+            align,
+            left,
+            right,
+            loose: loose.clamp(0.0, (wall - right).max(0.0)),
+            spare: spare.max(0.0),
+            body,
+            wall,
+            lead,
+            apart,
+            hard,
+            one_line: false,
+        }
     }
 
     /// The places on both sides that nothing may be printed past: the walls of the cell, other text and pictures at
@@ -204,7 +218,12 @@ impl Around<'_> {
     /// size, or less where the paragraphs around it stand closer.
     fn apart(&self, hard: &[bool], lead: f64, size: f64) -> f64 {
         let rows = &self.par.rows;
-        let mut own: Vec<f64> = rows.windows(2).zip(hard.iter().skip(1)).filter(|(_, hard)| **hard).filter_map(|(pair, _)| Some(pair.first()?.across - pair.get(1)?.across - lead)).collect();
+        let mut own: Vec<f64> = rows
+            .windows(2)
+            .zip(hard.iter().skip(1))
+            .filter(|(_, hard)| **hard)
+            .filter_map(|(pair, _)| Some(pair.first()?.across - pair.get(1)?.across - lead))
+            .collect();
         own.sort_by(f64::total_cmp);
         if let Some(middle) = own.get(own.len() / 2) {
             return middle.clamp(0.0, size * 2.0);
@@ -345,7 +364,9 @@ impl Around<'_> {
         if rows.len() > 1 {
             let full: Vec<&super::read::Row> = (1..rows.len()).filter(|r| wraps(*r)).filter_map(|r| rows.get(r - 1)).collect();
             let starts: Vec<f64> = rows.iter().map(|r| r.start).collect();
-            let even = |values: &[f64], by: f64| values.iter().copied().fold(f64::NEG_INFINITY, f64::max) - values.iter().copied().fold(f64::INFINITY, f64::min) <= by;
+            let even = |values: &[f64], by: f64| {
+                values.iter().copied().fold(f64::NEG_INFINITY, f64::max) - values.iter().copied().fold(f64::INFINITY, f64::min) <= by
+            };
             let centres: Vec<f64> = rows.iter().map(|r| (r.start + r.end) / 2.0).collect();
             if !even(&starts, size * 0.5) && even(&centres, 1.0_f64.max(size * 0.12)) {
                 return Align::Center;
@@ -372,7 +393,10 @@ impl Around<'_> {
         let Some(row) = rows.first() else { return Align::Left };
         let centre = (row.start + row.end) / 2.0;
         // The rows above and below it in the same column or table column.
-        let column = self.rows.iter().filter(|r| r.block != self.block && r.along && r.end > row.start && r.start < row.end && (r.across - row.across).abs() > size * 0.8);
+        let column = self
+            .rows
+            .iter()
+            .filter(|r| r.block != self.block && r.along && r.end > row.start && r.start < row.end && (r.across - row.across).abs() > size * 0.8);
         let column: Vec<&TextRow> = match cell {
             // Across a table's column, not the text around it.
             Some([left, right]) => column.filter(|r| r.start > left - 1.0 && r.end < right + 1.0).collect(),
@@ -464,7 +488,8 @@ impl Around<'_> {
         }
         // A first line set in, as the paragraphs around it have theirs.
         let like = |r: &&TextRow| r.row == 0 && r.block != self.block && r.along && (r.start - first.start).abs() <= SAME;
-        let bodies = self.rows.iter().filter(like).filter_map(|r| self.rows.iter().find(|next| next.block == r.block && next.row == 1)).map(|r| r.start);
+        let bodies =
+            self.rows.iter().filter(like).filter_map(|r| self.rows.iter().find(|next| next.block == r.block && next.row == 1)).map(|r| r.start);
         bodies.filter(|body| (body - first.start).abs() < size * 5.0).min_by(f64::total_cmp).unwrap_or(first.start)
     }
 
@@ -478,7 +503,8 @@ impl Around<'_> {
         let bullet = marker.chars().count() == 1 && !marker.chars().all(char::is_alphanumeric);
         let number = marker.chars().count() <= 6
             && marker.ends_with(['.', ')'])
-            && (marker.trim_matches(['.', ')', '(']).chars().all(|c| c.is_ascii_digit()) || marker.chars().filter(|c| c.is_alphabetic()).count() == 1);
+            && (marker.trim_matches(['.', ')', '(']).chars().all(|c| c.is_ascii_digit())
+                || marker.chars().filter(|c| c.is_alphabetic()).count() == 1);
         // A tab after it, not just a space.
         ((bullet || number) && text.start - last.end > row.size * 0.45).then_some(text.start)
     }

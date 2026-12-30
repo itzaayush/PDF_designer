@@ -124,7 +124,8 @@ impl TextBackground {
                 // A paragraph that gains a row moves what is below it, and an underline follows its word.
                 let beneath = layout.and_then(|layout| layout.letters).map_or(0, |letters| letters.beneath);
                 if beneath != self.beneath
-                    && let Ok(preview) = if beneath == 0 { doc.text_edit_preview(ed.page, ed.block) } else { doc.text_draft_preview(ed.page, ed.block, &ed.text) }
+                    && let Ok(preview) =
+                        if beneath == 0 { doc.text_edit_preview(ed.page, ed.block) } else { doc.text_draft_preview(ed.page, ed.block, &ed.text) }
                 {
                     (self.beneath, self.changes) = (beneath, self.changes.wrapping_add(1));
                     self.renderer = Some(preview.renderer());

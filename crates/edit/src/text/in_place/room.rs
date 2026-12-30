@@ -30,7 +30,8 @@ pub(super) struct Shift {
 impl Shift {
     /// Whether anything goes anywhere: a paragraph can also grow into room it has.
     pub(super) fn moves(&self) -> bool {
-        self.down > 0.0 && !(self.blocks.is_empty() && self.pictures.is_empty() && self.notes.is_empty() && self.shapes.is_empty() && self.taller.is_empty())
+        self.down > 0.0
+            && !(self.blocks.is_empty() && self.pictures.is_empty() && self.notes.is_empty() && self.shapes.is_empty() && self.taller.is_empty())
     }
 }
 
@@ -51,7 +52,16 @@ struct Unit {
 
 impl Unit {
     fn new() -> Self {
-        Self { bounds: NOTHING, blocks: Vec::new(), shapes: Vec::new(), pictures: Vec::new(), notes: Vec::new(), fixed: false, around: false, table: false }
+        Self {
+            bounds: NOTHING,
+            blocks: Vec::new(),
+            shapes: Vec::new(),
+            pictures: Vec::new(),
+            notes: Vec::new(),
+            fixed: false,
+            around: false,
+            table: false,
+        }
     }
 }
 
@@ -186,7 +196,11 @@ impl Room<'_> {
         let (scene, rows) = (self.around.scene, self.around.rows);
         let own = self.own();
         let mut things: Vec<Thing> = (0..self.around.blocks.len()).map(Thing::Block).collect();
-        things.extend((0..scene.shapes.len()).filter(|s| scene.shapes.get(*s).is_some_and(super::scene::Shape::painted) && !self.own.contains(s)).map(Thing::Shape));
+        things.extend(
+            (0..scene.shapes.len())
+                .filter(|s| scene.shapes.get(*s).is_some_and(super::scene::Shape::painted) && !self.own.contains(s))
+                .map(Thing::Shape),
+        );
         things.extend((0..scene.pictures.len()).map(Thing::Picture));
         things.extend((0..self.notes.len()).map(Thing::Note));
         let boxes: Vec<Box4> = things.iter().map(|t| self.bounds(*t)).collect();
@@ -246,10 +260,19 @@ impl Room<'_> {
                 }
                 let together = match (kind(*i), kind(*j)) {
                     (Thing::Shape(_), Thing::Block(k)) if !holders.contains(i) => {
-                        k != self.around.block && rows.iter().any(|r| r.block == k && meet(wide(r.covers(), 1.0), wide(a, 0.4), 0.0) && a[3] - a[1] < (r.size * 2.5).max(b[3] - b[1] + r.size))
+                        k != self.around.block
+                            && rows.iter().any(|r| {
+                                r.block == k
+                                    && meet(wide(r.covers(), 1.0), wide(a, 0.4), 0.0)
+                                    && a[3] - a[1] < (r.size * 2.5).max(b[3] - b[1] + r.size)
+                            })
                     }
-                    (Thing::Picture(_), Thing::Block(_) | Thing::Shape(_) | Thing::Picture(_)) => i != j && !holders.contains(j) && meet(a, b, 0.5) && kind(*j) != Thing::Block(self.around.block),
-                    (Thing::Note(_), Thing::Block(_) | Thing::Shape(_) | Thing::Picture(_)) => !holders.contains(j) && meet(a, b, 0.3) && kind(*j) != Thing::Block(self.around.block),
+                    (Thing::Picture(_), Thing::Block(_) | Thing::Shape(_) | Thing::Picture(_)) => {
+                        i != j && !holders.contains(j) && meet(a, b, 0.5) && kind(*j) != Thing::Block(self.around.block)
+                    }
+                    (Thing::Note(_), Thing::Block(_) | Thing::Shape(_) | Thing::Picture(_)) => {
+                        !holders.contains(j) && meet(a, b, 0.3) && kind(*j) != Thing::Block(self.around.block)
+                    }
                     _ => false,
                 };
                 if together {
@@ -376,10 +399,13 @@ impl Room<'_> {
         let tops: Vec<(Box4, bool)> = units.iter().map(|u| (u.bounds, u.blocks.is_empty())).collect();
         let own = self.own();
         for unit in units.iter_mut().filter(|u| !u.around) {
-            let shown = |b: &usize| self.around.blocks.get(*b).into_iter().flat_map(|b| &b.lines).filter_map(|i| self.around.lines.get(*i)).flat_map(|l| &l.ops);
+            let shown = |b: &usize| {
+                self.around.blocks.get(*b).into_iter().flat_map(|b| &b.lines).filter_map(|i| self.around.lines.get(*i)).flat_map(|l| &l.ops)
+            };
             let marked = unit.blocks.iter().any(|b| shown(b).any(|op| self.around.scene.running.contains(op)));
             // Little text near the bottom edge, apart from what is above it.
-            let above = tops.iter().map(|(b, _)| *b).chain([own]).filter(|b| b[1] >= unit.bounds[3] - 0.5 && b[0] < unit.bounds[2] && b[2] > unit.bounds[0]);
+            let above =
+                tops.iter().map(|(b, _)| *b).chain([own]).filter(|b| b[1] >= unit.bounds[3] - 0.5 && b[0] < unit.bounds[2] && b[2] > unit.bounds[0]);
             let gap = above.map(|b| b[1] - unit.bounds[3]).fold(f64::INFINITY, f64::min);
             let low = unit.bounds[3] < page[1] + height * 0.09 && unit.bounds[3] - unit.bounds[1] < self.lead * 2.4 && gap > self.lead * 1.3;
             unit.fixed = marked || low;
@@ -408,7 +434,13 @@ impl Room<'_> {
                 }
                 let gap = above[1] - unit.bounds[3];
                 // The bottom of a box, or of a cell, comes closer to its text than other text does.
-                let needs = if unit.around { spare.min(self.lead * 0.35) } else if unit.fixed { spare.min(self.lead * 0.5) } else { spare };
+                let needs = if unit.around {
+                    spare.min(self.lead * 0.35)
+                } else if unit.fixed {
+                    spare.min(self.lead * 0.5)
+                } else {
+                    spare
+                };
                 if gap >= down + needs {
                     continue;
                 }
@@ -422,14 +454,20 @@ impl Room<'_> {
         // Nothing may land on what stays.
         let lands = |from: &Box4| [from[0], from[1] - down, from[2], from[3] - down];
         let stays: Vec<Box4> = units.iter().enumerate().filter(|(i, u)| !moved.contains(i) && !u.around).map(|(_, u)| u.bounds).collect();
-        let clear = moved.iter().filter_map(|i| units.get(*i)).filter(|u| !u.around).all(|u| !stays.iter().any(|s| meet(lands(&u.bounds), *s, 0.5) && !meet(u.bounds, *s, 0.5)));
+        let clear = moved
+            .iter()
+            .filter_map(|i| units.get(*i))
+            .filter(|u| !u.around)
+            .all(|u| !stays.iter().any(|s| meet(lands(&u.bounds), *s, 0.5) && !meet(u.bounds, *s, 0.5)));
         clear.then_some(moved)
     }
 
     /// The clips that go with what they show, or get taller for it.
     fn clips(&self, shift: &mut Shift) {
         let (scene, down) = (self.around.scene, shift.down);
-        let shown = |b: usize| self.around.blocks.get(b).into_iter().flat_map(|b| &b.lines).filter_map(|i| self.around.lines.get(*i)).flat_map(|l| l.ops.iter().copied());
+        let shown = |b: usize| {
+            self.around.blocks.get(b).into_iter().flat_map(|b| &b.lines).filter_map(|i| self.around.lines.get(*i)).flat_map(|l| l.ops.iter().copied())
+        };
         let moving: HashSet<usize> = shift.blocks.iter().flat_map(|b| shown(*b)).collect();
         // What each clip shows: how far down it goes after the edit, and whether all of it moves.
         let mut users: HashMap<usize, (f64, bool)> = HashMap::new();
@@ -439,10 +477,16 @@ impl Room<'_> {
                 *user = (user.0.min(bottom), user.1 && moves);
             }
         };
-        let bottoms: HashMap<usize, f64> = self.around.blocks.iter().enumerate().flat_map(|(b, _)| {
-            let bottom = self.bounds(Thing::Block(b))[1];
-            shown(b).map(move |op| (op, bottom)).collect::<Vec<_>>()
-        }).collect();
+        let bottoms: HashMap<usize, f64> = self
+            .around
+            .blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(b, _)| {
+                let bottom = self.bounds(Thing::Block(b))[1];
+                shown(b).map(move |op| (op, bottom)).collect::<Vec<_>>()
+            })
+            .collect();
         for (op, clips) in &scene.clips {
             let moves = moving.contains(op);
             let bottom = bottoms.get(op).copied().unwrap_or(f64::INFINITY);
@@ -458,7 +502,10 @@ impl Room<'_> {
             note(&picture.under, picture.bounds[1] - if moves { down } else { 0.0 }, moves);
         }
         for (clip, (bottom, moves)) in users {
-            let Some(shape) = scene.shapes.get(clip).filter(|s| !shift.shapes.contains(&clip) && !shift.taller.contains_key(&clip) && !s.painted()) else { continue };
+            let Some(shape) = scene.shapes.get(clip).filter(|s| !shift.shapes.contains(&clip) && !shift.taller.contains_key(&clip) && !s.painted())
+            else {
+                continue;
+            };
             let own = shape.bounds;
             if moves && own[3] <= self.cut() + self.last().1 * 0.35 {
                 shift.shapes.insert(clip);

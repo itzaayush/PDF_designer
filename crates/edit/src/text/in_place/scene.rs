@@ -232,7 +232,8 @@ fn object_bounds(doc: &Document, object: &Object, ctm: &Matrix, dir: (f64, f64))
     if stream.dict.name(b"Subtype") != Some(b"Form") {
         return Some(placed(dir, ctm, [0.0, 0.0, 1.0, 1.0]));
     }
-    let numbers = |key: &[u8]| -> Option<Vec<f64>> { doc.resolve(stream.dict.get(key)?).as_array()?.iter().map(|n| doc.resolve(n).as_f64()).collect() };
+    let numbers =
+        |key: &[u8]| -> Option<Vec<f64>> { doc.resolve(stream.dict.get(key)?).as_array()?.iter().map(|n| doc.resolve(n).as_f64()).collect() };
     let [x0, y0, x1, y1] = <[f64; 4]>::try_from(numbers(b"BBox")?).ok()?;
     let matrix = numbers(b"Matrix").and_then(|m| <[f64; 6]>::try_from(m).ok()).map_or(Matrix::IDENTITY, Matrix);
     Some(placed(dir, &matrix.then(ctm), [x0, y0, x1, y1]))

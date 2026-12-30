@@ -324,7 +324,9 @@ fn placed_job(
         let shown = shown_chars(row);
         let mut from = shown.start;
         let pieces = letters.pieces.get(row.pieces.clone())?;
-        for (to, format) in pieces.iter().map(|p| (p.chars.end.min(shown.end), piece_format(lines, faces, letters, p, scale))).chain([(shown.end, None)]) {
+        for (to, format) in
+            pieces.iter().map(|p| (p.chars.end.min(shown.end), piece_format(lines, faces, letters, p, scale))).chain([(shown.end, None)])
+        {
             if let Some(format) = format.filter(|format| *format != run.1) {
                 let (texts, format) = std::mem::replace(&mut run, ([String::new(), String::new()], format));
                 if !texts[0].is_empty() {
