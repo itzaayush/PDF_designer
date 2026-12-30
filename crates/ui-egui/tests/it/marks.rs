@@ -913,6 +913,9 @@ fn red_marks(h: &Rig) -> Vec<(egui::Rect, Arc<egui::Mesh>)> {
 fn open_with_file(command: &str, file: Vec<u8>, pdf: Vec<u8>) -> Rig {
     let files = Arc::new(craft::host::ScriptedFiles::answering([craft::host::Picked::Contents(vec![("stamp.pdf".into(), file)])]));
     let mut h = harness_with_files(pdf, files);
+    // Room for the whole dialog, with its preview at the foot.
+    h.set_size(egui::vec2(1400.0, 1200.0));
+    h.steps(2);
     assert!(h.execute(command));
     // The dialog grows once it has looked at the page's backdrop; click after it settles.
     h.steps(6);

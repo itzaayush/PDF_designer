@@ -3913,25 +3913,18 @@ fn switching_from_a_narrow_editor_keeps_one_frame_and_a_wide_heading_on_one_line
     // Unchanged text is painted by the page; an edit exposes the editor's layout.
     h.state_mut().views[0].session.line_editor.as_mut().unwrap().text.push('!');
     h.run_steps(3);
-    let heading = h
-        .output()
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Editable PDF heading!" => {
-                Some((text.galley.rect.translate(text.pos.to_vec2()), &text.galley))
-            }
-            _ => None,
-        })
-        .expect("the heading editor is painted");
-    assert_eq!(heading.1.rows.len(), 1, "opening a wider block must not reuse the previous editor's narrow width");
+    // Inside the frame, whose line is dark as well.
+    let area = h.get_by_label("Text editing line").rect().shrink(1.0);
+    let rows = rows_of_ink(&h.render().unwrap(), area);
+    assert_eq!(rows.len(), 1, "opening a wider block must not reuse the previous editor's narrow width: {rows:?}");
+    let heading = rows[0];
     let frame_stroke = h
         .output()
         .shapes
         .iter()
         .rev()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Path(path) if path.closed && egui::Rect::from_points(&path.points).contains(heading.0.min) => Some(path.stroke.clone()),
+            egui::Shape::Path(path) if path.closed && egui::Rect::from_points(&path.points).contains(heading.min) => Some(path.stroke.clone()),
             _ => None,
         })
         .expect("the heading has an outline");
@@ -4167,6 +4160,26 @@ fn text_typed_into_an_open_paragraph_counts_as_unsaved_work() {
     h.state_mut().views[0].session.line_editor.as_mut().unwrap().text = "Top".into();
     h.run_steps(1);
     assert_eq!(h.state().first_dirty(), None, "a draft equal to the page text is not unsaved work");
+}
+
+/// The rows of text in `area` of a picture of the window, from the top, as the bands of dark pixels in it. What is typed
+/// in a paragraph is drawn by what draws the pages, so its letters are pixels and not text of egui's.
+fn rows_of_ink(pixels: &image::RgbaImage, area: egui::Rect) -> Vec<egui::Rect> {
+    let mut rows: Vec<egui::Rect> = Vec::new();
+    for y in area.top().ceil() as u32..area.bottom().floor() as u32 {
+        let mut dark = (area.left().ceil() as u32..area.right().floor() as u32).filter(|x| {
+            let [r, g, b, _] = pixels.get_pixel(*x, y).0;
+            u32::from(r) + u32::from(g) + u32::from(b) < 330
+        });
+        let Some(left) = dark.next() else { continue };
+        let right = dark.last().unwrap_or(left);
+        let line = egui::Rect::from_min_max(egui::pos2(left as f32, y as f32), egui::pos2(right as f32 + 1.0, y as f32 + 1.0));
+        match rows.last_mut() {
+            Some(row) if row.bottom() == line.top() => *row = row.union(line),
+            _ => rows.push(line),
+        }
+    }
+    rows
 }
 
 /// Dark pixels in `r`: glyph ink on a white page.
@@ -4664,7 +4677,8 @@ fn text_is_one_click_away_after_adding_text_in_edit() {
         match finish {
             "the button" => h.get_by_label("Done adding text").click(),
             "the keys" => h.key_press_modifiers(Modifiers::COMMAND, Key::Enter),
-            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.5, 0.9)),
+            // On what shows of the page: its foot is below the window.
+            _ => click_at(&mut h, page.min + page.size() * egui::vec2(0.7, 0.35)),
         }
         h.run_steps(3);
         let s = h.state();
@@ -4806,19 +4820,16 @@ fn text_tool_mixed_style_row_grows_in_the_editor_and_saved_pdf() {
     h.drop_at(point);
     h.run_steps(4);
     let replacement = "Small row with more words";
+    let editor = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Text editing line").rect().shrink(1.0);
+    let area = editor(&h);
+    let before = rows_of_ink(&h.render().unwrap(), area);
     h.key_press_modifiers(Modifiers::COMMAND, Key::End);
     h.event(egui::Event::Text(" with more words".into()));
     h.run_steps(4);
-    let galley = h
-        .output()
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == replacement => Some(&t.galley),
-            _ => None,
-        })
-        .expect("the draft is painted");
-    assert_eq!(galley.rows.len(), 1, "mixed source runs grow as one visual row");
+    let area = editor(&h);
+    let rows = rows_of_ink(&h.render().unwrap(), area);
+    assert_eq!(rows.len(), 1, "mixed source runs grow as one visual row: {rows:?}");
+    assert!(rows[0].width() > before[0].width() * 1.5, "what is typed shows: {before:?} -> {rows:?}");
     if let Ok(path) = std::env::var("PDFCRAFT_MIXED_ROW_SHOT") {
         h.render().unwrap().save(path).unwrap();
     }
@@ -7218,32 +7229,26 @@ fn one_editor_contains_mixed_styles_and_visual_rows() {
     // Unchanged text is painted by the page. An edit makes the editor paint its styled layout.
     h.state_mut().views[0].session.line_editor.as_mut().unwrap().text.push('!');
     h.run_steps(3);
-    let galley = h
-        .output()
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with("Heading\n") => Some(&t.galley),
-            _ => None,
-        })
-        .expect("one galley contains the whole region");
-    assert_eq!(galley.rows.len(), 3);
-    assert!(galley.job.sections.iter().any(|s| s.format.color == egui::Color32::BLACK));
-    assert!(galley.job.sections.iter().any(|s| s.format.color == egui::Color32::from_rgb(0, 51, 128)));
-    assert!(galley.job.sections.iter().any(|s| s.format.font_id.size > galley.job.sections.last().unwrap().format.font_id.size));
+    // Inside the frame, whose line is dark as well.
+    let editor = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Text editing line").rect().shrink(1.0);
+    let area = editor(&h);
+    let shot = h.render().unwrap();
+    let rows = rows_of_ink(&shot, area);
+    assert_eq!(rows.len(), 3, "one editor shows the whole region: {rows:?}");
+    let colored = |row: egui::Rect, color: [u8; 3]| {
+        (row.top() as u32..row.bottom() as u32).any(|y| (row.left() as u32..row.right() as u32).any(|x| shot.get_pixel(x, y).0[..3] == color))
+    };
+    assert!(colored(rows[1], [0, 0, 0]) && colored(rows[1], [0, 51, 128]), "a row keeps the colors of its parts");
+    assert!(colored(rows[0], [0, 51, 128]) && !colored(rows[2], [0, 51, 128]), "and each row its own");
+    assert!(rows[0].height() > rows[2].height(), "the heading is larger than the last row: {rows:?}");
     h.state_mut().views[0].session.line_editor.as_mut().unwrap().text.pop();
     let original_text = h.state().views[0].session.line_editor.as_ref().unwrap().text.clone();
     h.state_mut().views[0].session.line_editor.as_mut().unwrap().text.push_str("\nAdditional row\nAnother row");
     h.run_steps(3);
-    let visible = h
-        .output()
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().ends_with("Another row") => Some(t.galley.rect.translate(t.pos.to_vec2())),
-            _ => None,
-        })
-        .unwrap();
+    let area = editor(&h);
+    let rows = rows_of_ink(&h.render().unwrap(), area);
+    assert_eq!(rows.len(), 5, "both new rows show: {rows:?}");
+    let visible = rows.iter().fold(egui::Rect::NOTHING, |all, row| all.union(*row));
     let frame = h
         .output()
         .shapes
@@ -9166,6 +9171,28 @@ fn in_crop_mode_a_right_click_on_another_picture_selects_it() {
     let selection = h.state().views[0].session.image_selection.clone();
     assert!(selection.as_ref().is_some_and(|s| s.index == 1 && s.crop.is_none()), "the other picture is selected: {selection:?}");
     assert!(h.query_by_label("Flip horizontal").is_some(), "its menu opens");
+}
+
+/// Edit shows what can be edited: a picture has an outline before anything is selected, and none in Read.
+#[test]
+fn a_picture_is_outlined_in_edit_before_it_is_selected() {
+    let mut h = picture_pages_of(picture_with_room_around(), false);
+    h.state_mut().views[0].session.image_selection = None;
+    h.run_steps(3);
+    let picture = egui::Rect::from_points(&picture_corners(&h, 0, 0));
+    let outlined = |h: &Harness<'static, PdfCraftApp>| {
+        h.output().shapes.iter().any(|shown| match &shown.shape {
+            egui::Shape::Path(path) if path.closed => {
+                let line = egui::Rect::from_points(&path.points);
+                (line.min - picture.min).length() < 1.5 && (line.max - picture.max).length() < 1.5 && shown.clip_rect.contains_rect(line)
+            }
+            _ => false,
+        })
+    };
+    assert!(outlined(&h), "the picture at {picture:?} has an outline");
+    h.set_option("mode", "read").unwrap();
+    h.run_steps(3);
+    assert!(!outlined(&h), "Read shows the page alone");
 }
 
 /// A drag from a hole in the selected picture (drawn through a clip with a hole in it) moves the

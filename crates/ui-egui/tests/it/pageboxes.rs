@@ -260,7 +260,7 @@ fn set_page_boxes_preview_follows_the_dialog_down_to_its_least_size() {
 /// above the footer.
 #[test]
 fn set_page_boxes_scrolls_its_body_in_a_short_window() {
-    let window = egui::vec2(1920.0, 560.0);
+    let window = egui::vec2(1920.0, 640.0);
     let mut h = open_page_boxes(window, None);
     let (dialog, preview, ok) = preview_rects(&h);
     assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, window).contains_rect(dialog), "the dialog fits the window: {dialog:?}");
@@ -271,7 +271,7 @@ fn set_page_boxes_scrolls_its_body_in_a_short_window() {
     assert!(preview.height() > 0.0 && preview.height() < 120.0, "the body's end cuts the preview short: {preview:?}, OK {ok:?}");
     assert!((preview.bottom() - end).abs() <= 1.0, "the preview is cut at the body's end: {preview:?}, OK {ok:?}");
     // The scroll bar runs down the body's right side; its thumb starts at the body's top.
-    drag_edge(&mut h, egui::pos2(dialog.right() - 14.0, dialog.top() + 220.0), egui::vec2(0.0, 150.0));
+    drag_edge(&mut h, egui::pos2(preview.right() + 3.0, dialog.top() + 220.0), egui::vec2(0.0, 150.0));
     h.run_steps(4);
     let (_, scrolled, _) = preview_rects(&h);
     assert!(scrolled.top() < preview.top() - 20.0, "the body scrolls the preview into view: {preview:?} -> {scrolled:?}");
