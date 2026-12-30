@@ -48,7 +48,7 @@ pub(crate) use image::{
 pub(crate) use layout::editor_font;
 #[cfg(test)]
 use layout::{DARK_EDITOR_FILL, contrast, editor_fill, editor_job, source_face_keys};
-use layout::{color32, editor_galley, look_of, source_look};
+use layout::{color32, draft_letters, editor_galley, look_of, source_look};
 
 /// What an edit box shows text for: a page paragraph, or text added in this session.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1256,6 +1256,7 @@ fn width_frame(
 /// view. Every edit goes into the box's own history.
 struct ParagraphHost<'a> {
     ctx: &'a egui::Context,
+    doc: &'a pdfcraft_engine::Document,
     ed: &'a mut LineEditor,
     faces: &'a BTreeMap<String, FontRef>,
     view: CanvasView,
@@ -1299,8 +1300,9 @@ fn cursor_at(offset: usize) -> egui::text::CCursor {
 impl ParagraphHost<'_> {
     /// The laid-out text, laid out again once an edit has changed it.
     fn galley(&mut self) -> Arc<egui::Galley> {
-        let (ctx, ed, faces, scale, width) = (self.ctx, &*self.ed, self.faces, self.scale, self.width);
-        Arc::clone(self.galley.get_or_insert_with(|| editor_galley(ctx, ed, faces, &ed.text, scale, width)))
+        let (ctx, doc, ed, faces, scale, width) = (self.ctx, self.doc, &*self.ed, self.faces, self.scale, self.width);
+        let lay_out = || editor_galley(ctx, ed, faces, draft_letters(doc, ed).as_ref(), &ed.text, scale, width);
+        Arc::clone(self.galley.get_or_insert_with(lay_out))
     }
 
     /// A point of the laid-out text (screen pixels from its top left) in document units.
@@ -1491,7 +1493,7 @@ fn editor_session(
     // paragraph's reach outside the editor, where the editor sees a click away: it doesn't apply it.
     let fresh = std::mem::replace(&mut ed.focus, false);
     let (output, galley) = {
-        let mut host = ParagraphHost { ctx: &ctx, ed: &mut *ed, faces: &faces, view: body.view, scale, width, origin, galley: None };
+        let mut host = ParagraphHost { ctx: &ctx, doc, ed: &mut *ed, faces: &faces, view: body.view, scale, width, origin, galley: None };
         // Escape cancels and selects the paragraph's box (Acrobat); ⌘Enter and a press on the page
         // background apply.
         let editor = TextEditor::new(tl!("Text editing line").to_string(), &mut host, Bind::bound(&mut selection)).esc_commits(false);
@@ -1586,6 +1588,92 @@ mod tests {
         }
         out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
         out
+    }
+
+    /// An editor on the first paragraph of [`two_paragraphs`], in an app that has it open.
+    fn two_paragraphs_app() -> (crate::PdfCraftApp, LineEditor) {
+        let mut app = crate::PdfCraftApp::for_unit_tests();
+        app.open_bytes(&egui::Context::default(), "two.pdf", None, two_paragraphs()).unwrap();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        let block = doc.text_blocks(0).remove(0);
+        let (_, mut ed) = preview_app();
+        (ed.text, ed.original) = (block.editor_text.clone(), block.editor_text.clone());
+        (ed.look, ed.look0) = (look_of(&block), look_of(&block));
+        ed.source_rect = block.rect.map(|v| v as f32);
+        ed.source = Some((block, doc.text_lines(0)));
+        (app, ed)
+    }
+
+    const MORE: &str = " iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega and then once more alpha beta gamma";
+
+    /// What is typed shows as the save writes it: the same rows, and every letter where the saved page has it.
+    #[test]
+    fn a_draft_is_drawn_where_the_saved_page_has_it() {
+        let (mut app, mut ed) = two_paragraphs_app();
+        ed.text.push_str(MORE);
+        let (id, scale) = (app.views[0].id, 2.0);
+        let letters = draft_letters(app.session.get(id).unwrap(), &ed).expect("edited in place");
+        let ctx = egui::Context::default();
+        let mut galley = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            galley = Some(editor_galley(ui.ctx(), &ed, &BTreeMap::new(), Some(&letters), &ed.text, scale, 100.0));
+        })
+        .textures_delta
+        .clear();
+        let galley = galley.unwrap();
+        assert_eq!(galley.text(), ed.text, "the caret counts the characters typed");
+        assert_eq!(row_ranges(&galley).last().unwrap().end, ed.text.chars().count());
+
+        app.session.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: ed.text.clone(), style: ed.style() }).unwrap();
+        let doc = app.session.get(id).unwrap();
+        let (lines, saved) = (doc.text_lines(0), doc.text_blocks(0).remove(0));
+        assert!(saved.rows.len() > 1, "the text wraps: {}", saved.editor_text);
+        assert_eq!(galley.rows.len(), saved.rows.len());
+        let source = ed.source.as_ref().unwrap().0.rect;
+        let near = |a: f32, b: f64| (f64::from(a) - b * f64::from(scale)).abs() < 0.05;
+        for (placed, row) in galley.rows.iter().zip(&saved.rows) {
+            let line = &lines[row[0]];
+            let shown: String = placed.glyphs.iter().map(|g| g.chr).collect();
+            assert_eq!(shown.trim(), line.text.trim());
+            let mut ink = placed.glyphs.iter().filter(|g| g.chr != ' ');
+            let (first, last) = (ink.next().unwrap(), ink.next_back().unwrap());
+            assert!(near(placed.pos.x + first.pos.x, line.ink[0][0] - source[0]), "{shown:?} starts at {}", placed.pos.x + first.pos.x);
+            assert!(near(placed.pos.x + last.max_x(), line.ink[line.ink.len() - 1][2] - source[0]), "{shown:?} ends at {}", placed.pos.x + last.max_x());
+            assert!(near(placed.pos.y + first.pos.y, source[3] - line.baseline()[1]), "{shown:?} stands at {}", placed.pos.y + first.pos.y);
+        }
+    }
+
+    /// A paragraph that gains a row moves the next one down in the page beneath it. The page as it was stays up until the
+    /// new one is rendered, and comes back when the row goes.
+    #[test]
+    fn the_page_beneath_follows_a_paragraph_that_grows() {
+        let (app, mut ed) = two_paragraphs_app();
+        let doc = app.session.get(app.views[0].id).unwrap();
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput::default());
+        let mut background = TextBackground::default();
+        let settle = |background: &mut TextBackground, ed: &LineEditor| {
+            for _ in 0..200 {
+                background.prepare(&ctx, doc, Some(ed), None, 1.0);
+                if background.ready(0, 0) && !background.pending() {
+                    return background.tag.unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the page beneath was not rendered");
+        };
+        let before = settle(&mut background, &ed);
+        ed.text.push('s');
+        assert_eq!(settle(&mut background, &ed), before, "a letter changes nothing else on the page");
+        let short = ed.text.clone();
+        ed.text.push_str(MORE);
+        background.prepare(&ctx, doc, Some(&ed), None, 1.0);
+        assert!(background.ready(0, 0), "the page as it was stays up");
+        let grown = settle(&mut background, &ed);
+        assert_ne!(grown, before);
+        ed.text = short;
+        assert_ne!(settle(&mut background, &ed), grown);
+        ctx.end_pass().textures_delta.clear();
     }
 
     /// Where an edge's reach above or below its box overlaps the next paragraph's edge, the
@@ -1874,7 +1962,7 @@ mod tests {
         let ctx = egui::Context::default();
         let faces = BTreeMap::new();
         let view = CanvasView::new(Rect::NOTHING, Point::ORIGIN, 1.0);
-        let mut host = ParagraphHost { ctx: &ctx, ed: &mut ed, faces: &faces, view, scale: 1.0, width: 400.0, origin: Pos2::ZERO, galley: None };
+        let mut host = ParagraphHost { ctx: &ctx, doc, ed: &mut ed, faces: &faces, view, scale: 1.0, width: 400.0, origin: Pos2::ZERO, galley: None };
         host.replace(0..8, "", EditKind::Deleted);
         assert_eq!(ed.text, "text");
         assert!(ed.rise.is_empty(), "typing: {:?}", ed.rise);

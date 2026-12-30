@@ -105,7 +105,8 @@ impl Document {
         })?
     }
 
-    /// Measure a draft without changing bytes, dirty state, or undo history.
+    /// What applying a draft will write, without changing bytes, dirty state, or undo history: the rows, the place of
+    /// every letter and the font each is drawn in. Cheap to ask with every key typed, and again for the same draft.
     pub fn text_edit_layout(
         &self,
         page: usize,
@@ -113,10 +114,19 @@ impl Document {
         text: &str,
         style: &pdfcraft_edit::BlockStyle,
     ) -> Result<pdfcraft_edit::text::TextEditLayout, String> {
+        guard(|| self.editor.as_ref().ok_or("the document can't be read")?.draft_layout(page, block, text, style).map_err(|e| e.to_string()))?
+    }
+
+    /// The page beneath the draft `text` of a paragraph: without the paragraph's text, and with what follows the text or
+    /// makes way for it where the saved page will have it. It looks the same until
+    /// [`pdfcraft_edit::text::DraftLetters::beneath`] changes. Read-only, like [`Self::text_edit_preview`].
+    pub fn text_draft_preview(&self, page: usize, block: usize, text: &str) -> Result<TextEditPreview, String> {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-            let cos = crate::full_fonts::completed(&editor.cos, page, &editor.loaded_fonts, &crate::full_fonts::style_fonts(style));
-            pdfcraft_edit::text::text_edit_layout(&cos, page, block, text, style).map_err(|e| e.to_string())
+            let mut cos = crate::full_fonts::completed(&editor.cos, page, &editor.loaded_fonts, &[]).into_owned();
+            pdfcraft_edit::text::show_beneath(&mut cos, page, block, text).map_err(|e| e.to_string())?;
+            let bytes = Arc::new(pdfcraft_cos::write_incremental(&cos, &pdfcraft_cos::SaveOptions::default()).map_err(|e| e.to_string())?);
+            Ok(TextEditPreview { page, bytes, config: self.config.clone() })
         })?
     }
 

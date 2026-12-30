@@ -133,6 +133,7 @@ impl Reading {
         if chars.len() != draft.chars().count() || (changed && (self.covered || !changeable())) {
             return Ok(None);
         }
+        self.prepared.get_or_init(|| self.prepare());
         let Some((text, layout)) = self.set(of.lines, &chars, &BlockStyle::default())? else { return Ok(None) };
         let (dx, dy) = self.par.dir;
         let mut out = DraftLetters { direction: [dx, dy], rows: Vec::new(), pieces: Vec::new(), faces: Vec::new(), pushed: 0.0, no_room: false, beneath: 0 };
@@ -141,6 +142,24 @@ impl Reading {
         out.faces = self.letters.faces();
         let around = (area[0] <= area[2]).then(|| out.user_box(area));
         Ok(Some((out, around)))
+    }
+
+    /// Looks for the letters people type in each font of the paragraph. The first one typed then doesn't wait for an
+    /// installed font to be read, and an editor can have the font ready to draw.
+    fn prepare(&self) {
+        let mut fonts: Vec<crate::text::RunFont> = Vec::new();
+        for font in self.par.shows.iter().filter_map(read::Show::font) {
+            if !fonts.contains(&font) {
+                fonts.push(font);
+            }
+        }
+        let joins = self.par.text.iter().find(|c| read::joins(**c));
+        for font in &fonts {
+            ('a'..='z').chain('A'..='Z').chain('0'..='9').for_each(|c| drop(self.letters.letter(font, c)));
+            if let Some(letter) = joins {
+                self.letters.shaper(font, &letter.to_string());
+            }
+        }
     }
 
     /// Puts the pieces of `text` into `out`, and returns the box around them.

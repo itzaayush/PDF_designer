@@ -7614,11 +7614,13 @@ fn inline_editor_preserves_source_font_and_previews_live_bounds() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run_steps(3);
     assert!(dirty(&h));
-    assert_eq!(h.state().session.get(id).unwrap().text_blocks(0)[0].rect, measured);
+    // But for how numbers are rounded when they are written.
+    let same = |rect: [f64; 4]| rect.iter().zip(measured).all(|(a, b)| (a - b).abs() < 1e-3);
+    assert!(same(h.state().session.get(id).unwrap().text_blocks(0)[0].rect));
     let bytes = h.state().session.save_bytes(id).unwrap();
     let mut reopened = pdfcraft_engine::Session::new();
     let reopened_id = reopened.open("again.pdf", None, bytes, None).unwrap();
-    assert_eq!(reopened.get(reopened_id).unwrap().text_blocks(0)[0].rect, measured);
+    assert!(same(reopened.get(reopened_id).unwrap().text_blocks(0)[0].rect));
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().text_blocks(0)[0], source);

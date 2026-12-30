@@ -83,6 +83,8 @@ pub(super) struct Reading {
     own: Vec<(usize, usize)>,
     /// Something painted between its rows lies over one of them.
     covered: bool,
+    /// The fonts of the letters people type were looked for ([`Reading::draft`]).
+    prepared: std::cell::OnceCell<()>,
 }
 
 /// Writes `draft` as the text of the paragraph. `None`: nothing was changed, and the paragraph has to be edited the
@@ -126,7 +128,8 @@ impl Reading {
         let stands = shown.iter().map(|s| (s.op, Stand::of(s))).collect();
         let notes = marks::notes(doc, &p.dict, par.dir);
         let letters = FontLetters::open(doc, page)?;
-        Ok(Some(Self { page: p, streams, pieces, ops, resources, par, scene, rows, visible, setting, letters, stands, notes, own, covered }))
+        let prepared = std::cell::OnceCell::new();
+        Ok(Some(Self { page: p, streams, pieces, ops, resources, par, scene, rows, visible, setting, letters, stands, notes, own, covered, prepared }))
     }
 
     fn around<'a>(&'a self, of: Source<'a>) -> setting::Around<'a> {
