@@ -27,11 +27,8 @@ pub(super) struct Show {
     pub(super) line: usize,
     pub(super) state: Ts,
     pub(super) tm: Matrix,
-    pub(super) tlm: Matrix,
     /// Points along the baseline per unit of text space.
     pub(super) unit: f64,
-    /// How far it moves the pen, in text space.
-    pub(super) advance: f64,
     pub(super) glyphs: Range<usize>,
     /// The `BDC` whose `/ActualText` says what it reads as.
     pub(super) span: Option<usize>,
@@ -191,7 +188,7 @@ impl Reader<'_> {
             }
         }
         let glyphs = first..self.par.glyphs.len();
-        self.par.shows.push(Show { op, line, state: ts.clone(), tm: s.tm, tlm: s.tlm, unit, advance: x, glyphs, span });
+        self.par.shows.push(Show { op, line, state: ts.clone(), tm: s.tm, unit, glyphs, span });
         Some(texts)
     }
 

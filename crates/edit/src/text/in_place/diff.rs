@@ -5,7 +5,8 @@ use super::super::blocks::kept_words;
 /// For each character of `new`, the character of `old` it is; `None` for one that was typed.
 /// Words are matched first, so words left alone between two changes stay themselves; within a
 /// changed stretch, what it starts and ends with stays. `wraps` says of a character of `old` that
-/// it is a line break where the text only wrapped: a space in its place is no change.
+/// it is a line break where the text only wrapped: a space in its place is no change, and where
+/// rows were typed next to it, it is one of the breaks typed.
 pub(super) fn kept(old: &[char], new: &[char], wraps: impl Fn(usize) -> bool) -> Vec<Option<usize>> {
     let mut of = vec![None; new.len()];
     let (old_words, new_words) = (words(old), words(new));
@@ -35,6 +36,28 @@ pub(super) fn kept(old: &[char], new: &[char], wraps: impl Fn(usize) -> bool) ->
         (0..word.len()).for_each(|i| set(word.start + i, there.start + i));
         (o, n) = (word.end, there.end);
     }
+    // A wrap with a typed row next to it: up to the next break, typed as well, there is only typed text.
+    let row_typed = |steps: &mut dyn Iterator<Item = usize>| {
+        let mut text = false;
+        for i in steps {
+            match (new.get(i), of.get(i).copied().flatten()) {
+                (Some('\n'), from) => return text && from.is_none(),
+                (Some(c), from) if !c.is_whitespace() => match from {
+                    Some(_) => return false,
+                    None => text = true,
+                },
+                _ => {}
+            }
+        }
+        false
+    };
+    let wrap = |i: &usize| new.get(*i) == Some(&'\n') && of.get(*i).copied().flatten().is_some_and(&wraps);
+    let typed: Vec<usize> = (0..new.len()).filter(wrap).filter(|i| row_typed(&mut (i + 1..new.len())) || row_typed(&mut (0..*i).rev())).collect();
+    for i in typed {
+        if let Some(slot) = of.get_mut(i) {
+            *slot = None;
+        }
+    }
     let mut at = vec![None; old.len()];
     for (i, from) in of.iter().enumerate() {
         if let Some(slot) = from.and_then(|from| at.get_mut(from)) {
@@ -56,14 +79,13 @@ pub(super) fn kept(old: &[char], new: &[char], wraps: impl Fn(usize) -> bool) ->
     of
 }
 
-/// The words of `text`, and each white space between them, as ranges.
+/// The words and line breaks of `text`, as ranges.
 fn words(text: &[char]) -> Vec<std::ops::Range<usize>> {
     let mut out: Vec<std::ops::Range<usize>> = Vec::new();
-    for (i, c) in text.iter().enumerate() {
-        let continues = !c.is_whitespace() && i.checked_sub(1).and_then(|b| text.get(b)).is_some_and(|b| !b.is_whitespace());
-        match out.last_mut() {
-            Some(last) if continues => last.end = i + 1,
-            _ => out.push(i..i + 1),
+    for (i, c) in text.iter().enumerate().filter(|(_, c)| !c.is_whitespace() || **c == '\n') {
+        match out.last_mut().filter(|last| last.end == i && *c != '\n' && text.get(last.start) != Some(&'\n')) {
+            Some(last) => last.end = i + 1,
+            None => out.push(i..i + 1),
         }
     }
     out
@@ -111,5 +133,19 @@ mod tests {
         // Joined on purpose.
         assert_eq!(typed("one\ntwo", "onetwo"), "one[t]wo".replace("[t]", "t"));
         assert_eq!(typed("one\ntwo", "one\nand two"), "one\n[a][n][d][ ]two");
+        // Both words beside it changed.
+        assert_eq!(typed("one two\nthree four", "one ten\nsix four"), "one t[e][n]\n[s][i][x] four");
+        // Of words alike, the ones in the same row.
+        assert_eq!(typed("Alpha first row.\nAlpha next row.", "One.\nAlpha next row."), "[O][n][e].\nAlpha next row.");
+    }
+
+    #[test]
+    fn rows_typed_beside_a_wrap_leave_no_wrap_there() {
+        assert_eq!(typed("one\ntwo", "one\nand\nmore\ntwo"), "one[\n][a][n][d][\n][m][o][r][e][\n]two");
+        assert_eq!(typed("a long row\nand end.", "a row\nTwo\nThree"), "a row[\n][T][w][o][\n][T][h][r][e][e]");
+        // A row split further on is none, an empty row only splits the text there, and taking a row away leaves a wrap.
+        assert_eq!(typed("one\ntwo three", "one\ntwo\nthree"), "one\ntwo[\n]three");
+        assert_eq!(typed("one\ntwo", "one\n\ntwo"), "one\n[\n]two");
+        assert_eq!(typed("one\ntwo\nthree", "one\nthree"), "one\nthree");
     }
 }

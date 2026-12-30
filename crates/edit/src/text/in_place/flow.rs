@@ -171,6 +171,8 @@ impl Flow<'_> {
         let mut out = Layout { places: vec![None; self.items.len()], rows: Vec::new() };
         // The next item, the source row it would be in and whether it continues the row above.
         let (mut i, mut old, mut wrapped) = (0, Some(0), false);
+        // The break before it is one the source has, typed or not.
+        let mut there = false;
         // The source row the row above ended as.
         let mut above: Option<usize> = None;
         while i < self.items.len() {
@@ -180,7 +182,7 @@ impl Flow<'_> {
                 _ if out.rows.is_empty() => 0.0,
                 // The step the page has between these two rows.
                 (Some(r), Some(a)) if r == a + 1 && wrapped => self.across(a) - self.across(r),
-                (Some(r), _) if r > 0 && !wrapped && self.hard(r) => self.across(r - 1) - self.across(r),
+                (Some(r), _) if r > 0 && !wrapped && (self.hard(r) || there) => self.across(r - 1) - self.across(r),
                 _ if wrapped => self.setting.lead,
                 _ => self.setting.lead + self.setting.apart,
             };
@@ -191,17 +193,15 @@ impl Flow<'_> {
                 && !self.pulls(r, next)
             {
                 self.follow(r, out.rows.len(), across, (wrapped, fresh), &mut out);
-                (i, old, above) = (next, Some(r + 1), Some(r));
-                wrapped = !self.hard(r + 1);
-                if matches!(self.items.get(i), Some(Item::Hard { .. })) {
-                    i += 1;
-                }
+                there = matches!(self.items.get(next), Some(Item::Hard { .. }));
+                (i, old, above, wrapped) = (next + usize::from(there), Some(r + 1), Some(r), !there);
                 continue;
             }
             let (to, end, same) = self.end(i, old, wrapped);
             self.lay(i..to, &end, old, (wrapped, fresh), across, &mut out);
             above = old.filter(|_| same);
             i = to;
+            there = matches!(self.items.get(to), Some(Item::Hard { row: Some(_) }));
             (old, wrapped) = match end {
                 End::Wrap => (above.map(|r| r + 1), true),
                 End::Text => (None, false),
@@ -322,7 +322,6 @@ impl Flow<'_> {
     fn centre(&self, old: Option<usize>) -> f64 {
         old.and_then(|r| self.par.rows.get(r)).or(self.par.rows.first()).map_or(0.0, |r| (r.start + r.end) / 2.0)
     }
-
 
     /// Where the row that starts at item `i` ends, how, and whether that is where the source row it is ended.
     fn end(&self, i: usize, old: Option<usize>, wrapped: bool) -> (usize, End, bool) {

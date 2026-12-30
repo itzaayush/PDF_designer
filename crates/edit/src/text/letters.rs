@@ -81,13 +81,22 @@ impl Bytes {
     }
 }
 
+/// A font of the page, read when text in it is first asked about.
+struct PageFont {
+    name: String,
+    /// [`embedding::face_key`] of its `/BaseFont`.
+    face: String,
+    font: Object,
+    metrics: std::cell::OnceCell<Option<Metrics>>,
+}
+
 /// The document's fonts, asked letter by letter. A question asked again costs nothing.
 pub(crate) struct FontLetters {
     doc: Document,
     page: usize,
     /// The page's fonts by resource name.
     fonts: Dict,
-    metrics: Vec<(String, Metrics)>,
+    page_fonts: Vec<PageFont>,
     /// What each font does for each letter, by the resource of the text and the letter.
     known: RefCell<HashMap<(String, char), Option<Letter>>>,
     /// The programs letters came from, as [`Place::Program`] numbers them.
@@ -102,7 +111,7 @@ pub(crate) struct FontLetters {
     subsets: RefCell<HashMap<String, Arc<Vec<(ObjRef, Metrics)>>>>,
 }
 
-/// The fonts of a page read for one paragraph at most, and the pages whose fonts are looked at.
+/// The fonts of a page looked at for other subsets of a paragraph's font, and the pages whose fonts are looked at.
 const MAX_PAGE_FONTS: usize = 256;
 const MAX_PAGES: usize = 400;
 /// Other subsets of one font read at most.
@@ -113,20 +122,21 @@ fn fonts_of(doc: &Document, page: &pdfcraft_model::Page) -> Dict {
     page.dict.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| doc.dict(r.get(b"Font")?)).unwrap_or_default()
 }
 
-
 impl FontLetters {
     pub(crate) fn open(doc: &Document, page: usize) -> Result<Self, EditError> {
         let fonts = fonts_of(doc, &page_dict(doc, page)?);
-        let metrics = fonts
+        let page_fonts = fonts
             .iter()
-            .take(MAX_PAGE_FONTS)
-            .filter_map(|(name, font)| Some((String::from_utf8_lossy(name).into_owned(), Metrics::from_dict(doc, &doc.dict(font)?))))
+            .filter_map(|(name, font)| {
+                let face = embedding::face_key(&pdfcraft_fonts::pdf::base_font_name(doc, &doc.dict(font)?));
+                Some(PageFont { name: String::from_utf8_lossy(name).into_owned(), face, font: font.clone(), metrics: std::cell::OnceCell::new() })
+            })
             .collect();
         Ok(Self {
             doc: doc.clone(),
             page,
             fonts,
-            metrics,
+            page_fonts,
             known: RefCell::default(),
             programs: RefCell::default(),
             in_file: RefCell::default(),
@@ -136,10 +146,6 @@ impl FontLetters {
         })
     }
 
-    /// The metrics of the page's font `resource`.
-    pub(crate) fn metrics(&self, resource: &str) -> Option<&Metrics> {
-        self.metrics.iter().find(|(name, _)| name == resource).map(|(_, m)| m)
-    }
 
     /// How a letter typed into text in `font` is drawn, and in which font when not its own.
     pub(crate) fn look(&self, font: &RunFont, ch: char) -> (FontMatch, Option<String>) {
@@ -192,7 +198,6 @@ impl FontLetters {
         Some(Letter { matches: FontMatch::Substitute, face: Some(face.family.to_owned()), advance: outline.width, place: Place::Outlines })
     }
 
-
     /// Refuses a letter that saving left out of a font the person loaded: that font has to be there again, no other
     /// takes its place unasked.
     pub(crate) fn check_reduced(&self, font: &RunFont, ch: char) -> Result<(), EditError> {
@@ -223,11 +228,11 @@ impl FontLetters {
     /// The page's fonts that are the text's own: the one it is in, then other subsets of it.
     fn own<'a>(&'a self, font: &'a RunFont) -> impl Iterator<Item = (&'a str, &'a Metrics)> {
         let face = embedding::face_key(&font.base_font);
-        let same = move |m: &Metrics| !face.is_empty() && embedding::face_key(&m.base_font) == face;
-        let first = self.metrics.iter().filter(|(name, _)| *name == font.resource);
-        let rest = self.metrics.iter().filter(move |(name, m)| *name != font.resource && same(m));
+        let first = self.page_fonts.iter().filter(|f| f.name == font.resource);
+        let rest = self.page_fonts.iter().take(MAX_PAGE_FONTS).filter(move |f| f.name != font.resource && !face.is_empty() && f.face == face);
+        let read = |f: &'a PageFont| f.metrics.get_or_init(|| Some(Metrics::from_dict(&self.doc, &self.doc.dict(&f.font)?))).as_ref().map(|m| (f.name.as_str(), m));
         // What only stands in for the font is never taken for it.
-        first.chain(rest).filter(|(_, m)| m.stands_in_for.is_none()).map(|(name, m)| (name.as_str(), m))
+        first.chain(rest).filter_map(read).filter(|(_, m)| m.stands_in_for.is_none())
     }
 
     /// The fonts of the other pages, nearest page first: resource name, object and `/BaseFont`.

@@ -93,7 +93,7 @@ pub(super) fn edit(
     let layout = flow::set(&par, &text.items, &setting);
 
     let mut fonts = resources.get(b"Font").and_then(|f| doc.dict(f)).unwrap_or_default();
-    let Some(mut changes) = Drawing { par: &par, ops: &ops, resources: &resources, setting: &setting }.changes(doc, &letters, &mut fonts, &text.items, &layout)? else {
+    let Some(mut changes) = Drawing { par: &par, ops: &ops, resources: &resources }.changes(doc, &letters, &mut fonts, &text.items, &layout)? else {
         return Ok(None);
     };
     let shown = interpret(doc, &ops, &resources, &mut HashMap::new(), &mut Carry::new(), None, None)?;
@@ -178,6 +178,13 @@ impl Builder<'_> {
                 *slot = Some(c);
             }
         }
+        // A break between two rows whose text is gone but for a few letters was typed, like the text around it.
+        let stays: std::collections::HashSet<usize> = from.iter().flatten().copied().collect();
+        let keeps = |row: usize| {
+            let letters = || par.clusters.iter().filter(|c| c.row == row && !c.blank);
+            letters().filter(|c| stays.contains(&c.text.start)).count() * 3 >= letters().count()
+        };
+        let wrapped = |p: usize| wraps(p) && (keeps(row_at(p)) || keeps(row_at(p).saturating_sub(1)));
         let spaces = Spaces::of(par, self.setting.align == Align::Justify);
         let mut out = Draft { items: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new() };
         let mut i = 0;
@@ -185,7 +192,7 @@ impl Builder<'_> {
             let source = from.get(i).copied().flatten();
             if let Some(p) = source.filter(|p| par.text.get(*p) == Some(&'\n')) {
                 let row = row_at(p);
-                out.items.push(if wraps(p) { self.wrap(row, &spaces) } else { Item::Hard { row: Some(row) } });
+                out.items.push(if wrapped(p) { self.wrap(row, &spaces) } else { Item::Hard { row: Some(row) } });
                 i += 1;
                 continue;
             }
@@ -392,7 +399,6 @@ struct Drawing<'a> {
     par: &'a Paragraph,
     ops: &'a [Op],
     resources: &'a Dict,
-    setting: &'a Setting,
 }
 
 impl Drawing<'_> {

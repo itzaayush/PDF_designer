@@ -252,7 +252,6 @@ impl Around<'_> {
         self.rows.iter().filter(move |r| r.block != self.block && self.par.rows.iter().any(|own| near(own.across, r)))
     }
 
-
     /// Whether `b` stands at the height of the paragraph.
     fn crosses(&self, b: &Box4) -> bool {
         let covers = |r: &super::read::Row| b[1] < r.across + r.size * 0.6 && b[3] > r.across;

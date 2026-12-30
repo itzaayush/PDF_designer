@@ -398,15 +398,15 @@ mod tests {
     #[test]
     fn text_that_moves_keeps_its_operator_and_text_after_it_its_place() {
         // An absolute place is changed itself.
-        assert_eq!(apply("BT 1 0 0 1 72 700 Tm (ab) Tj ET", |at, c| drop(c.moved.insert(at[0], (0.0, -14.0)))), "BT 1 0 0 1 72 686 Tm (ab) Tj ET");
+        assert_eq!(apply("BT 1 0 0 1 72 700 Tm (ab) Tj ET", |at, c| c.moved.extend([(at[0], (0.0, -14.0))])), "BT 1 0 0 1 72 686 Tm (ab) Tj ET");
         // A relative one too, and the next goes back.
         assert_eq!(
-            apply("BT 72 700 Td (ab) Tj 0 -20 Td (cd) Tj 0 -20 Td (ef) Tj ET", |at, c| drop(c.moved.insert(at[1], (3.0, -14.0)))),
+            apply("BT 72 700 Td (ab) Tj 0 -20 Td (cd) Tj 0 -20 Td (ef) Tj ET", |at, c| c.moved.extend([(at[1], (3.0, -14.0))])),
             "BT 72 700 Td (ab) Tj 3 -34 Td (cd) Tj -3 -6 Td (ef) Tj ET"
         );
         // Text on the same line, placed by the pen, is moved on its own.
         assert_eq!(
-            apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj ET", |at, c| drop(c.moved.insert(at[1], (0.0, -14.0)))),
+            apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj ET", |at, c| c.moved.extend([(at[1], (0.0, -14.0))])),
             "BT 72 700 Td (ab) Tj 20 -14 Td (cd) Tj -20 14 Td [-4000] TJ (ef) Tj ET"
         );
     }

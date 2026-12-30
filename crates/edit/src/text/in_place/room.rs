@@ -13,7 +13,6 @@ use super::scene::{Box4, NOTHING, join, meet};
 use super::setting::Around;
 use super::write::{Changes, Move, number};
 
-
 /// What moves, and by how much.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shift {
@@ -64,7 +63,6 @@ pub(super) struct Room<'a> {
     pub(super) notes: &'a [Note],
     /// Shapes that belong to the paragraph's own text: its underlines and highlights.
     pub(super) own: &'a HashSet<usize>,
-
     pub(super) lead: f64,
     /// The edge the paragraph's rows wrap at.
     pub(super) right: f64,

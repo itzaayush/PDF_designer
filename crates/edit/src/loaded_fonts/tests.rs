@@ -1,8 +1,15 @@
 use super::*;
 use std::sync::Arc;
 
+/// Inter under a name of its own, Enter: Inter itself comes with the app, which completes it.
 fn face() -> Vec<u8> {
     let mut bytes = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf").to_vec();
+    let name: Vec<u8> = "Inter".encode_utf16().flat_map(u16::to_be_bytes).collect();
+    for at in 0..bytes.len() - name.len() {
+        if bytes[at..].starts_with(&name) {
+            bytes[at + 1] = b'E';
+        }
+    }
     bytes.resize(MIN_PROGRAM + 1, 7);
     bytes
 }
@@ -66,7 +73,7 @@ fn a_reduced_font_is_completed_by_its_own_file_only() {
         crate::replace_line(&mut copy, 0, 0, "bQ").map(|_| ()),
     ] {
         let message = edited.unwrap_err().to_string();
-        assert!(message.contains("\"Q\"") && message.contains("Install Inter-Regular"), "{message}");
+        assert!(message.contains("\"Q\"") && message.contains("Install Enter-Regular"), "{message}");
     }
     let mut other = face();
     other.push(0);
@@ -208,7 +215,7 @@ fn a_font_is_reduced_until_its_own_page_is_completed() {
     assert_eq!(restore(&mut doc, 0, |_| Some(Arc::new(face()))).unwrap(), 1);
     let check = |r: ObjRef| check_shown(&doc, doc.get(r).as_dict().unwrap(), "Q");
     assert!(check(font).is_ok());
-    assert!(check(top).unwrap_err().to_string().contains("Install Inter-Regular"));
+    assert!(check(top).unwrap_err().to_string().contains("Install Enter-Regular"));
 }
 
 #[test]
@@ -225,7 +232,7 @@ fn text_that_needs_shaping_names_the_missing_font() {
     trim(&mut doc, false).unwrap();
     let mut without = doc.clone();
     let message = crate::add_content(&mut without, 0, &item("A\u{301}")).unwrap_err().to_string();
-    assert!(message.contains("Install Inter-Regular"), "{message}");
+    assert!(message.contains("Install Enter-Regular"), "{message}");
     restore(&mut doc, 0, |_| Some(Arc::new(face()))).unwrap();
     crate::add_content(&mut doc, 0, &item("A\u{301}")).unwrap();
 }
