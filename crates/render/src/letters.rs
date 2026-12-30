@@ -88,11 +88,15 @@ mod tests {
         Letters { font: pdfcraft_fonts::INTER_REGULAR, text, size: 20.0, start, width: 30.0, stretch: 1.0, color: [0, 0, 0] }
     }
 
-    /// Where the ink of a 60 by 30 picture is, in pixels from the left, and how much there is.
+    /// Where the middle of the upright stroke in a 60 by 30 picture is, in pixels from the left, and how much ink there
+    /// is. How much of a pixel the stroke covers says where in the pixel its side is.
     fn ink(picture: &[u8]) -> (f64, f64) {
         let alpha = |at: usize| f64::from(picture[at * 4 + 3]) / 255.0;
-        let all: f64 = (0..60 * 30).map(alpha).sum();
-        ((0..60 * 30).map(|at| alpha(at) * (at % 60) as f64).sum::<f64>() / all, all)
+        let covered: Vec<usize> = (0..60).filter(|x| alpha(15 * 60 + x) > 0.0).collect();
+        let (first, last) = (covered[0], covered[covered.len() - 1]);
+        let left = (first + 1) as f64 - alpha(15 * 60 + first);
+        let right = last as f64 + alpha(15 * 60 + last);
+        ((left + right) / 2.0, (0..60 * 30).map(alpha).sum())
     }
 
     /// A letter stands at the place it is given to a fraction of a pixel, which is what keeps typed text evenly spaced.
