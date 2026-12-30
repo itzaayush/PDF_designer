@@ -230,6 +230,12 @@ enum Follow {
     Widget(usize, pdfcraft_cos::ObjRef),
 }
 
+/// Whether the edit between `before` and `after` made the first change a signature doesn't allow.
+fn breaks_a_signature(before: &[pdfcraft_engine::SignatureInfo], after: &[pdfcraft_engine::SignatureInfo]) -> bool {
+    let broken = |s: &pdfcraft_engine::SignatureInfo| matches!(s.modification, pdfcraft_engine::sign::Modification::Disallowed(_));
+    after.iter().any(|now| broken(now) && before.iter().any(|then| then.field == now.field && !broken(then)))
+}
+
 impl PdfCraftApp {
     /// Apply an edit to the active document. Returns `true` on success; failures are shown.
     pub fn apply_edit(&mut self, ctx: &egui::Context, edit: Edit) -> bool {
@@ -319,6 +325,7 @@ impl PdfCraftApp {
                     .filter(|_| doc.info.pages.len() == page_count_before && doc.xfa.is_some() == had_xfa && doc.xfa.is_none() && is_form_edit(&edit))
                     .map(|before| form_edit_pages(before, &doc.form));
                 let one_page = comment_page(&edit).or_else(|| content_page(&edit));
+                let breaks_signature = signatures_before.as_ref().is_some_and(|before| breaks_a_signature(before, &doc.signatures));
                 if signatures_before.is_some_and(|before| crate::canvas::signature_states_changed(&before, &doc.signatures)) {
                     signatures_changed_after_edit(ctx, view, &edit, info, &annots_before, form_edit.map(|(_, u)| u), one_page);
                 } else if let Some(page) = one_page {
@@ -372,6 +379,9 @@ impl PdfCraftApp {
                 // (the Apply redactions dialog then says it after its count): said, not silent.
                 // Before the scripts' output, so an alert they raise still shows.
                 self.notify_first_edit_notice(id);
+                if breaks_signature {
+                    self.notify(tl!("This change breaks the signature in this PDF. To keep the signed file as it is, use Save as."));
+                }
                 if self.session.get(id).map(|d| d.redaction_lineage()) != redactions_before {
                     self.count_applied_redactions(i);
                 }
@@ -2360,6 +2370,26 @@ mod revert_draft_tests {
 
     fn value_of(app: &PdfCraftApp, name: &str) -> Vec<String> {
         app.session.get(app.views[0].id).unwrap().form.iter().find(|f| f.name == name).unwrap().value.clone()
+    }
+
+    /// A change the signature of a document doesn't cover says so, once; a comment, which it covers, says nothing.
+    #[test]
+    fn breaking_a_signature_is_said_once() {
+        let ctx = egui::Context::default();
+        let mut app = PdfCraftApp::for_unit_tests();
+        app.open_bytes(&ctx, "signed.pdf", None, include_bytes!("../../sign/tests/data/openssl-signed.pdf").to_vec()).unwrap();
+        posted(&mut app);
+        let shape = pdfcraft_engine::Shape::Rectangle { rect: [10.0, 10.0, 50.0, 50.0] };
+        let style = pdfcraft_engine::Style::default_for(&shape);
+        let comment = pdfcraft_engine::NewAnnotation { page: 0, shape, style, contents: String::new(), author: String::new() };
+        assert!(app.apply_edit(&ctx, Edit::AddAnnotation(comment)));
+        assert_eq!(posted(&mut app), "", "a comment leaves the signature whole");
+
+        let turn = || Edit::RotatePages { pages: vec![0], degrees: 90 };
+        assert!(app.apply_edit(&ctx, turn()));
+        assert!(posted(&mut app).contains("breaks the signature"));
+        assert!(app.apply_edit(&ctx, turn()));
+        assert_eq!(posted(&mut app), "", "it is broken already");
     }
 
     /// The typing of "name" committed as its page scrolled away, and the edit the same pass queued.

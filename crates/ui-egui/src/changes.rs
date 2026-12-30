@@ -269,7 +269,7 @@ mod tests {
     use pdfcraft_engine::Edit;
 
     fn turn(app: &mut PdfCraftApp, ctx: &egui::Context, degrees: i32) {
-        app.apply_edit(ctx, Edit::RotatePages { pages: vec![0], degrees });
+        app.apply_edit(ctx, Edit::RotatePages { pages: vec![0], degrees: degrees.into() });
         app.changes.watch(&app.session, &app.views);
     }
 
