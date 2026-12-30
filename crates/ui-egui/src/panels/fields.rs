@@ -10,6 +10,7 @@ use craft::ui::contract::{Bind, CollectionEvent, LeadSource, Props as _, SelectM
 use craft::ui::display::Text;
 use craft::ui::list::{List, ListRow, RowEvent, TrailingFace, TrailingPart};
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Env;
 use pdfcraft_render::{DocInfo, Field, FieldKind};
 
 use super::right::PanelResult;
@@ -166,8 +167,14 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> PanelResult {
     let painter = ui.painter().clone();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let (row_width, arrows) = (ui.available_width(), 2.0 * (ui.spacing().interact_size.y + ui.spacing().item_spacing.x));
+    // The list drops a value that leaves the name less than three controls' heights; the icon and the edges take
+    // nearly two more.
+    let name = Env::of(ui).tokens.size.control.md * 4.75;
     // Only a placed field's row gets the arrows.
-    let room = |arrowed: bool| (row_width - if arrowed { arrows } else { 0.0 }) * 0.5;
+    let room = |arrowed: bool| {
+        let rest = row_width - if arrowed { arrows } else { 0.0 };
+        (rest * 0.5).min(rest - name).max(0.0)
+    };
     let width = |text: &str| painter.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
     let out = List::<FieldRow>::new(tl!("Fields").to_string()).select(mode).selection(Bind::given(shown)).natural_height(true).show_items(
         ui,
@@ -451,7 +458,8 @@ mod value_preview_tests {
     /// `scale`. The row's value is painted text, not an accessible node of its own.
     fn painted_row(value: &str, scale: &str, prepare: bool) -> Vec<String> {
         let (bytes, scale) = (form_pdf(value), scale.to_string());
-        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        // While preparing, the document keeps its room beside two panels, also at the largest interface size.
+        let mut h = Harness::builder().with_size(egui::vec2(2000.0, 1200.0)).build_eframe(move |cc| {
             PdfCraftApp::install_runtime(&cc.egui_ctx);
             let mut app = PdfCraftApp::for_unit_tests();
             app.set_option(&cc.egui_ctx, "language", "en").unwrap();
