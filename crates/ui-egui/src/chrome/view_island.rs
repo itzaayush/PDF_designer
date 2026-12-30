@@ -187,7 +187,9 @@ fn zoom_box(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect) {
     let rect = if ui.data(|data| data.get_temp(typing)).unwrap_or(false) { rect } else { resting };
     let bare = |env: &mut Overrides| drop(env.values.set(NumberLook::Plain));
     let field = with_env(ui, bare, |ui| ZoomField::new("Zoom", view.canvas_view(), size).scale(ZoomScale::Points).show_at(ui, rect));
-    ui.data_mut(|data| data.insert_temp(typing, focus::is_focused(ui.ctx(), field.response.id)));
+    // Asked before the data is locked: the question reads the context too.
+    let focused = focus::is_focused(ui.ctx(), field.response.id);
+    ui.data_mut(|data| data.insert_temp(typing, focused));
     if let Some(edited) = field.view.committed() {
         view.apply_canvas_view(edited);
     }
