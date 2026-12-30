@@ -59,9 +59,7 @@ pub(super) fn data_hue(g: &ToolGroup) -> DataColor {
 pub(super) fn caption_row(ui: &mut egui::Ui, text: &str) {
     let label = text.to_owned();
     let list = List::<usize>::new(label.clone()).sizing(Sizing::Content).natural_height(true);
-    list.selection(Bind::given(Selection::default())).show_items(ui, &Rows(1), &mut |_, _| {
-        ListRow::new(label.clone()).heading().ink(RowInk::Dimmed)
-    });
+    list.selection(Bind::given(Selection::default())).show_items(ui, &Rows(1), &mut |_, _| ListRow::new(label.clone()).heading().ink(RowInk::Dimmed));
 }
 
 pub fn left_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {

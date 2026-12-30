@@ -57,9 +57,6 @@ pub use blocks::{
 };
 use blocks::{kept_words, leans_right, paragraph_separator, row_break};
 pub use editor::{TextEditLayout, TextEditorFont, register_text_font, show_beneath, text_edit_layout, text_editor_fonts};
-pub use in_place::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
-#[cfg(test)]
-pub(crate) use in_place::drawn;
 use editor::{builtin_thai_choice, layout_draft};
 use fallback::{
     MAX_TYPE3_GLYPHS, Type3Glyph, encode_typed, fallback_face, needs_type3, no_fallback_font, no_glyph_for, same_base_font, same_font,
@@ -72,9 +69,12 @@ pub(crate) use fallback::{SOURCE_SPACE_CALLS, take_source_character_measurements
 use fallback::{add_type3_font, is_type3_fallback};
 pub(crate) use fallback::{glyph_path, type3_font_dict, unique_font_name};
 #[cfg(test)]
+pub(crate) use in_place::drawn;
+pub use in_place::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
+#[cfg(test)]
 pub(crate) use interp::METRICS_BUILT;
-pub(crate) use letters::{FontLetters, RunFont};
 use interp::{Origin, Paint, union};
+pub(crate) use letters::{FontLetters, RunFont};
 #[cfg(test)]
 pub(crate) use lines::dropped_advances_within;
 pub(crate) use lines::{

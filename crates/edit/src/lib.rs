@@ -56,8 +56,8 @@ pub use objects::{
 
 mod flatten;
 pub mod font_check;
-pub use font_check::{FontCheck, FontChecker, FontMatch, font_check, line_font_check};
 pub use flatten::{flatten, flatten_fill_sign, is_reply};
+pub use font_check::{FontCheck, FontChecker, FontMatch, font_check, line_font_check};
 mod image_opacity;
 pub mod images;
 pub use image_opacity::image_opacities;

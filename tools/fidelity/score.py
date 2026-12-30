@@ -37,6 +37,32 @@ def family(name):
     return re.sub(r"[-, ]?(PS)?(MT)?$", "", re.split(r"[-,]", name)[0]).replace(" ", "").lower()
 
 
+def visible(o):
+    """The box of a page object that its clips leave to be seen."""
+    left, bottom, right, top = o.get_bounds()
+    clip = raw.FPDFPageObj_GetClipPath(o.raw)
+    x, y = ctypes.c_float(), ctypes.c_float()
+    for path in range(max(raw.FPDFClipPath_CountPaths(clip), 0) if clip else 0):
+        points = []
+        for segment in range(raw.FPDFClipPath_CountPathSegments(clip, path)):
+            if raw.FPDFPathSegment_GetPoint(raw.FPDFClipPath_GetPathSegment(clip, path, segment), x, y):
+                points.append((x.value, y.value))
+        if points:
+            left, right = max(left, min(p[0] for p in points)), min(right, max(p[0] for p in points))
+            bottom, top = max(bottom, min(p[1] for p in points)), min(top, max(p[1] for p in points))
+    return left, bottom, right, top
+
+
+def is_white(o):
+    """Whether a page object is a path filled with white, without an outline."""
+    if o.type != raw.FPDF_PAGEOBJ_PATH:
+        return False
+    mode, stroke, colour = ctypes.c_int(), ctypes.c_int(), [ctypes.c_uint() for _ in range(4)]
+    raw.FPDFPath_GetDrawMode(o.raw, mode, stroke)
+    raw.FPDFPageObj_GetFillColor(o.raw, *colour)
+    return bool(mode.value) and not stroke.value and all(c.value >= 254 for c in colour[:3])
+
+
 class Page:
     """One page as PDFium reads and draws it; y grows downwards, in points."""
 
@@ -46,6 +72,8 @@ class Page:
         self.width, self.height = self.page.get_size()
         self.text = self.page.get_textpage()
         self._pixels = None
+        self._chars = None
+        self._crowded = None
 
     def close(self):
         self.text.close()
@@ -59,17 +87,28 @@ class Page:
         return self._pixels
 
     def shapes(self):
-        """Lines, boxes and pictures, by kind and place."""
+        """Lines, boxes and pictures, by kind and place: what shows of them. White paper painted white doesn't."""
         kinds = (raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_SHADING)
-        places = [(o.type, o.get_bounds()) for o in self.page.get_objects(filter=kinds, max_depth=1)]
-        return [(kind, left, self.height - top, right, self.height - bottom) for kind, (left, bottom, right, top) in places]
+        places = [(o.type, visible(o)) for o in self.page.get_objects(filter=kinds, max_depth=1) if not is_white(o)]
+        return [(kind, box[0], self.height - box[3], box[2], self.height - box[1]) for kind, box in places if box[0] <= box[2] and box[1] <= box[3]]
+
+    def crowded(self):
+        if self._crowded is None:
+            self._crowded = crowded(self.chars())
+        return self._crowded
 
     def chars(self):
+        if self._chars is None:
+            self._chars = self._read()
+        return self._chars
+
+    def _read(self):
         out = []
         box, x, y = raw.FS_RECTF(), ctypes.c_double(), ctypes.c_double()
         buffer, flags = ctypes.create_string_buffer(256), ctypes.c_int()
         for i in range(raw.FPDFText_CountChars(self.text)):
-            text = chr(raw.FPDFText_GetUnicode(self.text, i))
+            # PDFium reads the hyphen a row ends in as a mark of its own.
+            text = chr(raw.FPDFText_GetUnicode(self.text, i)).replace("\x02", "-")
             if text in SPACES or raw.FPDFText_IsGenerated(self.text, i) == 1:
                 continue
             raw.FPDFText_GetLooseCharBox(self.text, i, box)
@@ -92,6 +131,9 @@ def blank(page, char):
     pixels = page.pixels()
     left, right = int(char.left * SCALE), int(char.right * SCALE) + 2
     top, bottom = int(char.top * SCALE), int(char.bottom * SCALE) + 2
+    if char.text.isalnum():
+        # Every letter has ink just above its baseline, where the rows around it have none.
+        top, bottom = int((char.y - 0.4 * (char.bottom - char.top)) * SCALE), int(char.y * SCALE) + 1
     area = pixels[max(top, 0) : bottom, max(left, 0) : right]
     return area.size == 0 or int(area.max()) - int(area.min()) < 20
 
@@ -171,11 +213,19 @@ def crowded(chars):
     chars = [c for c in chars if not unicodedata.category(c.text).startswith("M")]
     if not chars:
         return 0
-    left, right, x, y, tall = np.array([(c.left, c.right, c.x, c.y, c.bottom - c.top) for c in chars]).T
-    shared = np.minimum(right[:, None], right) - np.maximum(left[:, None], left)
-    narrower = np.minimum((right - left)[:, None], right - left)
-    row = np.abs(y[:, None] - y) < 0.65 * tall[:, None]
-    return int(np.triu(row & (shared > 0.4 * narrower) & (narrower > 0) & (np.abs(x[:, None] - x) > 0.01), 1).sum())
+    letters = np.array([(c.left, c.right, c.x, c.y, c.bottom - c.top) for c in chars])
+    letters = letters[np.argsort(letters[:, 3], kind="stable")]
+    left, right, x, y, tall = letters.T
+    pairs, step = 0, 256
+    for start in range(0, len(chars), step):
+        # The letters of this part, and those after them in rows close enough to touch.
+        a = slice(start, min(start + step, len(chars)))
+        b = slice(start, int(np.searchsorted(y, y[a.stop - 1] + 0.65 * tall[a].max(), "right")))
+        shared = np.minimum(right[a][:, None], right[b]) - np.maximum(left[a][:, None], left[b])
+        narrower = np.minimum((right - left)[a][:, None], (right - left)[b])
+        row = np.abs(y[a][:, None] - y[b]) < 0.65 * tall[a][:, None]
+        pairs += int(np.triu(row & (shared > 0.4 * narrower) & (narrower > 0) & (np.abs(x[a][:, None] - x[b]) > 0.01), 1).sum())
+    return pairs
 
 
 def bounds(rects):
@@ -213,7 +263,7 @@ def disturbed(before, after, chars_before, chars_after, old_rect, rect):
         elif steps:
             push = steps[0]
             pushed = [a for a, b in pairs if abs(b.y - a.y) > 0.05]
-    if crowded(chars_after) > crowded(chars_before):
+    if after.crowded() > before.crowded():
         faults.append("overlap")
     if any(c.bottom > after.height + 1 or c.right > after.width + 1 for c in chars_after) and not any(
         c.bottom > before.height + 1 or c.right > before.width + 1 for c in chars_before

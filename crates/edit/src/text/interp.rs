@@ -863,8 +863,18 @@ impl MarkedContent {
             };
             let indic_visual = one_font && (marked || shows_order());
             if tail.iter().any(|s| s.glyph_count > 0) {
-                let mut items = tail.into_iter();
+                // A gap without glyphs shows something of the text when it goes on from a glyph or leads to one. A step back
+                // to where other text goes on shows nothing.
+                let touches = |a: &Shown, b: &Shown| (a.end_x - b.start_x).abs().max((a.end_y - b.baseline).abs()) < a.size.max(b.size) * 0.3;
+                let shows = |k: usize| {
+                    let (before, after) = (k.checked_sub(1).and_then(|k| tail.get(k)), tail.get(k.saturating_add(1)));
+                    tail.get(k).is_some_and(|s| s.glyph_count > 0 || before.is_some_and(|b| touches(b, s)) || after.is_some_and(|a| touches(s, a)))
+                };
+                let shown_of: Vec<bool> = (0..tail.len()).map(shows).collect();
+                let steps: Vec<usize> = tail.iter().zip(&shown_of).filter(|(_, shows)| !**shows).map(|(s, _)| s.op).collect();
+                let mut items = tail.into_iter().zip(shown_of).filter(|(_, shows)| *shows).map(|(s, _)| s);
                 if let Some(mut first) = items.next() {
+                    first.extra_ops.extend(steps);
                     for item in items {
                         // A nested span's visual order belongs to its own font only.
                         if item.same_font(&first) {

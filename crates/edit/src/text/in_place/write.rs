@@ -172,7 +172,11 @@ pub(super) fn patches(ops: &[Op], stands: &HashMap<usize, Stand>, changes: Chang
             let moves_line = !lead.is_empty();
             let plain = || if moves_line { Op::new("Tj", op.operands.last().cloned().into_iter().collect()) } else { op.clone() };
             let stand = stands.get(&i);
-            let follows = pen_matters(ops, i, end);
+            // Whether the next text in the line starts where this one leaves the pen. Text that goes elsewhere is placed anew.
+            let follows = next.is_some_and(|next| match redrawn.get(&next) {
+                Some(pieces) => !stands.get(&next).is_some_and(|stand| steps_first(stand, pieces, now)),
+                None => want(next).is_none_or(|to| to == now),
+            });
             if let Some(pieces) = redrawn.get(&i) {
                 let stand = stand?;
                 lead.extend(before.remove(&i).unwrap_or_default());
@@ -215,9 +219,15 @@ fn tidy(v: Object) -> Object {
     }
 }
 
-/// Whether text after operator `i` in the same line starts where `i` left the pen.
-fn pen_matters(ops: &[Op], i: usize, end: usize) -> bool {
-    (i + 1..end).filter_map(|i| ops.get(i)).take_while(|op| !places(op) && !op.is("'") && !op.is("\"")).any(shows)
+/// A step along the line this small is not written, in thousandths of the size.
+const NO_STEP: f64 = 0.005;
+
+/// Whether `pieces`, written where `stand` stood while its line matrix is moved by `now`, start with a move of their own.
+fn steps_first(stand: &Stand, pieces: &[Piece], now: Move) -> bool {
+    pieces
+        .first()
+        .zip(stand.inward(now))
+        .is_some_and(|(piece, now)| (piece.y - now.1).abs() > 1e-5 || (1000.0 * (piece.x - now.0) / (stand.size * stand.scale)).abs() > NO_STEP)
 }
 
 /// Moves the pen by `x` without showing anything.
@@ -227,7 +237,7 @@ fn adjust(stand: &Stand, x: f64) -> Option<Option<Op>> {
     if !n.is_finite() {
         return None;
     }
-    Some((n.abs() > 0.005).then(|| Op::new("TJ", vec![Object::Array(vec![number(n)])])))
+    Some((n.abs() > NO_STEP).then(|| Op::new("TJ", vec![Object::Array(vec![number(n)])])))
 }
 
 /// The operators that show `pieces` where `stand` stood. `now`: how far its line matrix has moved, in its text space.
@@ -254,7 +264,7 @@ fn redraw(stand: &Stand, pieces: &[Piece], now: Move, fresh: bool, follows: bool
         if !n.is_finite() {
             return None;
         }
-        let steps = n.abs() > 0.005;
+        let steps = n.abs() > NO_STEP;
         // A step to the first glyph is a move of its own: before the text of an array it would read as a space.
         if (y - line.1).abs() > 1e-5 || (steps && text.is_empty()) {
             flush(&mut text, &mut out);
@@ -420,6 +430,20 @@ mod tests {
         assert_eq!(
             apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj ET", |at, c| c.moved.extend([(at[1], (0.0, -14.0))])),
             "BT 72 700 Td (ab) Tj 20 -14 Td (cd) Tj -20 14 Td [-4000] TJ (ef) Tj ET"
+        );
+        // The pen goes back only for text that starts where it was.
+        assert_eq!(
+            apply("BT 72 700 Td (ab) Tj (cd) Tj (ef) Tj (gh) Tj ET", |at, c| {
+                c.moved.extend([(at[1], (0.0, -14.0)), (at[2], (0.0, -14.0))]);
+            }),
+            "BT 72 700 Td (ab) Tj 20 -14 Td (cd) Tj -20 14 Td 40 -14 Td (ef) Tj -40 14 Td [-6000] TJ (gh) Tj ET"
+        );
+        assert_eq!(
+            apply("BT 72 700 Td (ab) Tj (cd) Tj ET", |at, c| {
+                c.redrawn.insert(at[0], vec![piece(0.0, 0.0, b'a')]);
+                c.redrawn.insert(at[1], vec![piece(-10.0, 0.0, b'c')]);
+            }),
+            "BT 72 700 Td (a) Tj 10 0 Td (c) Tj -10 0 Td ET"
         );
     }
 

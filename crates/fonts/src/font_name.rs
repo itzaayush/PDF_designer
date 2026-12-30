@@ -22,11 +22,30 @@ fn parts(base_font: &str) -> (&str, &str) {
     (family, style.trim_end_matches("MT").trim_end_matches("PS"))
 }
 
+/// A name with its style in the usual words. URW cuts them short in the copies of Helvetica, Times and Courier that TeX
+/// and Ghostscript draw with, and calls the bold of its Times medium: `NimbusRomNo9L-MediItal`.
+pub(crate) fn spelled_out(base_font: &str) -> std::borrow::Cow<'_, str> {
+    match untagged(base_font).split_once('-') {
+        Some((family, style)) if family.starts_with("Nimbus") => {
+            let words = style_words(style).into_iter().map(|word| match word.as_str() {
+                "Regu" => String::new(),
+                "Medi" => "Bold".to_owned(),
+                "Ital" => "Italic".to_owned(),
+                "Obli" => "Oblique".to_owned(),
+                _ => word,
+            });
+            format!("{family}-{}", words.collect::<String>()).into()
+        }
+        _ => base_font.into(),
+    }
+}
+
 /// The family a `/BaseFont` names, for comparing (`TimesNewRomanPS-BoldItalicMT` is
 /// `timesnewroman`). A name that says more keeps it (`ArialNarrow`, `ArialRoundedMTBold`,
 /// `HelveticaNeue`, `Calibri-Light`), so it is not taken for the family it starts with.
 pub fn family_key(base_font: &str) -> String {
-    let (family, style) = parts(base_font);
+    let name = spelled_out(base_font);
+    let (family, style) = parts(&name);
     let rest: String = style_words(style).into_iter().filter(|word| !is_plain_style(word)).collect();
     face_key(&format!("{family}{rest}"))
 }
@@ -81,7 +100,7 @@ fn style_words(name: &str) -> Vec<String> {
 
 /// Whether a `/BaseFont` names a bold and an italic face.
 pub fn named_style(base_font: &str) -> (bool, bool) {
-    let key = face_key(base_font);
+    let key = face_key(&spelled_out(base_font));
     (key.contains("bold"), key.contains("italic") || key.contains("oblique"))
 }
 
@@ -167,5 +186,8 @@ mod tests {
         assert_eq!(named_style("Arial-BoldItalicMT"), (true, true));
         assert_eq!(named_style("Helvetica-Oblique"), (false, true));
         assert_eq!(named_style("Georgia"), (false, false));
+        assert_eq!(family_key("ABCDEF+NimbusRomNo9L-MediItal"), "nimbusromno9l");
+        assert_eq!(named_style("ABCDEF+NimbusRomNo9L-MediItal"), (true, true));
+        assert_eq!(named_style("NimbusRomNo9L-Regu"), (false, false));
     }
 }

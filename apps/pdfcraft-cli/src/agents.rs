@@ -289,8 +289,7 @@ fn roots_for(folders: &AgentFolders, confine: bool) -> Result<Option<Arc<Automat
     let roots = AutomationRoots::new(folders.read.as_deref(), folders.write.as_deref())?;
     if roots.is_none() && confine {
         return Err(
-            "there is no agent folder (Documents/ArtCraft/Agents/PDFount could not be made, and none is set in Preferences › AI Integrations)"
-                .into(),
+            "there is no agent folder (Documents/ArtCraft/Agents/PDFount could not be made, and none is set in Preferences › AI Integrations)".into(),
         );
     }
     Ok(roots)

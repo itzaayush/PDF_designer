@@ -31,9 +31,9 @@ pub struct StandIn {
 /// `Calibri-Light` start with a family's name and have other widths.
 fn twin(base_font: &str) -> Option<&'static str> {
     match family_key(base_font).as_str() {
-        "arial" | "helvetica" | "arimo" => Some("Liberation Sans"),
-        "timesnewroman" | "times" | "tinos" => Some("Liberation Serif"),
-        "couriernew" | "courier" | "cousine" => Some("Liberation Mono"),
+        "arial" | "helvetica" | "arimo" | "nimbussanl" | "nimbussans" | "texgyreheros" => Some("Liberation Sans"),
+        "timesnewroman" | "times" | "tinos" | "nimbusromno9l" | "nimbusroman" | "texgyretermes" => Some("Liberation Serif"),
+        "couriernew" | "courier" | "cousine" | "nimbusmonl" | "nimbusmonops" | "texgyrecursor" => Some("Liberation Mono"),
         "calibri" => Some("Carlito"),
         "cambria" => Some("Caladea"),
         "georgia" => Some("Gelasio"),
@@ -82,7 +82,13 @@ pub fn stand_in(wanted: &Wanted, ch: char) -> Option<StandIn> {
         let (bold, italic) = style_of(face);
         u8::from(bold != wanted.bold) * 2 + u8::from(italic != wanted.italic)
     };
-    let any = || DOCUMENT_FONTS.iter().filter(|f| has(f, ch)).min_by_key(|f| rank(f)).or_else(|| document_latin_fonts(wanted.bold).into_iter().find(|f| has(f, ch)));
+    let any = || {
+        DOCUMENT_FONTS
+            .iter()
+            .filter(|f| has(f, ch))
+            .min_by_key(|f| rank(f))
+            .or_else(|| document_latin_fonts(wanted.bold).into_iter().find(|f| has(f, ch)))
+    };
     nearest.map(|(face, _)| face).or_else(any).map(|face| StandIn { face, same_widths: false })
 }
 
@@ -90,7 +96,9 @@ pub fn stand_in(wanted: &Wanted, ch: char) -> Option<StandIn> {
 pub fn bundled(base_font: &str) -> Option<&'static EmbeddedFace> {
     let key = crate::embedding::face_key(base_font);
     let regular = |f: &&EmbeddedFace| f.style == "Regular" && crate::embedding::face_key(f.family) == key;
-    let named = |f: &&EmbeddedFace| crate::embedding::face_key(&f.name()) == key || (f.style == "Regular" && crate::embedding::face_key(&format!("{}Regular", f.family)) == key);
+    let named = |f: &&EmbeddedFace| {
+        crate::embedding::face_key(&f.name()) == key || (f.style == "Regular" && crate::embedding::face_key(&format!("{}Regular", f.family)) == key)
+    };
     let known = DOCUMENT_FONTS.iter().find(named).or_else(|| DOCUMENT_FONTS.iter().find(regular));
     // The interface's own fonts are bundled too, and documents are set in them.
     known.or_else(|| [false, true].into_iter().flat_map(document_latin_fonts).find(|f| named(f) || regular(f)))
@@ -118,6 +126,18 @@ mod tests {
             ("Calibri,Bold", "Carlito Bold"),
             ("Cambria-Italic", "Caladea Italic"),
             ("Georgia-BoldItalic", "Gelasio Bold Italic"),
+            // The copies of Helvetica, Times and Courier that TeX and Ghostscript draw with.
+            ("VILBCW+NimbusSanL-Bold", "Liberation Sans Bold"),
+            ("NimbusSanL-ReguItal", "Liberation Sans Italic"),
+            ("NimbusSans-Regular", "Liberation Sans Regular"),
+            ("NimbusRomNo9L-Regu", "Liberation Serif Regular"),
+            ("NimbusRomNo9L-Medi", "Liberation Serif Bold"),
+            ("NimbusRomNo9L-MediItal", "Liberation Serif Bold Italic"),
+            ("NimbusRoman-BoldItalic", "Liberation Serif Bold Italic"),
+            ("NimbusMonL-ReguObli", "Liberation Mono Italic"),
+            ("TeXGyreHeros-Bold", "Liberation Sans Bold"),
+            ("TeXGyreTermes-Regular", "Liberation Serif Regular"),
+            ("TeXGyreCursor-Regular", "Liberation Mono Regular"),
         ] {
             assert_eq!(pick(name, false, false, 'Q'), (twin.to_owned(), true), "{name}");
         }
@@ -129,6 +149,7 @@ mod tests {
         assert_eq!(pick("Consolas", false, true, 'Q'), ("Liberation Mono Regular".into(), false));
         // Other widths under a known name are no twin.
         assert_eq!(pick("ArialNarrow", false, false, 'Q'), ("Liberation Sans Regular".into(), false));
+        assert_eq!(pick("NimbusSanL-ReguCond", false, false, 'Q'), ("Liberation Sans Regular".into(), false));
         assert_eq!(pick("NirmalaUI", false, false, 'क').0, "Noto Sans Devanagari Regular");
         // A letter the twin lacks comes from another font, and says so.
         assert_eq!(pick("Cambria", true, false, 'Ж'), ("Liberation Serif Regular".into(), false));

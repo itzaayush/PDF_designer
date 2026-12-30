@@ -39,6 +39,11 @@ impl TextSession {
         self.reading.get_or_init(|| Reading::open(&self.base, self.page, self.of()).unwrap_or_default()).as_ref()
     }
 
+    /// The page's lines when it opened.
+    pub(crate) fn lines(&self) -> &[TextLine] {
+        &self.lines
+    }
+
     /// The paragraph as it was when the session opened.
     pub fn source(&self) -> &TextBlock {
         &self.source
@@ -68,6 +73,11 @@ impl TextSession {
             return Ok(TextEditLayout::of(self.source.rect, rect, Some(letters)));
         }
         layout_draft(&self.base, self.page, &self.lines, &self.source, self.block, text, style)
+    }
+
+    /// The letters the draft `text` has drawn anew, each with the font it is wanted in; `None` when it isn't written in place.
+    pub(crate) fn typed(&self, text: &str) -> Option<Vec<(super::RunFont, char)>> {
+        self.reading()?.typed(self.of(), text)
     }
 
     /// Changes `doc`, the document it was opened on or a copy, into the page beneath the draft `text`

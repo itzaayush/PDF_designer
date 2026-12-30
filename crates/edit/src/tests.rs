@@ -11389,6 +11389,23 @@ fn latin_ligature_actual_text_stays_on_its_line() {
     }
 }
 
+/// A command that only sets the pen back shows nothing of what `/ActualText` stands for, unless it is a gap in it.
+#[test]
+fn the_box_of_actual_text_leaves_out_steps_back_to_other_text() {
+    let read = |inside: &str| {
+        let doc = text_page(&format!("BT /F1 12 Tf 72 700 Td (de) Tj /Span <</ActualText <FEFF00660069>>> BDC {inside} EMC ET"));
+        let lines = text::text_lines(&doc, 0).unwrap();
+        lines.iter().find(|l| l.text.contains("fi")).unwrap().rect
+    };
+    let alone = read("30 -14.4 Td (X) Tj");
+    assert!((alone[0] - 102.0).abs() < 0.01 && alone[3] - alone[1] < 20.0, "{alone:?}");
+    for step in ["-30 14.4 Td [-5000] TJ", "-30 0 Td [-5000] TJ"] {
+        assert_eq!(read(&format!("30 -14.4 Td (X) Tj {step}")), alone, "{step}");
+    }
+    // A gap that goes on from the glyph, or up to it, is part of the text.
+    assert!(read("30 -14.4 Td (X) Tj [-500] TJ")[2] > alone[2] + 5.0);
+    assert!(read("30 -14.4 Td [-500] TJ (X) Tj")[2] > alone[2] + 5.0);
+}
 /// #3110: `/ActualText` may come from a named property list (`/Span /MC0 BDC`) looked up in the
 /// page's or the form's `/Properties`, as well as from an inline one.
 #[test]

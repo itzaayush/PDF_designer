@@ -456,3 +456,90 @@ fn a_sign_put_on_its_letter_leaves_the_word_whole() {
     assert_eq!(read("(MK) 900 (,) -600 (pa)"), ("MK, pa".to_owned(), 2));
     assert_eq!(read("(right) 9000 (left) -600 (next)"), ("rightleft next".to_owned(), 3));
 }
+
+/// A paragraph in Courier (letters 7.2 points wide) whose link is drawn after all of its other text, as Cairo and some
+/// browsers draw it.
+const LINK_DRAWN_LAST: &str = "BT /F2 12 Tf 72 700 Td (Read the terms \\() Tj 194.4 0 Td (\\) before you sign) Tj -194.4 -14.4 Td \
+     (and keep a copy of it in a very safe place, just in case.) Tj ET q 0 0 1 rg BT /F2 12 Tf 187.2 700 Td (example.org) Tj ET Q";
+
+#[test]
+fn joins_a_link_drawn_after_its_sentence() {
+    assert_eq!(
+        editor_texts(LINK_DRAWN_LAST),
+        ["Read the terms (example.org) before you sign\nand keep a copy of it in a very safe place, just in case."]
+    );
+    // At the end and at the start of a row it has text on one side only.
+    let ends = "BT /F2 12 Tf 72 700 Td (Read the terms at ) Tj 0 -14.4 Td ( and keep a copy of it.) Tj ET \
+                q 0 0 1 rg BT /F2 12 Tf 201.6 700 Td (example.org) Tj ET Q";
+    assert_eq!(editor_texts(ends), ["Read the terms at example.org\n and keep a copy of it."]);
+}
+
+/// The link moves with the words before it, and a letter more in it does not send it to a row of its own.
+#[test]
+fn a_link_drawn_after_its_sentence_flows_with_it() {
+    for (old, new, at) in [("Read", "Please read", 187.2 + 7.0 * 7.2), ("example.org", "examples.org", 187.2), ("terms ", "", 187.2 - 6.0 * 7.2)] {
+        let mut doc = page(LINK_DRAWN_LAST, "Courier");
+        let draft = text::text_blocks(&doc, 0).unwrap()[0].editor_text.replacen(old, new, 1);
+        text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
+        let after = reopen(&doc);
+        assert_eq!(text::text_blocks(&after, 0).unwrap().iter().map(|b| b.editor_text.clone()).collect::<Vec<_>>(), [draft.clone()]);
+        let lines = text::text_lines(&after, 0).unwrap();
+        let link = lines.iter().find(|l| l.text.contains(".org")).unwrap();
+        assert!((link.rect[0] - at).abs() < 0.01 && link.color == [0.0, 0.0, 1.0], "{draft:?}: {link:?}");
+        let next = lines.iter().find(|l| l.text.starts_with(')')).unwrap();
+        assert!((next.rect[0] - link.rect[2]).abs() < 0.01, "{draft:?}: {next:?}");
+    }
+}
+
+/// A link that fills a row of its own belongs between the rows around it.
+#[test]
+fn joins_a_whole_row_drawn_after_the_rows_around_it() {
+    let row = |y: f64, text: &str| format!("BT /F2 12 Tf 72 {y} Td ({text}) Tj ET ");
+    let around = [row(714.4, "You can read all of the terms"), row(700.0, "that apply to you at"), row(671.2, "before you sign anything")].concat();
+    let link = |y: f64| format!("q 0 0 1 rg {}Q", row(y, "https://example.org/terms"));
+    assert_eq!(
+        editor_texts(&(around.clone() + &link(685.6))),
+        ["You can read all of the terms\nthat apply to you at\nhttps://example.org/terms\nbefore you sign anything"]
+    );
+    // Text that only stands somewhere in the gap is no row of it.
+    assert_eq!(editor_texts(&(around + &link(680.0))).len(), 3);
+}
+
+/// Text next to other text is not the other's: columns, and a label typed close to another one.
+#[test]
+fn text_drawn_later_beside_a_paragraph_stays_apart() {
+    let columns = "BT /F2 12 Tf 72 700 Td (Left column) Tj 0 -14.4 Td (goes on here) Tj ET BT /F2 12 Tf 169.2 700 Td (Right column) Tj 0 -14.4 Td (goes on too) Tj ET";
+    assert_eq!(editor_texts(columns).len(), 2, "{:?}", editor_texts(columns));
+}
+
+/// TeX puts a subscript where the letter before it ends, give or take the rounding of its numbers.
+#[test]
+fn joins_a_subscript_that_overlaps_by_a_rounding_error() {
+    for (x, y) in [(53.998, -1.5), (54.002, -1.5), (53.998, 3.6)] {
+        let content = format!("BT /F2 10 Tf 72 700 Td (a state h) Tj /F2 7 Tf {x} {y} Td (t) Tj /F2 10 Tf 4.199 {} Td ( follows) Tj ET", -y);
+        assert_eq!(editor_texts(&content), ["a state ht follows"], "{x} {y}");
+    }
+}
+
+/// The entries of a table of contents are texts of their own, however their numbers are written and drawn.
+#[test]
+fn separates_numbered_entries() {
+    let rows = |entries: &[&str]| {
+        let rows = entries.iter().map(|entry| format!("({entry}) Tj 0 -14.4 Td "));
+        editor_texts(&format!("BT /F2 12 Tf 72 700 Td {}ET", rows.collect::<String>()))
+    };
+    for entries in [
+        ["2.1. Syntax Notation", "2.2. Requirements Notation", "2.3. Length Requirements"],
+        ["2.1 Syntax Notation", "2.2 Requirements Notation", "2.2.1 Length Requirements"],
+        ["1 Syntax Notation", "2 Requirements Notation", "3 Length Requirements"],
+        ["2.9 Syntax Notation", "3 Requirements Notation", "3.1 Length Requirements"],
+    ] {
+        assert_eq!(rows(&entries), entries);
+    }
+    // The number in the colour of a link, the dot in black.
+    let split = "BT /F2 12 Tf 72 700 Td (Contents) Tj 0 -14.4 Td 0 0 1 rg (1) Tj 0 g (. ) Tj 0 0 1 rg (Purpose) Tj 0 -14.4 Td (2) Tj 0 g (. ) Tj 0 0 1 rg (Scope) Tj ET";
+    assert_eq!(editor_texts(split), ["Contents", "1. Purpose", "2. Scope"]);
+    // Numbers in a sentence are no numbering.
+    let prose = ["It took place in version", "3.2 of the text, and in", "3.5 of the other one too"];
+    assert_eq!(rows(&prose), [prose.join("\n")]);
+}

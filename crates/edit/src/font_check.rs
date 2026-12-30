@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use crate::EditError;
-use crate::text::{FontLetters, RunFont, TextBlock, group_blocks, text_lines};
+use crate::text::{FontLetters, RunFont, TextBlock, TextSession, group_blocks, text_lines};
 use pdfcraft_cos::Document;
 
 /// How close text typed into a paragraph comes to the text already there.
@@ -80,20 +80,19 @@ pub struct FontChecker {
     /// The font of each run of the paragraph ([`TextBlock::spans`]), and how many letters it has.
     runs: BTreeMap<usize, (RunFont, usize)>,
     letters: FontLetters,
+    /// Knows which letters of a draft are typed. `None` for a line by itself.
+    session: Option<TextSession>,
 }
 
 impl FontChecker {
     /// Paragraph `block` on `page` (both 0-based) of `doc`.
     pub fn open(doc: &Document, page: usize, block: usize) -> Result<Self, EditError> {
-        let lines = text_lines(doc, page)?;
-        let source = group_blocks(&lines)
-            .get(block)
-            .cloned()
-            .ok_or_else(|| EditError::Invalid(format!("page {} has no paragraph {}", page.saturating_add(1), block.saturating_add(1))))?;
+        let session = TextSession::open(doc, page, block)?;
+        let (source, lines) = (session.source().clone(), session.lines());
         let letters = FontLetters::open(doc, page)?;
         let count = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).count();
         let runs = source.lines.iter().filter_map(|i| lines.get(*i).map(|line| (*i, (RunFont::of(line), count(&line.text))))).collect();
-        Ok(Self { source, runs, letters })
+        Ok(Self { source, runs, letters, session: Some(session) })
     }
 
     /// What `text` would look like as the paragraph's text; `None` asks about ordinary typing.
@@ -107,6 +106,10 @@ impl FontChecker {
                 ordinary_letters(&self.source.text).chars().for_each(|ch| self.look(&mut check, font, ch));
             }
             Some(draft) => {
+                if let Some(typed) = self.session.as_ref().and_then(|session| session.typed(draft)) {
+                    typed.iter().for_each(|(font, ch)| self.look(&mut check, font, *ch));
+                    return check;
+                }
                 let mut seen = std::collections::HashSet::new();
                 for (range, index) in self.source.edited_spans(draft) {
                     let Some((font, _)) = self.runs.get(&index) else { continue };
@@ -136,6 +139,7 @@ impl FontChecker {
         // The worst letter decides, and names its font; one no font has names none.
         if matches > check.matches || (matches == check.matches && face.is_none()) {
             check.stand_in = face;
+            check.font = pdfcraft_fonts::font_name::display_name(&font.base_font);
         }
         check.matches = check.matches.max(matches);
     }
@@ -158,13 +162,12 @@ impl FontChecker {
 /// What `text` in place of line `line` (an index into [`crate::text_lines`]) would look like.
 pub fn line_font_check(doc: &Document, page: usize, line: usize, text: &str) -> Result<FontCheck, EditError> {
     let lines = text_lines(doc, page)?;
-    let line = lines
-        .get(line)
-        .ok_or_else(|| EditError::Invalid(format!("page {} has no line {}", page.saturating_add(1), line.saturating_add(1))))?;
+    let line =
+        lines.get(line).ok_or_else(|| EditError::Invalid(format!("page {} has no line {}", page.saturating_add(1), line.saturating_add(1))))?;
     let font = RunFont::of(line);
     let source = group_blocks(std::slice::from_ref(line)).into_iter().next().ok_or_else(|| EditError::Invalid("the line has no text".into()))?;
     let runs = BTreeMap::from([(0, (font, line.text.chars().count()))]);
-    Ok(FontChecker { source, runs, letters: FontLetters::open(doc, page)? }.check(Some(text)))
+    Ok(FontChecker { source, runs, letters: FontLetters::open(doc, page)?, session: None }.check(Some(text)))
 }
 
 /// [`FontChecker::check`] for one question.
@@ -194,6 +197,7 @@ fn ordinary_letters(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::text::subset_page;
+    use crate::text::test_pages::{INTER, add_page, codes, no_pages, subset_font};
 
     #[test]
     fn letters_the_file_has_are_exact_and_others_are_named() {
@@ -211,6 +215,50 @@ mod tests {
         assert_eq!(typing.matches, FontMatch::Substitute);
         assert!(typing.missing.contains(&'Q') && !typing.missing.contains(&'T'));
         assert!(font_check(&doc, 0, 7, None).is_err(), "no such paragraph");
+    }
+
+    /// A ligature is one glyph, and its font may have no other: only letters that are typed are asked for.
+    #[test]
+    fn letters_that_stay_are_not_asked_for() {
+        let mut doc = no_pages();
+        let own = subset_font(&mut doc, INTER, "AAAAAA+HouseGrotesk", "in ect today");
+        let joined = subset_font(&mut doc, INTER, "AAAAAB+HouseGrotesk2", "X");
+        let shown = |text: &str| codes(INTER, text);
+        let content = format!(
+            "BT /F1 12 Tf 1 0 0 1 72 700 Tm <{}> Tj /Span <</ActualText <FEFF00660066>>> BDC /F2 12 Tf <{}> Tj EMC /F1 12 Tf <{}> Tj ET",
+            shown("in e"),
+            shown("X"),
+            shown("ect today")
+        );
+        add_page(&mut doc, &[("F1", own), ("F2", joined)], &content);
+        let check = |text: &str| font_check(&doc, 0, 0, Some(text)).unwrap();
+        assert_eq!(check("in effect today").missing, [] as [char; 0]);
+        assert_eq!(check("in effect on day today").missing, [] as [char; 0], "the letters of the ligature stay in it");
+        assert_eq!(check("not effect today").missing, [] as [char; 0]);
+        let missing = check("in effect of today");
+        assert_eq!((missing.missing.as_slice(), missing.font.as_str()), (&['f'][..], "House Grotesk"));
+        let missing = check("in efffect today");
+        assert_eq!(missing.missing, ['f'], "one f more than the ligature has");
+        // The edit agrees.
+        let edit = crate::rewrite_block(&mut doc, 0, 0, Some("in effect on day today"), &crate::BlockStyle::default()).unwrap();
+        assert_eq!(edit.matches, FontMatch::Exact);
+    }
+
+    /// The font that lacks the letter is named, not the one most of the paragraph is in.
+    #[test]
+    fn the_font_without_the_letter_is_named() {
+        let mut doc = no_pages();
+        let (own, small) =
+            (subset_font(&mut doc, INTER, "AAAAAA+HouseGrotesk", "The state x1 24"), subset_font(&mut doc, INTER, "AAAAAB+SmallGrotesk", "1"));
+        let content = format!(
+            "BT /F1 12 Tf 1 0 0 1 72 700 Tm <{}> Tj /F2 8 Tf <{}> Tj /F1 12 Tf <{}> Tj ET",
+            codes(INTER, "The state x"),
+            codes(INTER, "1"),
+            codes(INTER, " state")
+        );
+        add_page(&mut doc, &[("F1", own), ("F2", small)], &content);
+        let check = font_check(&doc, 0, 0, Some("The state x4 state")).unwrap();
+        assert_eq!((check.font.as_str(), check.missing.as_slice()), ("Small Grotesk", &['4'][..]));
     }
 
     #[test]

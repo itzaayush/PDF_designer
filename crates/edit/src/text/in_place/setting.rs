@@ -247,7 +247,7 @@ impl Around<'_> {
                 let shared = (b[2].min(place[2]) - b[0].max(place[0])).max(0.0) * (b[3].min(place[3]) - b[1].max(place[1])).max(0.0);
                 shared > (place[2] - place[0]) * (place[3] - place[1]) * 0.6
             };
-            self.scene.shapes.iter().any(|s| s.filled && (drawn..last).contains(&s.ops.start) && over(s.bounds))
+            self.scene.shapes.iter().any(|s| s.filled && (drawn..last).contains(&s.ops.start) && over(s.covers()))
         })
     }
 
@@ -289,7 +289,7 @@ impl Around<'_> {
             }
         };
         let mut boxes: Vec<Box4> = Vec::new();
-        for shape in self.scene.shapes.iter().filter(|s| s.painted() && s.square && self.crosses(&s.bounds)) {
+        for shape in self.scene.shapes.iter().filter(|s| s.painted() && s.square && self.crosses(&s.covers())) {
             let b = shape.covers();
             if b[2] - b[0] < 3.0 {
                 take((b[0] + b[2]) / 2.0);

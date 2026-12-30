@@ -268,14 +268,57 @@ fn opens_with_marker(text: &str) -> bool {
         return false;
     };
     let mut after = rest.chars();
-    matches!(after.next(), Some('.' | ')')) && after.next().is_none_or(char::is_whitespace)
+    (matches!(after.next(), Some('.' | ')')) && after.next().is_none_or(char::is_whitespace))
+        || numbering(text).is_some_and(|(numbers, closed)| closed && numbers.len() > 1)
+}
+
+/// The numbers a row opens with (`2.4.1 Scope`), and whether a dot or a bracket closes them.
+fn numbering(text: &str) -> Option<(Vec<u32>, bool)> {
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
+    let (label, rest) = text.split_at_checked(end)?;
+    let closed = label.ends_with('.') || rest.starts_with(')');
+    let rest = rest.strip_prefix(')').unwrap_or(rest);
+    // Longer numbers are years and amounts.
+    let number = |n: &str| n.parse().ok().filter(|_| n.len() <= 3);
+    let numbers = label.strip_suffix('.').unwrap_or(label).split('.').map(number).collect::<Option<Vec<u32>>>()?;
+    rest.chars().next().is_none_or(char::is_whitespace).then_some((numbers, closed))
+}
+
+/// Whether `next` numbers the entry after the one `number` does: 2.4 comes before 2.4.1, 2.5 and 3.
+fn follows(number: &[u32], next: &[u32]) -> bool {
+    let Some((last, parents)) = next.split_last() else { return false };
+    let before = number.get(..parents.len()).is_some_and(|above| above == parents);
+    before && number.get(parents.len()).copied().unwrap_or(0).checked_add(1) == Some(*last)
+}
+
+/// What a row says, its pieces apart where the page shows them so.
+fn row_text(row: &[usize], lines: &[TextLine]) -> String {
+    let mut text = String::new();
+    let mut end = f64::INFINITY;
+    for line in row.iter().filter_map(|i| lines.get(*i)) {
+        let [left, _, right, _] = line.frame_rect();
+        if left - end > line.size * 0.12 && !text.ends_with(char::is_whitespace) && !line.text.starts_with(char::is_whitespace) {
+            text.push(' ');
+        }
+        text.push_str(&line.text);
+        end = right;
+    }
+    text
 }
 
 /// A row that opens with a list marker opens its own item: joining it to the row above is what
 /// let an edit of one paragraph delete every item after it (#2564). The other error, splitting
 /// an ordinary paragraph, costs one more paragraph to click and never any text — so err this way.
-fn starts_list_item(row: &[usize], lines: &[TextLine]) -> bool {
-    row.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.trim_start()).find(|t| !t.is_empty()).is_some_and(opens_with_marker)
+/// So does a row whose number goes on from the one of the rows `above`, or before the one of the `next` row.
+fn starts_list_item(row: &[usize], above: &[Vec<usize>], next: Option<&Vec<usize>>, lines: &[TextLine]) -> bool {
+    let text = |row: &[usize]| row_text(row, lines).trim_start().to_owned();
+    let own = text(row);
+    if opens_with_marker(&own) {
+        return true;
+    }
+    let Some((own, _)) = numbering(&own) else { return false };
+    let number = |row: &Vec<usize>| numbering(&text(row)).map(|(number, _)| number);
+    above.iter().rev().find_map(number).is_some_and(|above| follows(&above, &own)) || next.and_then(number).is_some_and(|next| follows(&own, &next))
 }
 
 /// Whether `row` opens a body paragraph under a larger heading `above`: `row` is set distinctly
@@ -306,45 +349,157 @@ fn one_text(prev: &TextLine, line: &TextLine) -> bool {
     (before.is_some() && before == after) || crate::linebreak::goes_on(&prev.text, &line.text)
 }
 
+/// Whether `line` goes on where `prev` ends in its row, at most `reach` times their size away.
+fn goes_on(prev: &TextLine, line: &TextLine, mixed: bool, reach: f64) -> bool {
+    let gap = line.frame_rect()[0] - prev.frame_rect()[2];
+    let rise = prev.frame_origin().1 - line.frame_origin().1;
+    let smaller = prev.size.min(line.size);
+    let larger = prev.size.max(line.size);
+    // OCR words (invisible text over a scan) join only across a word space: a wider gap
+    // is a table cell or a tab stop, which a rewrite would close up.
+    let scanned = !mixed || (invisible(prev) == invisible(line) && (!invisible(line) || gap < larger * 0.6));
+    scanned
+        && (mixed || same_style(prev, line))
+        && same_plane(prev, line)
+        // The wider baseline tolerance joins unlike sizes at an adjoining edge (#3252).
+        // A raised or lowered smaller run can overlap that edge by rounding its advance (#7190).
+        // Allow only 1% of its size, so overprinted text and truly stacked rows stay apart.
+        && (rise.abs() < smaller * 0.2 || (gap >= -smaller * 0.01 && smaller < larger * 0.9 && rise.abs() < larger * 0.5))
+        && gap >= -smaller * 0.2
+        && gap < larger * reach
+        // Separate same-style text objects that merely touch or overlap, with no space
+        // between them, are separate labels (for example a paragraph dragged against
+        // another, #594). Style runs and words separated by a space or gap still join.
+        && (prev.origin.bt_op == line.origin.bt_op
+            || gap > smaller * 0.01
+            || !same_style(prev, line)
+            || one_text(prev, line)
+            || prev.text.ends_with(char::is_whitespace)
+            || line.text.starts_with(char::is_whitespace))
+}
+
+/// Whether a line runs along its baseline. Vertical writing hangs from it.
+fn stands_on_baseline(line: &TextLine) -> bool {
+    let [_, bottom, _, top] = line.frame_rect();
+    line.frame_origin().1 < (bottom + top) / 2.0
+}
+
+/// The baseline of a row, its left edge and its size.
+fn stands(row: &[usize], lines: &[TextLine]) -> Option<(f64, f64, f64)> {
+    let first = row.first().and_then(|i| lines.get(*i))?;
+    Some((first.frame_origin().1, first.frame_rect()[0], first.size))
+}
+
+/// Rows the page draws apart, put where they are read. The text around a link is often drawn first and the link after all of
+/// it, which leaves a hole in a row, or between two rows.
+fn gather(rows: Vec<Vec<usize>>, lines: &[TextLine]) -> Vec<Vec<usize>> {
+    let place = |row: usize| rows.get(row).and_then(|row| stands(row, lines));
+    let mut near: HashMap<i64, Vec<usize>> = HashMap::new();
+    for row in (0..rows.len()).filter(|row| rows.get(*row).and_then(|r| r.first()).and_then(|i| lines.get(*i)).is_some_and(stands_on_baseline)) {
+        if let Some((baseline, ..)) = place(row).filter(|(baseline, ..)| baseline.is_finite()) {
+            near.entry(baseline.floor() as i64).or_default().push(row);
+        }
+    }
+    let near = &near;
+    let around = |baseline: f64, by: i64| (-by..=by).filter_map(move |d| near.get(&(baseline.floor() as i64 + d))).flatten().copied();
+    // The row that goes on where each ends, no further away than a word.
+    let mut next: Vec<Option<usize>> = vec![None; rows.len()];
+    let mut starts = vec![true; rows.len()];
+    for (at, row) in rows.iter().enumerate() {
+        let Some(last) = row.last().and_then(|i| lines.get(*i)) else { continue };
+        let gap = |row: usize| {
+            rows.get(row).and_then(|r| r.first()).and_then(|i| lines.get(*i)).map(|line| (line.frame_rect()[0] - last.frame_rect()[2]).abs())
+        };
+        let begins =
+            |other: &usize| rows.get(*other).and_then(|r| r.first()).and_then(|i| lines.get(*i)).is_some_and(|first| goes_on(last, first, true, 0.6));
+        let reach = (last.size * 0.5).ceil().clamp(1.0, 64.0) as i64;
+        let found = around(last.frame_origin().1, reach).filter(|other| *other != at && starts.get(*other) == Some(&true)).filter(begins);
+        let found = found.min_by(|a, b| gap(*a).unwrap_or(f64::INFINITY).total_cmp(&gap(*b).unwrap_or(f64::INFINITY)));
+        if let (Some(found), Some(slot)) = (found, next.get_mut(at)) {
+            *slot = Some(found);
+            if let Some(slot) = starts.get_mut(found) {
+                *slot = false;
+            }
+        }
+    }
+    // Whether the row at `a` is one row above the one at `b`.
+    let above = |a: Option<usize>, b: usize| {
+        let (Some((over, _, size)), Some((under, ..))) = (a.and_then(place), place(b)) else { return false };
+        over - under > size * 0.8 && over - under < size * 2.05
+    };
+    let mut placed: Vec<(usize, Vec<usize>)> = Vec::new();
+    for first in (0..rows.len()).filter(|row| starts.get(*row) == Some(&true)) {
+        let mut members = vec![first];
+        while let Some(after) = members.last().and_then(|last| next.get(*last)).copied().flatten().filter(|after| !members.contains(after)) {
+            members.push(after);
+        }
+        // The piece drawn between the rows above and below says where the row goes.
+        let fits =
+            |row: &usize| usize::from(above(row.checked_sub(1), *row)) + usize::from(rows.get(row + 1).is_some() && above(Some(*row), row + 1));
+        let at = members.iter().copied().max_by_key(|row| (fits(row), std::cmp::Reverse(*row))).unwrap_or(first);
+        placed.push((at, members.iter().filter_map(|row| rows.get(*row)).flatten().copied().collect()));
+    }
+    placed.sort_by_key(|(at, _)| *at);
+    fill_holes(placed.into_iter().map(|(_, row)| row).collect(), lines)
+}
+
+/// Puts rows drawn elsewhere into the holes they fill: where two rows are apart as if rows were missing between them, and
+/// each of those is there.
+fn fill_holes(rows: Vec<Vec<usize>>, lines: &[TextLine]) -> Vec<Vec<usize>> {
+    let places: Vec<Option<(f64, f64, f64)>> = rows.iter().map(|row| stands(row, lines)).collect();
+    let place = |row: usize| places.get(row).copied().flatten();
+    let plane = |a: usize, b: usize| {
+        let first = |row: usize| rows.get(row).and_then(|r| r.first()).and_then(|i| lines.get(*i));
+        first(a).zip(first(b)).is_some_and(|(a, b)| same_plane(a, b) && stands_on_baseline(a) && stands_on_baseline(b))
+    };
+    let step = |a: usize, b: usize| {
+        let ((over, left, size), (under, other, _)) = (place(a)?, place(b)?);
+        (plane(a, b) && (left - other).abs() < size && over - under > size * 0.8).then_some(over - under)
+    };
+    let mut filled: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut taken = std::collections::HashSet::new();
+    for upper in 0..rows.len().saturating_sub(1) {
+        let (Some(gap), Some((top, left, size))) = (step(upper, upper + 1), place(upper)) else { continue };
+        let leading = upper.checked_sub(1).and_then(|over| step(over, upper)).into_iter().chain(step(upper + 1, upper + 2));
+        let hole = leading.filter(|lead| *lead < size * 2.05).find_map(|lead| {
+            let missing = (gap / lead).round() - 1.0;
+            let close = |a: f64, b: f64| (a - b).abs() < size * 0.1;
+            if !(1.0..=8.0).contains(&missing) || !close(gap, lead * (missing + 1.0)) {
+                return None;
+            }
+            let stands_at = |baseline: f64| {
+                let fits = |row: &usize| {
+                    place(*row).is_some_and(|(at, start, own)| close(at, baseline) && (start - left).abs() < size && (own - size).abs() < size * 0.1)
+                };
+                (0..rows.len()).filter(|row| *row != upper && *row != upper + 1 && plane(upper, *row)).find(fits)
+            };
+            (1..=missing as usize).map(|n| stands_at(top - lead * n as f64)).collect::<Option<Vec<usize>>>()
+        });
+        if let Some(hole) = hole.filter(|hole| hole.iter().all(|row| !taken.contains(row))) {
+            taken.extend(hole.iter().copied());
+            filled.insert(upper, hole);
+        }
+    }
+    let mut order = Vec::with_capacity(rows.len());
+    for row in (0..rows.len()).filter(|row| !taken.contains(row)) {
+        order.push(row);
+        order.extend(filled.remove(&row).unwrap_or_default());
+    }
+    order.into_iter().filter_map(|row| rows.get(row).cloned()).collect()
+}
+
 fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        let joins = rows.last().and_then(|r| r.last()).and_then(|i| lines.get(*i)).is_some_and(|prev| {
-            let gap = line.frame_rect()[0] - prev.frame_rect()[2];
-            let rise = prev.frame_origin().1 - line.frame_origin().1;
-            let smaller = prev.size.min(line.size);
-            let larger = prev.size.max(line.size);
-            let smaller_rise = if prev.size < line.size { rise } else { -rise };
-            // OCR words (invisible text over a scan) join only across a word space: a wider gap
-            // is a table cell or a tab stop, which a rewrite would close up.
-            let scanned = !mixed || (invisible(prev) == invisible(line) && (!invisible(line) || gap < prev.size.max(line.size) * 0.6));
-            scanned
-                && (mixed || same_style(prev, line))
-                && same_plane(prev, line)
-                // The wider baseline tolerance joins unlike sizes at an adjoining edge (#3252).
-                // A raised smaller run can overlap that edge by rounding its advance (#7190).
-                // Allow only 1% of its size, so overprinted text and truly stacked rows stay apart.
-                && (rise.abs() < smaller * 0.2
-                    || ((gap >= -1e-6 || (gap >= -smaller * 0.01 && smaller_rise > 0.0))
-                        && smaller < larger * 0.9
-                        && rise.abs() < larger * 0.5))
-                && gap >= -smaller * 0.2
-                && gap < larger * 1.5
-                // Separate same-style text objects that merely touch or overlap, with no space
-                // between them, are separate labels (for example a paragraph dragged against
-                // another, #594). Style runs and words separated by a space or gap still join.
-                && (prev.origin.bt_op == line.origin.bt_op
-                    || gap > prev.size.min(line.size) * 0.01
-                    || !same_style(prev, line)
-                    || one_text(prev, line)
-                    || prev.text.ends_with(char::is_whitespace)
-                    || line.text.starts_with(char::is_whitespace))
-        });
+        let joins = rows.last().and_then(|r| r.last()).and_then(|i| lines.get(*i)).is_some_and(|prev| goes_on(prev, line, mixed, 1.5));
         if joins && let Some(row) = rows.last_mut() {
             row.push(i);
         } else {
             rows.push(vec![i]);
         }
+    }
+    if mixed {
+        rows = gather(rows, lines);
     }
     let mut blocks: Vec<TextBlock> = Vec::new();
     for row_at in 0..rows.len() {
@@ -355,7 +510,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // A bullet of its own opens a list item (#2564): such a row is a new paragraph, and
             // letting it join is what made an edit of the row above delete this item and the ones
             // after it.
-            if starts_list_item(row, lines) {
+            if starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
                 return false;
             }
             let Some(prev_row) = block.rows.last() else { return false };
