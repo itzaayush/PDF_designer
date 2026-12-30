@@ -402,7 +402,7 @@ impl PdfCraftApp {
         };
         crate::dialogs::discard_inactive_password_drafts(self);
         if done {
-            self.follow_tool(id);
+            self.follow_tool(ctx, id);
         }
         done
     }

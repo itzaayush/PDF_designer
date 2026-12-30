@@ -55,6 +55,7 @@ impl PdfCraftApp {
     pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
         // The tool's panel shows, not the page of all tools over it.
         self.all_tools_full = false;
+        self.tool_awaits_document = self.active.is_none();
         if let Some(mode) = Mode::of_group(id) {
             self.leave_read_mode(mode);
             self.mode = mode;
@@ -127,7 +128,7 @@ impl PdfCraftApp {
 
     /// The tool that `command` has just picked up, from a menu, a key or the palette, brings its mode along when the
     /// mode that is on does not have it.
-    pub(crate) fn follow_tool(&mut self, command: &str) {
+    pub(crate) fn follow_tool(&mut self, ctx: &egui::Context, command: &str) {
         let grid = command == "page.organize" && self.active.and_then(|i| self.views.get(i)).is_some_and(|view| view.organize);
         let own = if grid { Some(Mode::Pages) } else { Mode::of_tool(self.quick_tool) };
         if let Some(mode) = own
@@ -136,7 +137,8 @@ impl PdfCraftApp {
             && crate::modes::in_hand(self, command)
         {
             self.leave_read_mode(mode);
-            self.mode = mode;
+            // The page grid is no tool to hold: what another mode has in hand is put down.
+            if grid { self.enter_mode(ctx, mode) } else { self.mode = mode }
         }
     }
 
@@ -230,9 +232,6 @@ impl PdfCraftApp {
     pub fn choose_right_panel(&mut self, panel: Option<RightPanel>) {
         self.right_panel_chosen(self.right(), panel);
         self.set_right(panel);
-        if let Some(panel) = panel {
-            self.last_right = panel;
-        }
     }
 
     /// What the user's choice of the right panel, from `before` to `panel`, is remembered as: here

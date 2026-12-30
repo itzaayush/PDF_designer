@@ -808,53 +808,45 @@ fn selected_text_shows_actions_and_underlines_without_changing_tools() {
     assert_eq!(h.state().quick_tool, QuickTool::Select);
 }
 
-/// A right click (or the Menu key) on the toolbar's Highlight button opens its flyout and leaves the selected text and
-/// the Comments panel alone; the tool then chosen marks that text, once.
+/// The row named `label` of an open menu, if there is one. A tool's row can be ticked, so it has a role of its own.
+fn row_of_menu<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &'h str) -> Option<egui_kittest::Node<'h>> {
+    h.query_all_by_label(label).find(|n| matches!(n.accesskit_node().role(), Role::MenuItem | Role::MenuItemRadio | Role::MenuItemCheckBox))
+}
+
+/// Presses the row named `label` of an open menu.
+fn press_row(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    row_of_menu(h, label).unwrap_or_else(|| panic!("no menu row {label:?}")).click();
+    h.run_steps(3);
+}
+
+/// Opening the More menu of the mode's tools, by a press or by the keyboard, leaves the selected text and the Comments
+/// panel alone; the tool then chosen marks that text, once.
 #[test]
-fn the_highlight_buttons_flyout_marks_the_selected_text_only_with_the_tool_chosen() {
-    // The slot's flyout mark carries the same name, inside the slot, so the slot is the first of them.
-    fn slot<'h>(h: &'h Harness<'static, PdfCraftApp>) -> egui_kittest::Node<'h> {
-        h.query_all_by_role_and_label(Role::Button, "Highlight text").next().expect("the toolbar's Highlight button")
-    }
-    let row = |h: &Harness<'static, PdfCraftApp>| {
-        h.query_all_by_label("Underline text")
-            .find(|n| matches!(n.accesskit_node().role(), Role::MenuItem | Role::MenuItemRadio | Role::MenuItemCheckBox))
-            .map(|n| n.rect().center())
-    };
-    for menu_key in [false, true] {
+fn the_more_menu_marks_the_selected_text_only_with_the_tool_chosen() {
+    for by_key in [false, true] {
         let mut h = harness(|_| {});
         h.state_mut().views[0].select_text(0, 4, 8);
         h.run_steps(3);
         let selected = h.state().views[0].selected_text();
         assert!(selected.is_some());
         assert_eq!(crate::ui::right(h.state()), None);
-        if menu_key {
-            slot(&h).focus();
+        let more = h.get_by_role_and_label(Role::Button, "More");
+        if by_key {
+            more.focus();
             h.run_steps(2);
-            h.key_press(egui::Key::Menu);
+            h.key_press(egui::Key::Enter);
         } else {
-            let at = slot(&h).rect().center();
-            h.hover_at(at);
-            h.run_steps(1);
-            for pressed in [true, false] {
-                h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
-                h.run_steps(1);
-            }
+            more.click();
         }
         h.run_steps(3);
-        assert!(comments(&h).is_empty(), "menu key {menu_key}: opening the flyout marks nothing");
-        assert_eq!(h.state().views[0].selected_text(), selected, "menu key {menu_key}: the selection stays");
-        assert_eq!(crate::ui::right(h.state()), None, "menu key {menu_key}: the Comments panel stays closed");
-        let at = row(&h).unwrap_or_else(|| panic!("menu key {menu_key}: the flyout is open"));
-        h.hover_at(at);
-        h.run_steps(1);
-        h.drag_at(at);
-        h.run_steps(1);
-        h.drop_at(at);
-        h.run_steps(4);
+        press_row(&mut h, "Mark up text");
+        assert!(comments(&h).is_empty(), "by key {by_key}: opening the menu marks nothing");
+        assert_eq!(h.state().views[0].selected_text(), selected, "by key {by_key}: the selection stays");
+        assert_eq!(crate::ui::right(h.state()), None, "by key {by_key}: the Comments panel stays closed");
+        press_row(&mut h, "Squiggly underline text");
         let marks = comments(&h);
-        assert_eq!(marks.iter().map(|c| c.subtype.as_str()).collect::<Vec<_>>(), ["Underline"], "menu key {menu_key}");
-        assert!(h.state().views[0].selected_text().is_none(), "menu key {menu_key}: marking takes the selection");
+        assert_eq!(marks.iter().map(|c| c.subtype.as_str()).collect::<Vec<_>>(), ["Squiggly"], "by key {by_key}");
+        assert!(h.state().views[0].selected_text().is_none(), "by key {by_key}: marking takes the selection");
     }
 }
 
@@ -2240,8 +2232,10 @@ fn comments_header_keeps_replies_visible_and_searches_from_its_first_action() {
     });
     let reply = h.get_by_label("3 replies").rect();
     assert!(reply.bottom() <= field(&h, "Add a comment").rect().top(), "the composer leaves the reply count visible");
-    let actions = ["Search comments", "Filter comments", "More options", "Close Comments"].map(|name| h.get_by_label(name).rect());
-    assert!(actions.windows(2).all(|pair| pair[0].right() <= pair[1].left()), "the four actions are ordered without overlap: {actions:?}");
+    let actions = ["Search comments", "Filter comments", "More options"].map(|name| h.get_by_label(name).rect());
+    assert!(actions.windows(2).all(|pair| pair[0].right() <= pair[1].left()), "the three actions are ordered without overlap: {actions:?}");
+    let close = h.get_by_label("Close the side panel").rect();
+    assert!(actions.iter().all(|action| close.bottom() <= action.top()), "Close stands clear above them: {close:?} {actions:?}");
     let role = h.get_by_label("Search comments").accesskit_node().role();
     h.get_by_label("Search comments").click();
     h.run_steps(3);
@@ -2413,10 +2407,16 @@ fn reply_options<'a>(h: &'a Harness<'static, PdfCraftApp>, text: &str) -> egui_k
     h.query_all_by_label("More").find(|b| row.contains(b.rect().center())).expect("a reply menu")
 }
 
-/// The "…" (More) of a card itself, outside every reply row.
+/// The Comments panel.
+fn panel<'a>(h: &'a Harness<'static, PdfCraftApp>) -> egui_kittest::Node<'a> {
+    h.get_by_role_and_label(Role::Group, "Comments")
+}
+
+/// The "…" (More) of a card itself, in the panel and outside every reply row: the mode's tools have a More too.
 fn card_options<'a>(h: &'a Harness<'static, PdfCraftApp>) -> egui_kittest::Node<'a> {
-    let replies: Vec<egui::Rect> = reply_rows(h).iter().map(|r| r.rect()).collect();
-    h.query_all_by_label("More").find(|b| !replies.iter().any(|r| r.contains(b.rect().center()))).expect("a card menu")
+    let (panel, replies) = (panel(h).rect(), reply_rows(h).iter().map(|r| r.rect()).collect::<Vec<_>>());
+    let own = |at: Pos2| panel.contains(at) && !replies.iter().any(|r| r.contains(at));
+    h.query_all_by_label("More").find(|b| own(b.rect().center())).expect("a card menu")
 }
 
 /// How many reply rows have their own "…".
@@ -2844,7 +2844,7 @@ fn comments_take_checkmarks_lock_hide_and_summarize() {
     let ctx_h = h.ctx.clone();
     h.state_mut().apply_edit(&ctx_h, pdfcraft_engine::Edit::SetAnnotationContents { page: 0, index: 0, text: "Copy me".into() });
     h.run_steps(2);
-    h.get_by_label("More").click();
+    card_options(&h).click();
     h.run_steps(2);
     h.get_by_label("Copy text").click();
     h.run_steps(4);
@@ -3104,7 +3104,7 @@ fn make_current_properties_default() {
         },
     );
     h.run_steps(2);
-    h.get_by_label("More").click();
+    card_options(&h).click();
     h.run_steps(2);
     h.get_by_label("Make Current Properties Default").click();
     h.run_steps(3);
@@ -3290,7 +3290,7 @@ fn an_arrows_default_does_not_restyle_lines() {
         },
     );
     h.run_steps(2);
-    h.get_by_label("More").click();
+    card_options(&h).click();
     h.run_steps(2);
     h.get_by_label("Make Current Properties Default").click();
     h.run_steps(3);
@@ -3405,7 +3405,7 @@ fn replacing_text_strikes_it_and_adds_a_caret() {
     h.run_steps(3);
     assert!(h.query_by_label("Replace text, 1").is_some(), "the panel names the comment Replace text");
     assert!(h.query_by_label_contains("Insert text").is_none(), "not Insert text");
-    assert!(h.query_by_label_contains("Strikethrough").is_none(), "not Strikethrough");
+    assert!(panel(&h).query_by_label_contains("Strikethrough").is_none(), "not Strikethrough");
 }
 
 #[test]
@@ -3531,7 +3531,7 @@ fn attachment_card_menu_row() {
     let mut h = attachment_harness(|app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
     h.state_mut().views[0].session.comments.select_only((0, 0));
     h.run_steps(2);
-    h.get_by_label("More").click();
+    card_options(&h).click();
     h.run_steps(2);
     h.get_by_label("Copy text");
     h.get_by_label("Save attachment…");
@@ -3867,8 +3867,7 @@ fn a_closed_comments_panel_stays_closed_when_picking_comment_tools() {
     assert!(h.execute("comment.highlight"));
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), Some(RightPanel::Comments), "Acrobat opens Comments with the tools");
-    // In IconicMode::Rail clicking the active Comments rail button toggles the panel closed.
-    h.get_by_role_and_label(Role::Button, "Comments").click();
+    h.get_by_label("Close the side panel").click();
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), None);
     for tool in ["select", "comment.underline", "comment.note", "comment.highlight"] {
@@ -3883,12 +3882,12 @@ fn a_closed_comments_panel_stays_closed_when_picking_comment_tools() {
     let mut again = crate::control::new_app();
     again.apply_settings(&h.state().settings_snapshot());
     assert!(again.comments_panel_closed, "the choice survives a restart");
-    // Opening it again from the rail lets the tools open it once more.
-    h.get_by_role_and_label(Role::Button, "Comments").click();
+    // Opening it again from the page strip lets the tools open it once more.
+    h.get_by_label("Show or hide the side panel").click();
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), Some(RightPanel::Comments));
     assert!(!h.state().comments_panel_closed);
-    // What the rail and View menu call; "Bookmarks" labels two controls on screen.
+    // What the page strip and the View menu call.
     h.state_mut().choose_right_panel(Some(RightPanel::Bookmarks));
     h.state_mut().choose_right_panel(None);
     h.run_steps(2);
@@ -4799,7 +4798,9 @@ fn shows_text(n: &egui_kittest::kittest::AccessKitNode<'_>, text: &str) -> bool 
 /// keeps its size on screen at any zoom, and the app maps the result back to user space.
 #[test]
 fn a_pop_up_resized_on_a_turned_page_stays_in_place() {
-    let mut h = harness_with_bytes(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), |app| app.views[0].view.rotation = 90);
+    // The window is tall enough to show the whole of the pop-up, low on the turned page, also once it is taller.
+    let size = egui::vec2(1400.0, 1200.0);
+    let mut h = harness_with_size(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), size, |app| app.views[0].view.rotation = 90);
     let window = popup_rect(&h, "Alpha");
     let corner = window.right_bottom() - egui::vec2(3.0, 3.0);
     drag(&mut h, corner, corner + egui::vec2(80.0, 60.0));
@@ -4952,54 +4953,22 @@ fn freehand_highlighter_draws_translucent_yellow_ink() {
     assert!(h.state().views[0].session.comments.selection().is_empty());
 }
 
-/// The rail drawer's search field: a `TextField::search`, which reports a text input named for the
-/// search (the framework has no separate search role).
-fn drawer_search<'a>(h: &'a Harness<'static, PdfCraftApp>) -> Option<egui_kittest::Node<'a>> {
-    h.query_all_by(|n| n.role() == Role::TextInput && n.label().is_some_and(|l| l.to_lowercase().contains("search"))).next()
-}
-
+/// A tool without a button of its own is picked from More, and draws; one with a button takes its place.
 #[test]
-fn hotbar_picker_adds_and_runs_freehand_highlight() {
+fn the_freehand_highlighter_is_picked_from_more() {
+    use pdfcraft_ui_egui::comments::CommentTool;
     let mut h = harness(|_| {});
-    h.get_by_label("Edit toolbar").click();
+    h.get_by_role_and_label(Role::Button, "More").click();
     h.run_steps(3);
-    drawer_search(&h).expect("the drawer's search field").click();
-    h.run_steps(2);
-    drawer_search(&h).expect("the drawer's search field").type_text("freehand");
-    h.run_steps(3);
-    let drag_to_rail = |h: &mut Harness<'static, PdfCraftApp>, label: &str| {
-        let from = h.get_by_role_and_label(Role::ListItem, label).rect().center();
-        let opener = h.get_by_label("Edit toolbar").rect().center();
-        // A new slot is created by dropping on the leading third of an existing slot.
-        let slot = h
-            .query_all_by_role_and_label(Role::Button, "Select")
-            .find(|button| (button.rect().center().x - opener.x).abs() < 8.0)
-            .expect("the rail's Select slot")
-            .rect();
-        let to = egui::pos2(slot.center().x, slot.top() + slot.height() * 0.1);
-        drag(h, from, to);
-        h.run_steps(3);
-    };
-    drag_to_rail(&mut h, "Freehand-Highlight");
-    drag_to_rail(&mut h, "Draw freehand");
-    // The drawer stays open after adding a tool; the opener closes it.
-    assert!(drawer_search(&h).is_some(), "the drawer stays open");
-    h.get_by_label("Edit toolbar").click();
-    h.run_steps(3);
-    // The slots are kept across a restart.
-    let saved = h.state().settings_snapshot();
-    drop(h);
-    let mut h = harness(move |app| app.apply_settings(&saved));
-    // The new tool runs from its slot: it arms the freehand highlighter, which draws ink with it.
-    h.query_all_by_role_and_label(Role::Button, "Freehand-Highlight").last().expect("the slot after a restart").click();
-    h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::Comment(pdfcraft_ui_egui::comments::CommentTool::FreehandHighlight));
+    press_row(&mut h, "Mark up text");
+    press_row(&mut h, "Freehand-Highlight");
+    assert_eq!(h.state().quick_tool, QuickTool::Comment(CommentTool::FreehandHighlight));
     drag_pt(&mut h, (40.0, 100.0), (240.0, 100.0));
     let c = comments(&h);
     assert_eq!((c.len(), c[0].intent.as_deref()), (1, Some("FreehandHighlight")), "{c:?}");
-    h.query_all_by_role_and_label(Role::Button, "Draw freehand").last().expect("the second slot").click();
+    h.get_by_role_and_label(Role::Button, "Add a sticky note").click();
     h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::Comment(pdfcraft_ui_egui::comments::CommentTool::Ink));
+    assert_eq!(h.state().quick_tool, QuickTool::Comment(CommentTool::Note));
 }
 
 fn edit_composer_preserves_only_typewriter_whitespace(kind: u8) {
@@ -5703,27 +5672,28 @@ fn edit_copy_is_off_for_a_selected_comment_while_preparing_a_form() {
     assert!(crate::support::menu_row(&h, "Copy").accesskit_node().is_disabled(), "Edit ▸ Copy is greyed out while preparing a form");
 }
 
-/// Full screen hides the rail and its drawer, which don't come back with the rail: back from full
-/// screen, a Delete on the pass that shows the rail again removes the selected comment with
-/// nothing over it. The drawer came back, drawn after that pass's keys.
+/// Full screen hides the mode's tools and the menu open from them, which doesn't come back with them: back from full
+/// screen, a Delete on the pass that shows them again removes the selected comment with nothing over it.
 #[test]
-fn full_screen_closes_the_hotbar_tools_window() {
+fn full_screen_closes_the_tools_open_menu() {
+    let more = |h: &Harness<'static, PdfCraftApp>| h.query_by_role_and_label(Role::Button, "More").is_some();
+    let open = |h: &Harness<'static, PdfCraftApp>| row_of_menu(h, "Mark up text").is_some();
     let mut h = selected_square();
-    h.get_by_label("Edit toolbar").click();
+    h.get_by_role_and_label(Role::Button, "More").click();
     h.run_steps(3);
-    assert!(drawer_search(&h).is_some(), "the rail's drawer is open");
+    assert!(open(&h), "the menu is open");
     support::fire_menu(&mut h, "view.full_screen");
     h.run_steps(4);
     assert!(h.state().full_screen(), "full screen");
-    assert!(h.query_by_label("Edit toolbar").is_none() && drawer_search(&h).is_none(), "the rail and its drawer are hidden");
+    assert!(!more(&h) && !open(&h), "the tools and their menu are hidden");
     h.run_steps(3);
-    assert!(drawer_search(&h).is_none(), "and stay hidden");
+    assert!(!open(&h), "and stay hidden");
     // Back, as a native menu's click is, between passes.
     support::fire_menu(&mut h, "view.full_screen");
     h.key_press(egui::Key::Delete);
     h.run_steps(4);
-    assert!(!h.state().full_screen(), "back from full screen");
-    assert!(drawer_search(&h).is_none(), "the drawer didn't come back");
+    assert!(!h.state().full_screen() && more(&h), "back from full screen");
+    assert!(!open(&h), "the menu didn't come back");
     assert!(comments(&h).is_empty(), "Delete removed the comment");
 }
 
@@ -5769,7 +5739,7 @@ fn edit_delete_from_a_native_menu_under_the_full_screen_prompt_leaves_the_commen
 #[test]
 fn properties_dialog_makes_the_text_box_font_size_default() {
     let blue = [0.0, 0.47, 0.84];
-    let mut h = harness(|_| {});
+    let mut h = visible_page_harness(|_| {});
     let font_size_of_last = |h: &Harness<'static, PdfCraftApp>| {
         let s = h.state();
         let doc = s.session.get(s.views[0].id).unwrap();
@@ -5809,7 +5779,7 @@ fn properties_dialog_makes_the_text_box_font_size_default() {
 
         // The default survives a restart.
         let saved = h.state().settings_snapshot();
-        let mut fresh = harness(move |app| {
+        let mut fresh = visible_page_harness(move |app| {
             app.apply_settings(&saved);
             app.set_option(&egui::Context::default(), "quick", quick).unwrap();
         });
@@ -5859,7 +5829,7 @@ fn set_status_row() {
     h.set_option("quick", "select").unwrap();
     h.state_mut().views[0].session.comments.select_only((0, 0));
     h.run_steps(2);
-    h.get_by_label("More").click();
+    card_options(&h).click();
     h.run_steps(2);
     h.get_by_label("Set status").click();
     h.run_steps(2);

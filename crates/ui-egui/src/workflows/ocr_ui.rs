@@ -350,8 +350,8 @@ fn draft_from(d: &mut OcrDraft, fields: &DialogFields, count: usize) {
 }
 
 /// The Recognize Text dialog over `fields`, in a document of `count` pages whose current page is
-/// `current` (1-based): the pages, the settings, the skip options and the output folder, with the
-/// engine notice under them and OK off while the chosen engine cannot run.
+/// `current`, counted from 0: the pages, the settings, the skip options and the output folder, with
+/// the engine notice under them and OK off while the chosen engine cannot run.
 fn recognize_dialog(fields: &mut DialogFields, count: usize, current: usize) -> ParamDialog<'_> {
     let engine = EngineChoice::parse(fields.text("engine").unwrap_or_default());
     let reason = engine_unavailable_text(engine);
@@ -499,7 +499,7 @@ impl PdfCraftApp {
             return;
         }
         let count = self.session.get(id).map_or(1, |d| d.info.pages.len().max(1));
-        let current = self.views[vi].current() + 1;
+        let current = self.views[vi].current();
         let fields = fields_from(&self.ocr_draft, count);
         let dialog = HostedParamDialog::new(ctx, "ocr.recognize", fields, move |f| recognize_dialog(f, count, current)).held_ok();
         // PLAN: assumed `crate::dialogs::host::open(app: &mut PdfCraftApp, dialog: HostedParamDialog)` from pdf-dialogs-w4.
@@ -616,10 +616,8 @@ impl PdfCraftApp {
     /// covers at least half of it. Needs no OCR models, so the rules can be tested without them;
     /// the page's own text is judged by the run itself.
     fn scan_to_read(&mut self) -> Option<ScanToRead> {
-        // Edit is on when its panel is open (the Edit tab) or Edit text & images or Add text is picked,
-        // the same test the page view uses for editing content.
-        let editing = (self.left_open() && self.left == crate::LeftPanel::Tool("edit"))
-            || matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText);
+        // Edit is on as the mode, or while Edit text & images or Add text is in hand.
+        let editing = self.mode == crate::Mode::Edit || matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText);
         // Not in Read mode (which leaves the Edit tool picked but is not editing) and not beneath a
         // dialog or prompt: nothing may change the document under those. It is tried again once
         // they are gone.
@@ -1218,7 +1216,7 @@ fn recognize_guarded<T>(recognize: impl FnOnce() -> Result<T, String>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LeftPanel, Mode, QuickTool};
+    use crate::{Mode, QuickTool};
     use craft::host::{AppInfo, ManualJobs};
     use pdfcraft_engine::ocr::{Recognizer, Recognizers};
     use pdfcraft_engine::{Edit, Session};
@@ -1233,7 +1231,7 @@ mod tests {
     fn app_with(pdf: Vec<u8>) -> PdfCraftApp {
         let mut app = PdfCraftApp::for_unit_tests();
         app.open_bytes(&egui::Context::default(), "doc.pdf", None, pdf).unwrap();
-        app.quick_tool = QuickTool::EditText;
+        app.enter_mode(&egui::Context::default(), Mode::Edit);
         app
     }
 
@@ -1247,7 +1245,7 @@ mod tests {
         let host = craft::host::Host::builder(AppInfo { id: "pdfcraft-test", name: "PDFount", version: "0" }).jobs(jobs.clone()).build();
         let mut app = PdfCraftApp::for_unit_tests_on(Arc::new(host));
         app.open_bytes(&egui::Context::default(), "doc.pdf", None, scan()).unwrap();
-        app.quick_tool = QuickTool::EditText;
+        app.enter_mode(&egui::Context::default(), Mode::Edit);
         (app, jobs)
     }
 
@@ -1326,14 +1324,14 @@ mod tests {
     #[test]
     fn only_edit_being_on_starts_it() {
         let mut app = app_with(scan());
+        app.enter_mode(&egui::Context::default(), Mode::Comment);
+        assert_eq!(found(&mut app), None, "another mode");
+        app.quick_tool = QuickTool::AddText;
+        assert_eq!(found(&mut app), Some(0), "an editing tool there");
+        // The mode counts whatever tool is in hand.
+        app.enter_mode(&egui::Context::default(), Mode::Edit);
         app.quick_tool = QuickTool::Select;
-        assert_eq!(found(&mut app), None, "another tool");
-        // The Edit tab's panel counts, as for the page view, with no tool picked.
-        app.left = LeftPanel::Tool("edit");
-        app.set_left_open(true);
-        assert_eq!(found(&mut app), Some(0), "the Edit panel");
-        app.set_left_open(false);
-        assert_eq!(found(&mut app), None, "the Edit panel closed");
+        assert_eq!(found(&mut app), Some(0), "the Edit mode");
     }
 
     #[test]

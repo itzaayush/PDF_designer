@@ -17,6 +17,12 @@ const FIXTURE: &[u8] = b"%PDF-1.7
 trailer << /Root 1 0 R >>
 %%EOF";
 
+/// Presses Export in the open dialog: the window's own Export stands behind it.
+fn press_export(h: &Harness<'static, pdfcraft_ui_egui::PdfCraftApp>) {
+    let dialog = h.get_by_role(egui::accesskit::Role::Dialog);
+    dialog.get_by_label("Export").click();
+}
+
 #[test]
 fn export_dialogs_write_images_and_text() {
     let files = Arc::new(ScriptedFiles::answering((0..4).map(|_| Picked::Paths(vec!["/out".into()]))));
@@ -35,7 +41,7 @@ fn export_dialogs_write_images_and_text() {
     assert!(h.execute("export.image"));
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Export to Image");
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -45,7 +51,7 @@ fn export_dialogs_write_images_and_text() {
     h.get_by_label_contains("Exported 2 images");
     assert!(h.execute("export.text"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -54,7 +60,7 @@ fn export_dialogs_write_images_and_text() {
     assert!(h.execute("export.all_images"));
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Export All Images");
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -66,7 +72,7 @@ fn export_dialogs_write_images_and_text() {
     h.run_steps(4);
     assert!(h.execute("export.all_images"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -177,7 +183,7 @@ fn export_to_image_proposes_the_documents_folder_and_remembers_per_document_in_s
     // First export of doc A proposes doc A's folder; user picks `picked_dir`.
     assert!(h.execute("export.image"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -186,7 +192,7 @@ fn export_to_image_proposes_the_documents_folder_and_remembers_per_document_in_s
     // Second export of doc A in the same run proposes the folder picked for doc A.
     assert!(h.execute("export.image"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -201,7 +207,7 @@ fn export_to_image_proposes_the_documents_folder_and_remembers_per_document_in_s
     assert_eq!(h.state().session.get(h.state().views[0].id).and_then(|d| d.path.as_deref()), Some(doc_a_moved_path_str.as_str()));
     assert!(h.execute("export.image"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);
@@ -213,7 +219,7 @@ fn export_to_image_proposes_the_documents_folder_and_remembers_per_document_in_s
     h.run_steps(4);
     assert!(h.execute("export.image"));
     h.run_steps(2);
-    h.get_by_label("Export").click();
+    press_export(&h);
     h.run_steps(4);
     jobs.run_all();
     h.run_steps(4);

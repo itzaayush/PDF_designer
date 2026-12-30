@@ -295,6 +295,26 @@ pub fn outside_menus<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &str) -> e
     h.get_by(move |n| n.role() != egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(label.as_str()))
 }
 
+/// The colours of PDFount's own theme in `mode`, at standard contrast and the density the app has.
+pub fn theme_colors(mode: craft::theme::Mode) -> craft::theme::ColorTokens {
+    let file = craft::theme::format::parse(include_bytes!("../../../src/look/verdigris.json")).expect("the theme reads");
+    let appearance = craft::theme::Appearance {
+        mode,
+        contrast: craft::theme::Contrast::Standard,
+        size: craft::theme::Size::Comfortable,
+        text_size: Default::default(),
+        reduced_motion: false,
+    };
+    craft::theme::resolve(&file.theme, appearance, None).tokens.color
+}
+
+/// The tab of the mode switch that reads `word`: Read, Edit, Comment, Pages, Forms or Protect.
+pub fn mode_tab<'h>(h: &'h Harness<'static, PdfCraftApp>, word: &str) -> egui_kittest::Node<'h> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut tabs = h.get_by_role_and_label(egui::accesskit::Role::TabList, "Modes").children();
+    tabs.find(|tab| tab.accesskit_node().label().as_deref() == Some(word)).unwrap_or_else(|| panic!("no mode {word:?}"))
+}
+
 /// Whether the test `name` must skip because the interface fonts lack a glyph for a character it
 /// draws: one in `text` or in the catalog of the interface `language`. egui 0.37 test harnesses
 /// panic on a missing glyph, and Japanese, Chinese and Thai faces come only from the optional

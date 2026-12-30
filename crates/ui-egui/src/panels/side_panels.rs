@@ -484,9 +484,14 @@ fn refused() -> String {
     crate::i18n::t("The dock does not allow that change to this panel").to_owned()
 }
 
-/// Opens or closes `panel` in the workspace, the one write path for panel visibility.
+/// Opens or closes `panel` in the workspace, the one write path for panel visibility. The side panel opened last, by
+/// the user or for them, is the one F4 brings back.
 fn show_panel(app: &mut PdfCraftApp, panel: PanelId, visible: bool) -> Result<(), String> {
-    set_shown(Arc::make_mut(&mut app.dock), panel, visible).map_err(|_| refused())
+    set_shown(Arc::make_mut(&mut app.dock), panel, visible).map_err(|_| refused())?;
+    if let Some(side) = panel.side().filter(|_| visible) {
+        app.last_right = side;
+    }
+    Ok(())
 }
 
 /// A side panel in a column collapses to an icon. A panel docked at the document's edge

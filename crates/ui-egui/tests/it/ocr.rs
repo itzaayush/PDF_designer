@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use crate::support::AppHarness as _;
 use craft::host::{InlineJobs, Picked, ScriptedFiles};
+use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use pdfcraft_engine::ocr::{OcrPage, OcrSettings, PlacedWord};
 use pdfcraft_engine::{AddedText, Edit, Session, export};
 use pdfcraft_ui_egui::PdfCraftApp;
@@ -25,11 +26,13 @@ fn set_field(h: &mut Harness<'_, PdfCraftApp>, field: &str, value: serde_json::V
     h.run_steps(2);
 }
 
-/// Presses OK of the open Recognize Text dialog.
+/// Presses OK of the open Recognize Text dialog, which it answers once the run has started.
 fn confirm_recognize(h: &mut Harness<'_, PdfCraftApp>) {
-    let ctx = h.ctx.clone();
-    assert!(h.state_mut().dialogs.confirm::<craft::ui::patterns::form_dialogs::HostedParamDialog>(&ctx), "OK was enabled");
+    let ok = h.get_by_role_and_label(Role::Button, "Recognize text");
+    assert!(!ok.accesskit_node().is_disabled(), "OK is enabled");
+    ok.click();
     h.run_steps(3);
+    assert!(!crate::support::dialog_open(h), "the run started, so the dialog closed");
 }
 
 /// The text of the notice on screen.
@@ -40,11 +43,16 @@ fn notice(h: &Harness<'_, PdfCraftApp>) -> String {
 
 /// A one-page PDF that is only a picture of a sentence.
 fn scan() -> Vec<u8> {
+    scans(1)
+}
+
+/// A PDF of `pages` pages, each only a picture of a sentence.
+fn scans(pages: usize) -> Vec<u8> {
     let mut s = Session::new();
     let text = s.create_from_text("t", "Recognize these scanned words").unwrap();
     let id = s.open("text.pdf", None, text, None).unwrap();
     let png = export::Exporter::new(s.get(id).unwrap()).png(0, 150.0).unwrap();
-    s.create_from_images(&[("scan.png".into(), png)]).unwrap().to_vec()
+    s.create_from_images(&vec![("scan.png".to_string(), png); pages]).unwrap().to_vec()
 }
 
 /// A one-page PDF of real text, no picture.
@@ -80,6 +88,29 @@ fn recognize_text_dialog_adds_searchable_text() {
     let app = h.state();
     let id = app.active_ids().unwrap().1;
     assert_eq!(app.session.get(id).unwrap().can_undo(), Some("Recognize text"));
+}
+
+/// Current page is offered by the number of the page in view, and reads that page and no other.
+#[test]
+fn recognize_text_offers_and_reads_the_page_in_view() {
+    let mut h = edit_harness(scans(3));
+    h.set_option("page", "2").unwrap();
+    h.run_steps(4);
+    assert_eq!(h.state().views[0].current(), 1);
+    assert!(h.execute("ocr.recognize"));
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::RadioButton, "Current page (2)").click();
+    h.run_steps(2);
+    if !pdfcraft_engine::ocr::available() {
+        eprintln!("skipped: OCR models not installed");
+        return;
+    }
+    confirm_recognize(&mut h);
+    assert!(h.state().ocr_run.is_none(), "finished");
+    let app = h.state();
+    let doc = app.session.get(app.active_ids().unwrap().1).unwrap();
+    let read: Vec<usize> = (0..3).filter(|page| doc.text_blocks(*page).iter().any(|block| block.invisible)).collect();
+    assert_eq!(read, [1], "only page 2 got recognized words: {}", notice(&h));
 }
 
 #[test]

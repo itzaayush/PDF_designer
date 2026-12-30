@@ -292,6 +292,7 @@ impl PdfCraftApp {
             last_right: RightPanel::Comments,
             inspector_width: None,
             tools_revealed: false,
+            tool_awaits_document: false,
             mode_before_read: Mode::Comment,
             full_menu_bar: false,
             changes: Default::default(),

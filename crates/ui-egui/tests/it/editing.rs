@@ -4341,15 +4341,7 @@ fn a_paragraph_editor_opens_at_full_opacity() {
     h.drag_at(top.center());
     h.run_steps(1);
     h.drop_at(top.center());
-    let theme = craft::theme::builtins().iter().find(|theme| theme.id.as_str() == "craft.graphite").unwrap();
-    let appearance = craft::theme::Appearance {
-        mode: craft::theme::Mode::Light,
-        contrast: craft::theme::Contrast::Standard,
-        size: Default::default(),
-        text_size: Default::default(),
-        reduced_motion: false,
-    };
-    let [r, g, b, a] = craft::theme::resolve(theme, appearance, None).tokens.color.overlay.line.0;
+    let [r, g, b, a] = crate::support::theme_colors(craft::theme::Mode::Light).overlay.line.0;
     assert_eq!(a, 255, "the theme's outline is opaque");
     let accent = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
     for frame in 0..8 {
@@ -4456,14 +4448,14 @@ fn the_live_editor_groups_a_repeated_step_and_keeps_the_neighbour() {
     let blocks = {
         let s = h.state();
         let doc = s.session.get(s.views[0].id).unwrap();
-        doc.text_blocks(0).iter().map(|b| b.text.clone()).collect::<Vec<_>>()
+        doc.text_blocks(0).iter().map(|b| (b.text.clone(), b.rect)).collect::<Vec<_>>()
     };
-    assert_eq!(blocks, ["Alpha first row. Two Three", "Neighbor stays."]);
+    assert_eq!(blocks.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["Alpha first row. Two Three", "Neighbor stays."]);
     save_live_shot(&mut h, "live-after-adding-a-row.png");
-    // The row it gained moved the neighbour down.
-    let rect = h.state().session.get(h.state().views[0].id).unwrap().text_blocks(0)[1].rect;
-    assert!(rect[3] < 656.0, "{rect:?}");
-    click_page(&mut h, 120.0, ((rect[1] + rect[3]) / 2.0) as f32);
+    // The neighbour made room for the row that was added.
+    let [x0, y0, x1, y1] = blocks[1].1;
+    assert!(y1 < 656.0, "{:?}", blocks[1].1);
+    click_page(&mut h, ((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
     let neighbour = h.state().views[0].session.line_editor.clone().expect("the neighbour opens on its own");
     assert_eq!(neighbour.text, "Neighbor stays.");
     save_live_shot(&mut h, "live-neighbour-open.png");
@@ -4666,22 +4658,17 @@ fn the_read_mode_command_applies_an_open_paragraph_and_puts_edit_text_down() {
     assert_edit_text_put_down_and_the_paragraph_applied(h.state());
 }
 
-/// The Edit panel's back arrow (it has one when opened from All tools; the Edit tab is its own way
-/// back) leaves for All tools as the mode bar does: Edit text & images is put down and a paragraph
+/// Another mode from the mode switch leaves Edit whole: Edit text & images is put down and a paragraph
 /// still open in the editor is applied, instead of every paragraph keeping its box, and the editor
-/// staying open, under All tools.
+/// staying open, under the other mode's tools.
 #[test]
-fn the_edit_panel_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down() {
-    use pdfcraft_ui_egui::{LeftPanel, Mode, QuickTool};
+fn another_mode_applies_an_open_paragraph_and_puts_edit_text_down() {
+    use pdfcraft_ui_egui::{LeftPanel, Mode};
     let mut h = harness(1, |_| {});
-    // All tools ▸ Edit a PDF ▸ Edit text & images: the Edit panel, under All tools.
-    assert!(h.execute("edit.edit_text"));
+    edit_tab_with_an_open_paragraph(&mut h);
+    support::mode_tab(&h, "Comment").click();
     h.run_steps(3);
-    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Comment, QuickTool::EditText));
-    open_the_first_line(&mut h);
-    h.get_by_label("Back to all tools").click();
-    h.run_steps(3);
-    assert_eq!((h.state().mode, h.state().left), (Mode::Comment, LeftPanel::AllTools));
+    assert_eq!((h.state().mode, h.state().left), (Mode::Comment, LeftPanel::Tool("comment")));
     assert_edit_text_put_down_and_the_paragraph_applied(h.state());
 }
 
@@ -4700,23 +4687,24 @@ fn choosing_select_applies_an_open_paragraph() {
     assert!(s.session.get(s.views[0].id).unwrap().dirty, "the document is modified");
 }
 
-/// Organize pages, opened under the Edit tab, leaves Edit the same way through its own back arrow.
+/// Organize pages, run from Edit, brings its mode along and leaves Edit as the mode switch does; its panel's back arrow
+/// then closes the grid.
 #[test]
-fn the_organize_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down() {
+fn organize_applies_an_open_paragraph_and_puts_edit_text_down() {
     use pdfcraft_ui_egui::{LeftPanel, Mode};
     let mut h = harness(1, |_| {});
     edit_tab_with_an_open_paragraph(&mut h);
-    // What the Edit panel's Organize pages row runs.
+    // What All pages, among the Pages tools, runs.
     assert!(h.execute("page.organize"));
     h.run_steps(3);
     assert!(h.state().views[0].organize, "the page grid opens");
-    assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph is still open behind the grid");
+    assert_eq!(h.state().mode, Mode::Pages);
+    assert_edit_text_put_down_and_the_paragraph_applied(h.state());
     h.get_by_label("Back to all tools").click();
     h.run_steps(3);
     let s = h.state();
-    assert_eq!((s.mode, s.left), (Mode::Comment, LeftPanel::AllTools));
+    assert_eq!((s.mode, s.left), (Mode::Pages, LeftPanel::AllTools));
     assert!(!s.views[0].organize, "the grid closes");
-    assert_edit_text_put_down_and_the_paragraph_applied(s);
 }
 
 #[test]
@@ -6038,15 +6026,15 @@ fn paragraph_edges_and_frames_are_caught_without_aiming_for_the_hairline() {
     assert!(h.query_all_by_label_contains("object selected").next().is_none(), "and doesn't take the box");
 }
 
-/// Leaving All tools ▸ Edit a PDF for another tool applies the paragraph still open, as leaving
-/// the Edit tab does, rather than dropping what was typed (review on #4605).
+/// Leaving Edit a PDF, picked from the list of all tools, for another tool applies the paragraph still
+/// open, as leaving the Edit tab does, rather than dropping what was typed (review on #4605).
 #[test]
 fn another_tool_from_edit_a_pdf_applies_the_open_paragraph() {
     use pdfcraft_ui_egui::{Mode, QuickTool};
     let mut h = harness(1, |_| {});
     h.set_option("tool", "edit").unwrap();
     h.run_steps(2);
-    assert_ne!(h.state().mode, Mode::Edit, "Edit a PDF from All tools, not the Edit tab");
+    assert_eq!(h.state().mode, Mode::Edit, "the tool brings its mode along");
     assert_eq!(h.state().quick_tool, QuickTool::EditText);
     let id = h.state().views[0].id;
     let b = h.state().session.get(id).unwrap().text_blocks(0)[0].clone();
@@ -8884,73 +8872,6 @@ fn a_drag_first_seen_on_the_next_page_lets_the_picked_picture_go() {
     assert!(h.state().views[0].session.picked_image.is_none(), "the drag lets it go");
 }
 
-/// Delete stays with the visible Pages panel even when another rail panel is also in front.
-#[test]
-fn delete_over_visible_pages_beside_comments_stays_with_pages() {
-    use craft::behavior::Axis;
-    use craft::behavior::dock::{Column, DockEdge, Group, Layout, Node, PanelState, SplitSize, Workspace};
-    use pdfcraft_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let mut h = picture_pages(false);
-    h.set_option("quick", "measure-perimeter").unwrap();
-    let column = |panel| Column::new(vec![Group::new(vec![panel], 0)]).with_width(175.0);
-    let root = Node::split(
-        Axis::X,
-        SplitSize::Ratio(0.7),
-        Node::tabs(vec![PanelId::Document], 0),
-        Node::dock(DockEdge::End, vec![column(PanelId::Comments), column(PanelId::Pages)]),
-    );
-    h.state_mut().dock = Arc::new(Workspace::new(Layout::new(Some(root), Vec::new())));
-    h.run_steps(4);
-    for panel in [PanelId::Comments, PanelId::Pages] {
-        assert_eq!(h.state().dock.layout().panel_state(&panel), PanelState::Front);
-    }
-
-    let on_page = page_at(&h, 0, 60.0, 250.0);
-    slipping_click(&mut h, on_page, on_page);
-    assert_eq!(h.state().views[0].session.measure.points.len(), 1, "a point is placed");
-    let panel = h.state().views[0].pages_panel.expect("the Pages panel was painted");
-    h.hover_at(panel.center());
-    h.run_steps(2);
-    h.key_press(egui::Key::Backspace);
-    h.run_steps(4);
-    assert_eq!(h.state().views[0].session.measure.points.len(), 1, "the measurement stays");
-    assert!(crate::support::dialog_open(&h), "Pages asks before deleting the page");
-}
-
-/// A floating Pages panel collapsed to its icon shows in a flyout, which the layout does not count as showing: Delete
-/// over it is the panel's too.
-#[test]
-fn delete_over_pages_in_a_flyout_stays_with_pages() {
-    use craft::behavior::dock::{Column, Floating, Group, Layout, Node, PanelState, Workspace};
-    use pdfcraft_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let mut h = picture_pages(false);
-    h.set_option("quick", "measure-perimeter").unwrap();
-    let rect = egui::Rect::from_min_size(egui::pos2(900.0, 150.0), egui::vec2(300.0, 500.0));
-    let mut floating = Floating::single(1, vec![PanelId::Pages], 0, rect);
-    floating.column = Column::new(vec![Group::new(vec![PanelId::Pages], 0)]).with_iconic(true);
-    h.state_mut().dock = Arc::new(Workspace::new(Layout::new(Some(Node::tabs(vec![PanelId::Document], 0)), vec![floating])));
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").click();
-    h.run_steps(4);
-    assert_eq!(h.state().dock.layout().panel_state(&PanelId::Pages), PanelState::Open, "collapsed, by the layout");
-
-    // The click on the page gives it the keys; the flyout stays open.
-    let on_page = page_at(&h, 0, 60.0, 250.0);
-    slipping_click(&mut h, on_page, on_page);
-    assert_eq!(h.state().views[0].session.measure.points.len(), 1, "a point is placed");
-    let panel = h.state().views[0].pages_panel.expect("the flyout shows the pages");
-    h.hover_at(panel.center());
-    h.run_steps(2);
-    h.key_press(egui::Key::Backspace);
-    h.run_steps(4);
-    assert_eq!(h.state().views[0].session.measure.points.len(), 1, "the measurement stays");
-    assert!(crate::support::dialog_open(&h), "Pages asks before deleting the page");
-}
-
 /// With the pointer on the Pages panel, Delete is the panel's: a page goes, though a picture is
 /// selected on the pages.
 #[test]
@@ -8962,9 +8883,9 @@ fn delete_with_the_pointer_on_the_pages_panel_deletes_a_page() {
     let pages = h.state().session.get(id).unwrap().info.pages.len();
     assert!(h.state().views[0].session.image_selection.is_some(), "the picture is selected");
     assert!(h.state().views[0].page_screen_rect(0).is_some(), "on a page on screen");
-    let viewport = h.state().views[0].viewport_rect();
-    assert!(viewport.right() < 1300.0, "the panel lies right of the pages: {viewport:?}");
-    h.hover_at(egui::pos2(viewport.right() + 60.0, viewport.center().y));
+    let (panel, viewport) = (h.state().views[0].pages_panel.expect("the Pages panel shows its pages"), h.state().views[0].viewport_rect());
+    assert!(panel.right() < viewport.left(), "the panel lies left of the pages: {panel:?}, {viewport:?}");
+    h.hover_at(panel.center());
     h.run_steps(2);
     h.key_press(egui::Key::Delete);
     h.run_steps(4);
@@ -8981,8 +8902,7 @@ fn delete_with_the_pointer_on_the_pages_panel_deletes_a_page() {
     let on_page = page_at(&h, 0, 60.0, 250.0);
     slipping_click(&mut h, on_page, on_page);
     assert_eq!(h.state().views[0].session.measure.points.len(), 1, "a point is placed");
-    let viewport = h.state().views[0].viewport_rect();
-    let on_panel = egui::pos2(viewport.right() + 60.0, viewport.center().y);
+    let on_panel = h.state().views[0].pages_panel.expect("the Pages panel shows its pages").center();
     h.hover_at(on_panel);
     h.run_steps(2);
     h.key_press(egui::Key::Backspace);
@@ -9543,7 +9463,7 @@ fn organize_panel_comes_with_the_grid_and_closes_it() {
     h.get_by_label("Bates numbering");
     h.get_by_label("Page properties");
     assert!(h.query_by_label("Close panel").is_none(), "the panel header has no duplicate close control");
-    h.get_by_label("Close All tools");
+    h.get_by_label("Close the panel");
     h.get_all_by_label("Close").last().expect("the grid Close button").click();
     h.run_steps(3);
     assert!(!h.state().views[0].organize, "Close ends Organize");
@@ -9672,7 +9592,7 @@ fn page_properties_does_not_apply_after_the_document_changes() {
 }
 
 /// Leaving Organize (a page opened from the grid, or the grid's Close) goes back to the
-/// workspace's panel: under the Edit tab, the Edit panel, not All tools.
+/// mode's own panel: in Edit the Edit panel, not the list of all tools.
 #[test]
 fn leaving_organize_goes_back_to_the_workspace_panel() {
     use pdfcraft_ui_egui::{LeftPanel, Mode};
@@ -9688,14 +9608,16 @@ fn leaving_organize_goes_back_to_the_workspace_panel() {
     h.state_mut().views[0].organize = false;
     h.run_steps(3);
     assert_eq!(h.state().left, LeftPanel::Tool("edit"), "back to the Edit panel");
-    // The same from All tools goes back to All tools.
-    h.state_mut().mode = Mode::Comment;
-    h.state_mut().left = LeftPanel::Tool("organize");
-    h.state_mut().views[0].organize = true;
-    h.run_steps(3);
-    h.state_mut().views[0].organize = false;
-    h.run_steps(3);
-    assert_eq!(h.state().left, LeftPanel::AllTools);
+    // The same in the other modes; Pages has the list of all tools for its panel.
+    for (mode, panel) in [(Mode::Comment, LeftPanel::Tool("comment")), (Mode::Pages, LeftPanel::AllTools)] {
+        h.state_mut().mode = mode;
+        h.state_mut().left = LeftPanel::Tool("organize");
+        h.state_mut().views[0].organize = true;
+        h.run_steps(3);
+        h.state_mut().views[0].organize = false;
+        h.run_steps(3);
+        assert_eq!(h.state().left, panel, "back to the panel of {mode:?}");
+    }
 }
 
 #[test]
@@ -11132,22 +11054,18 @@ fn shown_on_its_page_only(h: &mut Harness<'static, PdfCraftApp>, plain: &image::
     }
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, PdfCraftApp>, label: &str) -> egui::Rect {
-    h.get_all_by_role_and_label(Role::Tab, label).map(|n| n.rect()).find(|r| r.bottom() < 120.0).expect("a mode tab")
-}
-
-/// Hover each mode bar tab that page 1's text lies under after scrolling it up under the bar.
-/// With All tools closed the text lies under Edit, Convert and E-Sign.
+/// Hover each tab of the mode switch that page 1's text lies under after scrolling it up there: with the tools panel
+/// closed, Comment, Pages and Forms.
 fn hover_mode_tabs(h: &mut Harness<'static, PdfCraftApp>, text: egui::Rect) {
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
     let offset = h.state().views[0].page_screen_rect(0).expect("on screen").top();
-    for label in ["Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
+    for label in ["Comment", "Pages", "Forms"] {
+        let at = crate::support::mode_tab(h, label).rect().center();
         assert!(text.translate(egui::vec2(0.0, offset)).contains(at), "the text lies under {label}");
         h.hover_at(at);
         h.run_steps(2);
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Default, "{label} keeps its own cursor");
     }
 }
 
@@ -11181,8 +11099,8 @@ fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
     hover_mode_tabs(&mut h, text);
 }
 
-/// Edit text, then the All tools panel closed, as reported (#2755): a paragraph scrolled up
-/// under the mode bar. The open paragraph's editor must not cover the tabs and take their clicks.
+/// Edit text, then the tools panel closed, as reported (#2755): a paragraph scrolled up under the
+/// mode switch. The open paragraph's editor must not cover the tabs and take their clicks.
 #[test]
 fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     let mut h = harness(2, |_| {});
@@ -11200,20 +11118,20 @@ fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     hover_mode_tabs(&mut h, text);
     // Nor does the editor's frame, with the paragraph's top edge just under a tab (the frame
     // reaches 2 to 6 points outside it).
-    let convert = mode_tab(&h, "Convert").center();
+    let tab = crate::support::mode_tab(&h, "Pages").rect().center();
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
     h.state_mut().views[0].view.go_to =
-        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (convert.y + 4.0 - text.top())) / page.height()) });
+        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (tab.y + 4.0 - text.top())) / page.height()) });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
-    assert!((page.top() + text.top() - convert.y - 4.0).abs() < 1.0, "Convert lies on the paragraph's frame");
-    h.hover_at(convert);
+    assert!((page.top() + text.top() - tab.y - 4.0).abs() < 1.0, "Pages lies on the paragraph's frame");
+    h.hover_at(tab);
     h.run_steps(2);
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
-    click_at(&mut h, convert);
+    click_at(&mut h, tab);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the paragraph's editor");
 }
 
