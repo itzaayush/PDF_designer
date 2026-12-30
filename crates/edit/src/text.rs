@@ -44,6 +44,7 @@ mod interp;
 mod letters;
 mod lines;
 mod rewrite;
+mod structure;
 #[cfg(test)]
 pub(crate) mod test_pages;
 #[cfg(test)]

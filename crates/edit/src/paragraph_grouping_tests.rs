@@ -636,10 +636,100 @@ fn a_first_row_further_out_belongs_to_the_rows_below_it() {
         (72.0, "Jane E. Ihrig, Special Adviser to all of"),
         (96.0, "the Board"),
     ];
-    let content: String = [(700.0, 0..2), (664.0, 2..5), (613.6, 5..6), (592.0, 6..8)].into_iter().map(|(y, range)| typed_rows("F2", y, &rows[range])).collect();
+    let content: String =
+        [(700.0, 0..2), (664.0, 2..5), (613.6, 5..6), (592.0, 6..8)].into_iter().map(|(y, range)| typed_rows("F2", y, &rows[range])).collect();
     let joined = |range: std::ops::Range<usize>| rows[range].iter().map(|(_, text)| *text).collect::<Vec<_>>().join("\n");
     assert_eq!(editor_texts(&content), [joined(0..2), joined(2..5), joined(5..6), joined(6..8)]);
     // A heading that had room for the next word is no such row.
     let rows = [(72.0, "Definition 3"), (96.0, "Let this be a text that fills the row"), (96.0, "it stands in.")];
     assert_eq!(editor_texts(&typed_rows("F2", 700.0, &rows)), ["Definition 3", "Let this be a text that fills the row\nit stands in."]);
+}
+
+/// `content` on a page of a tagged document. `elements` are its structure elements, each a role and the number of the one
+/// around it; `owners` says which one each `/MCID` belongs to.
+fn tagged_page(content: &str, elements: &[(&str, Option<usize>)], owners: &[usize]) -> Document {
+    let mut doc = page(content, "Courier");
+    let root = doc.add(Object::Dict(Dict::new()));
+    let refs: Vec<_> = elements.iter().map(|_| doc.add(Object::Dict(Dict::new()))).collect();
+    for ((role, parent), element) in elements.iter().zip(&refs) {
+        doc.update_dict(*element, |d| {
+            d.set(b"S".to_vec(), Object::name(role));
+            d.set(b"P".to_vec(), Object::Ref(parent.map_or(root, |parent| refs[parent])));
+        })
+        .unwrap();
+    }
+    let owners = doc.add(Object::Array(owners.iter().map(|owner| Object::Ref(refs[*owner])).collect()));
+    let mut tree = Dict::new();
+    tree.set(b"Nums".to_vec(), Object::Array(vec![Object::Int(7), Object::Ref(owners)]));
+    let mut roles = Dict::new();
+    roles.set(b"Normal".to_vec(), Object::name("P"));
+    doc.update_dict(root, |d| {
+        d.set(b"Type".to_vec(), Object::name("StructTreeRoot"));
+        d.set(b"ParentTree".to_vec(), Object::Dict(tree));
+        d.set(b"RoleMap".to_vec(), Object::Dict(roles));
+    })
+    .unwrap();
+    doc.update_dict(pdfcraft_cos::ObjRef::new(1, 0), |d| d.set(b"StructTreeRoot".to_vec(), Object::Ref(root))).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    doc.update_dict(page, |d| d.set(b"StructParents".to_vec(), Object::Int(7))).unwrap();
+    reopen(&doc)
+}
+
+/// Word and form designers tag a link, and what stands before and after it, as pieces of their own. The structure tree says
+/// that they are one paragraph, and that the next row is another.
+#[test]
+fn the_structure_tree_says_which_pieces_are_one_paragraph() {
+    let piece = |id: usize, tag: &str, x: f64, y: f64, text: &str| format!("/{tag} <</MCID {id}>> BDC BT /F2 12 Tf {x} {y} Td ({text}) Tj ET EMC ");
+    let content = [
+        piece(0, "Normal", 72.0, 700.0, "See "),
+        piece(1, "Link", 100.8, 700.0, "Table 1"),
+        piece(2, "P", 151.2, 700.0, " and the rows"),
+        piece(3, "Link", 72.0, 685.6, "below it"),
+        piece(4, "P", 129.6, 685.6, " for more."),
+        piece(5, "P", 72.0, 671.2, "This is another."),
+    ]
+    .concat();
+    let elements = [("Document", None), ("Normal", Some(0)), ("Link", Some(1)), ("Link", Some(1)), ("P", Some(0))];
+    let texts = |doc: &Document| text::text_blocks(doc, 0).unwrap().into_iter().map(|b| b.editor_text).collect::<Vec<_>>();
+    let mut doc = tagged_page(&content, &elements, &[1, 2, 1, 3, 1, 4]);
+    let both = ["See Table 1 and the rows\nbelow it for more.", "This is another."];
+    assert_eq!(texts(&doc), both);
+    // An edit leaves it so.
+    let draft = both[0].replace("rows", "many rows");
+    text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
+    let after = texts(&reopen(&doc));
+    assert_eq!((after.len(), after[1].as_str()), (2, both[1]), "{after:?}");
+    // Without a tree the tags of the pieces are all there is.
+    let plain = page(&content, "Courier");
+    assert!(texts(&plain).len() > 2, "{:?}", texts(&plain));
+}
+
+/// Browsers wrap every piece in an element that means nothing, and word processors tag a bullet and the text of its item apart.
+#[test]
+fn elements_that_only_wrap_or_label_text_do_not_divide_it() {
+    let piece = |id: usize, tag: &str, x: f64, y: f64, text: &str| format!("/{tag} <</MCID {id}>> BDC BT /F2 12 Tf {x} {y} Td ({text}) Tj ET EMC ");
+    let content = [
+        piece(0, "NonStruct", 72.0, 700.0, "Contact "),
+        piece(1, "NonStruct", 129.6, 700.0, "our office"),
+        piece(2, "NonStruct", 201.6, 700.0, " for more."),
+        piece(3, "Lbl", 72.0, 660.0, "-"),
+        piece(4, "LBody", 86.4, 660.0, "Send the contract"),
+        piece(5, "NonStruct", 72.0, 620.0, "Loose text"),
+        piece(6, "NonStruct", 72.0, 580.0, "and more."),
+    ]
+    .concat();
+    let elements = [
+        ("Document", None),
+        ("P", Some(0)),
+        ("NonStruct", Some(1)),
+        ("Link", Some(1)),
+        ("NonStruct", Some(3)),
+        ("LI", Some(0)),
+        ("Lbl", Some(5)),
+        ("LBody", Some(5)),
+        ("NonStruct", Some(0)),
+    ];
+    let doc = tagged_page(&content, &elements, &[2, 4, 2, 6, 7, 8, 8]);
+    let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.editor_text).collect();
+    assert_eq!(texts, ["Contact our office for more.", "- Send the contract", "Loose text", "and more."]);
 }

@@ -502,6 +502,7 @@ fn text_lines_in(
     let ops = pieces.parse().ops;
     let properties = res.get(b"Properties").and_then(|o| doc.dict(o)).unwrap_or_default();
     carry.containers = std::sync::Arc::new(super::containers::Containers::collect(doc, &ops, &res));
+    carry.paragraphs = std::sync::Arc::new(super::structure::paragraphs(doc, &p.dict));
     let shown = interpret(doc, &ops, &res, &mut cache, &mut carry, None, actual_text.then_some(&properties))?;
     if let Some(blank_clips) = blank_clips {
         blank_clips.extend(shown.iter().filter(|s| (4..=7).contains(&s.state.render_mode) && !s.may_draw_outline).map(|s| s.op));
@@ -1144,6 +1145,8 @@ pub(super) fn reading_lines(doc: &Document, page: usize) -> Result<(Vec<TextLine
             text_left: *text_left,
             gap_space: false,
             containers,
+            // The sequences of a form are numbered for themselves.
+            paragraphs: std::sync::Arc::default(),
             at,
         };
         let stream = w.next_stream;

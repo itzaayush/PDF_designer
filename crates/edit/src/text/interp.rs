@@ -715,6 +715,8 @@ pub(super) struct Carry {
     /// Bytes of glyph text the rest of the page may still produce (see [`MAX_PAGE_TEXT`]).
     pub(super) text_left: usize,
     pub(super) containers: Arc<super::containers::Containers>,
+    /// The paragraph of the structure tree each `/MCID` of the page belongs to.
+    pub(super) paragraphs: Arc<HashMap<i64, usize>>,
     /// The operator indices of the `Do`s, from the page down, that draw these operators.
     pub(super) at: Vec<usize>,
     /// Whether the last run ended in a space read from a gap, with the next operator a `Tj` or
@@ -760,6 +762,7 @@ impl Carry {
             layers: Vec::new(),
             text_left: MAX_PAGE_TEXT,
             containers: Arc::default(),
+            paragraphs: Arc::default(),
             at: Vec::new(),
             gap_space: false,
         }
@@ -820,11 +823,11 @@ struct MarkedContent {
 }
 
 impl MarkedContent {
-    fn begin(&mut self, doc: &Document, op: &Op, index: usize, logical_text: Option<&Dict>, shown_count: usize) {
+    fn begin(&mut self, doc: &Document, op: &Op, index: usize, logical_text: Option<&Dict>, shown_count: usize, paragraphs: &HashMap<i64, usize>) {
         // Marked text paragraphs/headings are authoritative boundaries. Ignore artifacts and
         // inner spans, which inherit their enclosing region.
         let region = matches!(op.name(0), Some(b"P" | b"H" | b"H1" | b"H2" | b"H3" | b"H4" | b"H5" | b"H6" | b"LI" | b"TD" | b"TH"));
-        self.regions.push(if region { Some(index) } else { self.regions.last().copied().flatten() });
+
         // A layer named in the resources is told apart by its name, an inline one by where it opens.
         let layer = op.is("BDC") && op.name(0) == Some(b"OC".as_slice());
         self.layers
@@ -835,6 +838,9 @@ impl MarkedContent {
             Some(Object::Name(name)) => properties.get(name).and_then(|object| doc.dict(object)),
             other => other.and_then(Object::as_dict).cloned(),
         });
+        // The structure tree knows better than a tag, which every piece of a paragraph has.
+        let paragraph = list.as_ref().and_then(|dict| paragraphs.get(&dict.int(b"MCID")?)).copied();
+        self.regions.push(paragraph.or(region.then_some(index)).or_else(|| self.regions.last().copied().flatten()));
         let tagged = list.as_ref().is_some_and(|dict| dict.contains(b"MCID"));
         self.tagged.push(if tagged { Some(index) } else { self.tagged.last().copied().flatten() });
         let logical = list.as_ref().and_then(|dict| dict.get(b"ActualText")).and_then(|value| match value {
@@ -1296,7 +1302,7 @@ pub(super) fn interpret(
                     hard_break = true;
                     soft_break = false;
                 }
-                marked.begin(doc, op, i, logical_text, out.len());
+                marked.begin(doc, op, i, logical_text, out.len(), &carry.paragraphs);
             }
             b"EMC" => {
                 marked.end(i, &mut out);

@@ -133,11 +133,17 @@ fn the_number_of_an_item_goes_with_its_text() {
         let text: String = rows.iter().enumerate().map(|(i, text)| row(110.0, y - 14.4 * i as f64, text)).collect();
         row(72.0, y, &format!("{n}.")) + &text
     };
-    let first = ["The first of these items is as wide as the list, so that", "it has four rows, which leaves much room below its", "number, and the next number has room to stay where", "it is when the text goes."];
+    let first = [
+        "The first of these items is as wide as the list, so that",
+        "it has four rows, which leaves much room below its",
+        "number, and the next number has room to stay where",
+        "it is when the text goes.",
+    ];
     let mut doc = text_page(&[item(1, 700.0, &first), item(2, 630.0, &["The second item."]), item(3, 608.0, &["The third item."])].concat());
     let blocks = text_blocks(&doc, 0).unwrap();
     let text = blocks.iter().position(|b| b.text.starts_with("The first")).unwrap();
-    let draft = blocks[text].editor_text.replace("when the text goes.", "when the text goes, and now it says so much more that it needs another row.");
+    let draft =
+        blocks[text].editor_text.replace("when the text goes.", "when the text goes, and now it says so much more that it needs another row.");
     rewrite_block(&mut doc, 0, text, Some(&draft), &BlockStyle::default()).unwrap();
     let after = reopen(&doc);
     for (number, text, at) in [("1.", "The first", 700.0), ("2.", "The second", 615.6), ("3.", "The third", 593.6)] {
@@ -152,7 +158,8 @@ fn columns_of_short_paragraphs_do_not_move_for_each_other() {
     let column = |x: f64| {
         let pair = |n: usize| {
             let y = 700.0 - 36.0 * n as f64;
-            row(x, y, &format!("Person number {n}, who has a long title")) + &if n == 3 { String::new() } else { row(x + 24.0, y - 14.4, "and a bank") }
+            row(x, y, &format!("Person number {n}, who has a long title"))
+                + &if n == 3 { String::new() } else { row(x + 24.0, y - 14.4, "and a bank") }
         };
         (0..7).map(pair).collect::<String>()
     };
@@ -160,7 +167,8 @@ fn columns_of_short_paragraphs_do_not_move_for_each_other() {
     let blocks = text_blocks(&doc, 0).unwrap();
     let edited = blocks.iter().position(|b| b.text.starts_with("Person number 2")).unwrap();
     let draft = blocks[edited].editor_text.replace("a long title", "a long title that takes more room than there is");
-    let others = |doc: &Document| text_lines(doc, 0).unwrap().iter().filter(|l| l.rect[0] > 320.0).map(|l| (l.text.clone(), l.rect)).collect::<Vec<_>>();
+    let others =
+        |doc: &Document| text_lines(doc, 0).unwrap().iter().filter(|l| l.rect[0] > 320.0).map(|l| (l.text.clone(), l.rect)).collect::<Vec<_>>();
     let before = others(&doc);
     rewrite_block(&mut doc, 0, edited, Some(&draft), &BlockStyle::default()).unwrap();
     assert_eq!(others(&reopen(&doc)), before);

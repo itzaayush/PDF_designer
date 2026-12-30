@@ -388,7 +388,12 @@ impl Room<'_> {
         };
         let text_of = |label: &super::setting::TextRow| {
             let after = |r: &&super::setting::TextRow| {
-                r.along && r.row == 0 && r.block != label.block && (r.across - label.across).abs() < 1.5 && r.start > label.end - 0.5 && r.start - label.end < label.size * 5.0
+                r.along
+                    && r.row == 0
+                    && r.block != label.block
+                    && (r.across - label.across).abs() < 1.5
+                    && r.start > label.end - 0.5
+                    && r.start - label.end < label.size * 5.0
             };
             rows.iter().filter(after).min_by(|a, b| a.start.total_cmp(&b.start))
         };
