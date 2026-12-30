@@ -1,5 +1,5 @@
-//! A TrueType program reduced to the glyphs a document draws. Glyph ids stay as they are, so the
-//! PDF font dictionaries and the page content that number them need no change.
+//! A TrueType or OpenType/CFF program reduced to the glyphs a document draws. Glyph ids stay as
+//! they are, so the PDF font dictionaries and the page content that number them need no change.
 
 use std::collections::BTreeSet;
 
@@ -72,13 +72,22 @@ impl<'a> Outlines<'a> {
     }
 }
 
-/// `bytes`, a TrueType program, with the outlines of `glyphs` (and of the glyphs those are composed
-/// of) and glyph 0 only. The other glyph ids stay, empty.
+const DAMAGED: &str = "the font program's outlines can't be read";
+
+/// Whether the font may only be embedded whole (OS/2 `fsType`).
+pub fn prohibits_subsetting(bytes: &[u8]) -> bool {
+    FontRef::new(bytes).is_ok_and(|font| font.os2().is_ok_and(|t| t.fs_type() & NO_SUBSETTING != 0))
+}
+
+/// `bytes`, a TrueType or OpenType/CFF program, with the outlines of `glyphs` (and of the glyphs
+/// those are composed of) and glyph 0 only. The other glyph ids stay, empty.
 pub fn keep_glyphs(bytes: &[u8], glyphs: &BTreeSet<u16>) -> Result<Vec<u8>, String> {
-    const DAMAGED: &str = "the font program's outlines can't be read";
-    let font = FontRef::new(bytes).map_err(|e| e.to_string())?;
-    if font.os2().is_ok_and(|t| t.fs_type() & NO_SUBSETTING != 0) {
+    if prohibits_subsetting(bytes) {
         return Err("this font's embedding permissions prohibit subsetting".into());
+    }
+    let font = FontRef::new(bytes).map_err(|e| e.to_string())?;
+    if font.glyf().is_err() && font.cff().is_ok() {
+        return keep_cff_glyphs(&font, glyphs);
     }
     let table = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).map(|d| d.as_bytes());
     let count = font.maxp().map_err(|e| e.to_string())?.num_glyphs();
@@ -111,18 +120,137 @@ pub fn keep_glyphs(bytes: &[u8], glyphs: &BTreeSet<u16>) -> Result<Vec<u8>, Stri
     head.get_mut(50..52).ok_or(DAMAGED)?.copy_from_slice(&1u16.to_be_bytes());
     head.get_mut(8..12).ok_or(DAMAGED)?.fill(0);
 
-    let mut tables: Vec<([u8; 4], Vec<u8>)> = COPIED.iter().filter_map(|tag| Some((**tag, table(tag)?.to_vec()))).collect();
+    let mut tables = copied_tables(&font);
+    tables.extend([(*b"cmap", character_map(&font, &kept)?), (*b"glyf", glyf), (*b"head", head), (*b"loca", loca)]);
+    tables.sort_by_key(|(tag, _)| *tag);
+    assemble(TRUETYPE, &tables)
+}
+
+const TRUETYPE: [u8; 4] = [0, 1, 0, 0];
+
+type Tables = Vec<([u8; 4], Vec<u8>)>;
+
+/// The tables a reduced program keeps as they are, and `post` without its glyph names.
+fn copied_tables(font: &FontRef) -> Tables {
+    let table = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).map(|d| d.as_bytes());
+    let mut tables: Tables = COPIED.iter().filter_map(|tag| Some((**tag, table(tag)?.to_vec()))).collect();
     if let Some(post) = table(b"post").and_then(|p| p.get(..32)) {
-        // Version 3: no glyph names.
         let mut post = post.to_vec();
         if let Some(version) = post.get_mut(..4) {
             version.copy_from_slice(&0x0003_0000u32.to_be_bytes());
         }
         tables.push((*b"post", post));
     }
-    tables.extend([(*b"cmap", character_map(&font, &kept)?), (*b"glyf", glyf), (*b"head", head), (*b"loca", loca)]);
+    tables
+}
+
+/// [`keep_glyphs`] for CFF outlines. Every offset stays where it is: an outline that goes becomes
+/// one `endchar` and zeros, which compress to next to nothing. A CID-keyed program is refused: its
+/// glyphs are numbered by its own character set, not by glyph id.
+fn keep_cff_glyphs(font: &FontRef, glyphs: &BTreeSet<u16>) -> Result<Vec<u8>, String> {
+    const END_CHAR: u8 = 14;
+    let mut cff = font.table_data(Tag::new(b"CFF ")).ok_or(DAMAGED)?.as_bytes().to_vec();
+    let outlines = char_strings(&cff).ok_or(DAMAGED)?;
+    if glyphs.last().is_some_and(|last| usize::from(*last) >= outlines.len()) {
+        return Err(DAMAGED.into());
+    }
+    let kept: BTreeSet<u16> = glyphs.iter().copied().chain([0]).collect();
+    for (glyph, range) in outlines.into_iter().enumerate() {
+        if u16::try_from(glyph).is_ok_and(|glyph| kept.contains(&glyph)) {
+            continue;
+        }
+        if let Some((first, rest)) = cff.get_mut(range).and_then(<[u8]>::split_first_mut) {
+            *first = END_CHAR;
+            rest.fill(0);
+        }
+    }
+    let mut head = font.table_data(Tag::new(b"head")).ok_or(DAMAGED)?.as_bytes().to_vec();
+    head.get_mut(8..12).ok_or(DAMAGED)?.fill(0);
+    let mut tables = copied_tables(font);
+    tables.extend([(*b"cmap", character_map(font, &kept)?), (*b"CFF ", cff), (*b"head", head)]);
     tables.sort_by_key(|(tag, _)| *tag);
-    assemble(&tables)
+    assemble(*b"OTTO", &tables)
+}
+
+/// An INDEX of a CFF table: where each of its objects is, and where the INDEX ends.
+fn cff_index(cff: &[u8], at: usize) -> Option<(Vec<std::ops::Range<usize>>, usize)> {
+    let count = usize::from(u16_at(cff, at)?);
+    if count == 0 {
+        return Some((Vec::new(), at.checked_add(2)?));
+    }
+    let size = usize::from(*cff.get(at.checked_add(2)?)?);
+    if !(1..=4).contains(&size) {
+        return None;
+    }
+    let offsets = at.checked_add(3)?;
+    let data = offsets.checked_add((count + 1).checked_mul(size)?)?.checked_sub(1)?;
+    let offset = |i: usize| {
+        let bytes = cff.get(offsets.checked_add(i.checked_mul(size)?)?..)?.get(..size)?;
+        data.checked_add(bytes.iter().fold(0usize, |value, b| value << 8 | usize::from(*b)))
+    };
+    let mut objects = Vec::with_capacity(count);
+    let mut from = offset(0)?;
+    for i in 1..=count {
+        let to = offset(i)?;
+        if to < from || to > cff.len() {
+            return None;
+        }
+        objects.push(from..to);
+        from = to;
+    }
+    Some((objects, from))
+}
+
+/// Where each glyph's outline is in a CFF table; `None` when it can't be read or is CID-keyed.
+fn char_strings(cff: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    const CHAR_STRINGS: u8 = 17;
+    const ESCAPE: u8 = 12;
+    const ROS: u8 = 30;
+    let (_, top) = cff_index(cff, usize::from(*cff.get(2)?))?;
+    let (dicts, _) = cff_index(cff, top)?;
+    let dict = cff.get(dicts.first()?.clone())?;
+    let mut operand = None;
+    let mut found = None;
+    let mut at = 0;
+    while let Some(b0) = dict.get(at) {
+        at += 1;
+        match b0 {
+            28 => {
+                operand = u16_at(dict, at).map(usize::from);
+                at += 2;
+            }
+            29 => {
+                operand = u32_at(dict, at).and_then(|v| usize::try_from(v).ok());
+                at += 4;
+            }
+            // A real number: nibbles up to an 0xf.
+            30 => {
+                while dict.get(at).is_some_and(|b| b & 0x0f != 0x0f && b >> 4 != 0x0f) {
+                    at += 1;
+                }
+                at += 1;
+                operand = None;
+            }
+            32..=246 => operand = usize::from(*b0).checked_sub(139),
+            247..=250 => {
+                operand = dict.get(at).map(|b1| (usize::from(*b0) - 247) * 256 + usize::from(*b1) + 108);
+                at += 1;
+            }
+            251..=254 => {
+                operand = None;
+                at += 1;
+            }
+            &ESCAPE => {
+                if dict.get(at) == Some(&ROS) {
+                    return None;
+                }
+                at += 1;
+            }
+            &CHAR_STRINGS => found = operand,
+            _ => operand = None,
+        }
+    }
+    cff_index(cff, found?).map(|(glyphs, _)| glyphs)
 }
 
 /// A format 12 character map of the characters whose glyphs are kept.
@@ -162,13 +290,13 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
-/// An sfnt file of `tables`, which are sorted by tag.
-fn assemble(tables: &[([u8; 4], Vec<u8>)]) -> Result<Vec<u8>, String> {
+/// An sfnt file of `tables`, which are sorted by tag; `version` says what outlines it has.
+pub(crate) fn assemble(version: [u8; 4], tables: &[([u8; 4], Vec<u8>)]) -> Result<Vec<u8>, String> {
     let too_large = |_| "the font program is too large".to_string();
     let count = u16::try_from(tables.len()).map_err(too_large)?;
     let power = count.checked_ilog2().unwrap_or(0) as u16;
     let range = 16u16 << power;
-    let mut out = 0x0001_0000u32.to_be_bytes().to_vec();
+    let mut out = version.to_vec();
     for v in [count, range, power, (count * 16).saturating_sub(range)] {
         out.extend_from_slice(&v.to_be_bytes());
     }

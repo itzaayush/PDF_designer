@@ -9,6 +9,28 @@
 # non-visual technical data written by Adobe.
 
 [[asset]]
+path = "docs/images/banner.svg"
+title = "PDFount banner; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1)"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "Top of the README"
+sha256 = "f84b15c4c15f6e7b41001e03ff1b5df38df9e8f52c54d718c352302c08d40c50"
+
+[[asset]]
+path = "docs/images/before-after.png"
+title = "A page before and after an edit in PDFount"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "README picture"
+sha256 = "c70daeb99dbd32a35d3d73d38e2edef31221a93a1eac4c65341c3bad821ef68e"
+
+[[asset]]
 path = "assets/app-icon/pdfount-1024.png"
 title = "PDFount app icon"
 author = "Ayush Sharma"
@@ -1053,6 +1075,281 @@ kind = "font"
 usage = "UI monospace font, embedded in the app"
 sha256 = "e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1"
 
+[[asset]]
+path = "assets/fonts/documents/liberation-sans/LiberationSans-Regular.ttf"
+title = "Liberation Sans Regular"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-sans/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Arial and Helvetica lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-sans/LiberationSans-Bold.ttf"
+title = "Liberation Sans Bold"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-sans/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Arial and Helvetica lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-sans/LiberationSans-Italic.ttf"
+title = "Liberation Sans Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-sans/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Arial and Helvetica lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "e5bae5c4cde31f22142753855f4f8fb86da6ff39955ed3c0a11248b0d16948b0"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-sans/LiberationSans-BoldItalic.ttf"
+title = "Liberation Sans Bold Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-sans/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Arial and Helvetica lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "698da70fc191cc5f33ad4d6d3fe830fe4624b898ea2e3169955928b7c491f1ee"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-serif/LiberationSerif-Regular.ttf"
+title = "Liberation Serif Regular"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-serif/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Times New Roman and Times lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-serif/LiberationSerif-Bold.ttf"
+title = "Liberation Serif Bold"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-serif/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Times New Roman and Times lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "d754ba427cfe0bca54ae052384baa8f842da5bd6550ad4da024ac441e7a7d5ce"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-serif/LiberationSerif-Italic.ttf"
+title = "Liberation Serif Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-serif/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Times New Roman and Times lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "0e3dea9f8d613e006ccfa62201f33e265d19167bd0907725c3e145368b04fc2e"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-serif/LiberationSerif-BoldItalic.ttf"
+title = "Liberation Serif Bold Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-serif/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Times New Roman and Times lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "f17db8af71e24d2066b587546021d4f0b296be389512b658dec3c09affeb11a7"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-mono/LiberationMono-Regular.ttf"
+title = "Liberation Mono Regular"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-mono/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Courier New and Courier lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-mono/LiberationMono-Bold.ttf"
+title = "Liberation Mono Bold"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-mono/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Courier New and Courier lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "bd62a0672d0b9b6710b01df434c80ad54fa5f0835207eb7b17b7a761463067bb"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-mono/LiberationMono-Italic.ttf"
+title = "Liberation Mono Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-mono/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Courier New and Courier lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "605c01c711b44480a7508d349dfbf3264e81fa43d69e61cfa7d10b86e764c4d1"
+
+[[asset]]
+path = "assets/fonts/documents/liberation-mono/LiberationMono-BoldItalic.ttf"
+title = "Liberation Mono Bold Italic"
+author = "Google Corporation; Red Hat, Inc."
+source = "https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/liberation-mono/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Courier New and Courier lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "79451f3c09fe25116098853b7a2ca6e2436220ccc11af022979adbcf195be130"
+
+[[asset]]
+path = "assets/fonts/documents/carlito/Carlito-Regular.ttf"
+title = "Carlito Regular"
+author = "The Carlito Project Authors (Lukasz Dziedzic)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/carlito"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/carlito/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Calibri lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595"
+
+[[asset]]
+path = "assets/fonts/documents/carlito/Carlito-Bold.ttf"
+title = "Carlito Bold"
+author = "The Carlito Project Authors (Lukasz Dziedzic)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/carlito"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/carlito/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Calibri lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db"
+
+[[asset]]
+path = "assets/fonts/documents/carlito/Carlito-Italic.ttf"
+title = "Carlito Italic"
+author = "The Carlito Project Authors (Lukasz Dziedzic)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/carlito"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/carlito/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Calibri lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c"
+
+[[asset]]
+path = "assets/fonts/documents/carlito/Carlito-BoldItalic.ttf"
+title = "Carlito Bold Italic"
+author = "The Carlito Project Authors (Lukasz Dziedzic)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/carlito"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/carlito/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Calibri lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517"
+
+[[asset]]
+path = "assets/fonts/documents/caladea/Caladea-Regular.ttf"
+title = "Caladea Regular"
+author = "The Caladea Project Authors (Huerta Tipografica)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/caladea"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/caladea/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Cambria lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "f1e899278b7b4491aba5b6a8253c4b04c050cc59b21865be5c37559a775153cd"
+
+[[asset]]
+path = "assets/fonts/documents/caladea/Caladea-Bold.ttf"
+title = "Caladea Bold"
+author = "The Caladea Project Authors (Huerta Tipografica)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/caladea"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/caladea/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Cambria lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "ae3cb2dcbc925809dd29d2a44e9802211cab66be541bacbfc9c08c74b27c3742"
+
+[[asset]]
+path = "assets/fonts/documents/caladea/Caladea-Italic.ttf"
+title = "Caladea Italic"
+author = "The Caladea Project Authors (Huerta Tipografica)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/caladea"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/caladea/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Cambria lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "4359a8e24f748b6447b1ff6d7a174febe70961d29f8bb8634b56dacd740a3deb"
+
+[[asset]]
+path = "assets/fonts/documents/caladea/Caladea-BoldItalic.ttf"
+title = "Caladea Bold Italic"
+author = "The Caladea Project Authors (Huerta Tipografica)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/caladea"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/caladea/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Cambria lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "ccabaa7b7e2fdf253d2b1a5fa699dd8a3df8d835a9eb285ad82631a677eb76c0"
+
+[[asset]]
+path = "assets/fonts/documents/gelasio/Gelasio-Regular.ttf"
+title = "Gelasio Regular"
+author = "The Gelasio Project Authors (Eben Sorkin)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/gelasio"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/gelasio/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Georgia lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "3a91492c43d38f81b3a67872523b0699c13a0f25ca0a2cbd2a94dde804b5c30a"
+
+[[asset]]
+path = "assets/fonts/documents/gelasio/Gelasio-Bold.ttf"
+title = "Gelasio Bold"
+author = "The Gelasio Project Authors (Eben Sorkin)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/gelasio"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/gelasio/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Georgia lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "a9e1acf9c29ec35906ea2f91ac2baed3d6a53ab6a43fb4b796409c2fe8a5ace6"
+
+[[asset]]
+path = "assets/fonts/documents/gelasio/Gelasio-Italic.ttf"
+title = "Gelasio Italic"
+author = "The Gelasio Project Authors (Eben Sorkin)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/gelasio"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/gelasio/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Georgia lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "fd5d64df389291eed8b3078b9f1c5bd07261113a6539dfa622e90c6a261d2d34"
+
+[[asset]]
+path = "assets/fonts/documents/gelasio/Gelasio-BoldItalic.ttf"
+title = "Gelasio Bold Italic"
+author = "The Gelasio Project Authors (Eben Sorkin)"
+source = "https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/gelasio"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/gelasio/OFL.txt"
+kind = "font"
+usage = "Draws letters a document's Georgia lacks when text is edited; embedded in the app, and in the PDF with only the letters used"
+sha256 = "173215d01e6db7faea97f1c4d994c32c1ec8831d96551e393982e15d1bca56dd"
+
+[[asset]]
+path = "assets/fonts/documents/noto-sans-devanagari/NotoSansDevanagari-Regular.ttf"
+title = "Noto Sans Devanagari Regular"
+author = "The Noto Project Authors"
+source = "https://github.com/notofonts/devanagari/releases/tag/NotoSansDevanagari-v2.007"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/documents/noto-sans-devanagari/OFL.txt"
+kind = "font"
+usage = "Hindi and other Devanagari text: interface text, and edited or added text whose own font is not available; embedded in the PDF with only the letters used"
+sha256 = "573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9"
+
 [[bundled]]
 crate = "hayro-interpret"
 version = "0.7.0"
@@ -1478,17 +1775,6 @@ licence_sha256 = "28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1c
 kind = "model"
 usage = "Scan & OCR: reads the words it finds (cargo xtask models)"
 sha256 = "86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5"
-
-[[build_input]]
-name = "craft-fonts"
-option = "CRAFT_FONTS_DIR"
-title = "Japanese fonts: BIZ UDPGothic (Regular, Bold), Shippori Mincho, BIZ UDMincho; native Simplified Chinese font: LXGW WenKai Lite; Arabic and Hebrew fonts: Noto Sans Arabic and Noto Sans Hebrew"
-author = "The BIZ UDGothic and BIZ UDMincho Project Authors (Morisawa Inc.), The Shippori Mincho Project Authors (FONTDASU), LXGW and the original Klee Project Authors / Fontworks (LXGW WenKai Lite), The Noto Project Authors (Noto Sans Arabic and Noto Sans Hebrew)"
-source = "https://github.com/storytold/craft-fonts (pinned by commit in .github/workflows/release.yml and .github/workflows/ci.yml); LXGW WenKai Lite from https://github.com/lxgw/LxgwWenKai-Lite/releases/tag/v1.530 (commit b712c83d98acf977bacfb7fb010207802808bda9)"
-licence = "OFL-1.1"
-attribution = "https://github.com/storytold/craft-fonts/blob/main/ATTRIBUTION.md"
-kind = "font"
-usage = "Japanese fallback in the interface (BIZ UDPGothic first) and Japanese glyphs in edited PDF text (Shippori Mincho); Simplified Chinese interface fallback on native builds only (LXGW WenKai Lite Regular, font SHA-256 f799a538a3355877e597a0ae04050e897932c9ae7689eb9227c2953c5dd549ea, OFL SHA-256 0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e, read from fonts/simplified-chinese-manifest.txt and never embedded on wasm); Arabic interface text, file names and document titles (Noto Sans Arabic); Hebrew interface text and glyph fallback on native and web builds (Noto Sans Hebrew Regular, OFL-1.1; per-font licence and attribution are maintained in craft-fonts); status captions of named-layer signatures in Arabic, Japanese, Thai and Devanagari (Hebrew and Chinese status captions intentionally use the English fallback), drawn as filled outlines into the display copy by crates/sign/src/status_layers.rs; the web build embeds BIZ UDPGothic Regular and the pinned small Arabic, Hebrew, Thai and Devanagari faces; the selected craft-fonts revision contains no Telugu face. Other non-Japanese CJK faces retain the general 4 MiB cap; the reviewed native-only LXGW fallback has a separate 16 MiB cap. Open-source OFL releases are permitted under current AGENTS.md §1.1"
 
 [[asset]]
 path = "crates/sign/tests/data/x509-rsa-sha1.pdf"

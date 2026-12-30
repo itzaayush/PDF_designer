@@ -18,4 +18,4 @@ mod styled;
 pub(crate) use grouping::group_blocks;
 pub(super) use grouping::{alignment_frame, group_reading_blocks, is_centred};
 pub(super) use ocr_words::rewrite_changed_words;
-pub(super) use styled::{existing_gap, rewrite_styled_block, row_sources, source_row_step};
+pub(super) use styled::{draft_sources, existing_gap, paragraph_marker, rewrite_styled_block, row_sources, source_row_step, splice_with_marker};

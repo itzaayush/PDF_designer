@@ -266,7 +266,7 @@ impl Document {
                 let style = pdfcraft_edit::BlockStyle { sources, ..Default::default() };
                 let mut trial = work.clone();
                 match guard(|| pdfcraft_edit::rewrite_block(&mut trial, page, k, Some(&text), &style)) {
-                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: None })) => {
+                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: None, .. })) => {
                         work = trial;
                         rewrote = true;
                         edits.push(Edit::EditTextBlock { page, block: k, text, style });
@@ -275,7 +275,7 @@ impl Document {
                             out.pages.push(page);
                         }
                     }
-                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: Some(_) })) => {
+                    Ok(Ok(pdfcraft_edit::LineEdit { substituted: Some(_), .. })) => {
                         out.skip(Skip::MissingGlyphs, count);
                         if let Ok(check) = pdfcraft_edit::font_check(&work, page, k, Some(edits_text(block, &ranges, &query.with).as_str())) {
                             out.note_missing(check);

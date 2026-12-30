@@ -115,6 +115,8 @@ fn main() -> ExitCode {
     }
     // aws-lc detects the CPU's features here, where it used to before `main` (`init_crypto`).
     pdfcraft_engine::sign::init_crypto();
+    // As in the app: edits complete a document's font from the same font installed here.
+    pdfcraft_engine::allow_installed_fonts();
     // `std::env::args` panics on an argument that is not UTF-8 ("called `Result::unwrap()` on an
     // `Err` value"), which a Latin-1 file name is, and it panics while collecting them: even
     // `--help` ended that way. Such a name cannot be passed on either, since the paths here are

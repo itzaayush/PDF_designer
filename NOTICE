@@ -19,6 +19,12 @@ list (author, source, license) is in ATTRIBUTION.md.
 - Inter typeface (assets/fonts/Inter-*.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-Inter.txt.
 - JetBrains Mono typeface (assets/fonts/JetBrainsMono-*.ttf) — SIL Open Font License 1.1. See assets/fonts/OFL-JetBrainsMono.txt.
 - Dancing Script typeface (assets/fonts/DancingScript.ttf), Copyright 2016 The Dancing Script Project Authors — SIL Open Font License 1.1 (Reserved Font Name "Dancing Script"). See assets/fonts/OFL-DancingScript.txt.
+- Document fonts (assets/fonts/documents), each under the SIL Open Font License 1.1 (OFL.txt in its folder), in every
+  build and, with only the letters used, in PDFs edited with it:
+  Liberation Sans, Serif and Mono (Copyright 2010 Google Corporation, Copyright 2012 Red Hat, Inc.; Reserved Font Names
+  "Arimo", "Tinos", "Cousine" and "Liberation"); Carlito (Copyright 2013 The Carlito Project Authors, Reserved Font Name
+  "Carlito"); Caladea (Copyright 2012 The Caladea Project Authors); Gelasio (Copyright 2022 The Gelasio Project Authors;
+  static instances of its variable fonts); Noto Sans Devanagari (Copyright 2022 The Noto Project Authors).
 - hayro (rendering, via crates.io) — Apache-2.0 OR MIT. Its `embed-fonts` feature bundles the Foxit
   standard-14 Type 1 fonts under BSD-3-Clause ("Copyright 2014 PDFium Authors"), and hayro-cmap bundles
   Adobe CMap resources under BSD-3-Clause.

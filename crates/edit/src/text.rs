@@ -39,6 +39,7 @@ mod blocks;
 mod editor;
 mod fallback;
 pub mod forms;
+mod in_place;
 mod interp;
 mod letters;
 mod lines;

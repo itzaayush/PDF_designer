@@ -1,7 +1,7 @@
 //! The app's web links, and what About says.
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use pdfcraft_ui_egui::PdfCraftApp;
 
 use crate::support::AppHarness as _;
@@ -56,7 +56,7 @@ fn about_names_the_version_and_the_project_the_app_is_based_on() {
     settled(&mut h, "Copy version info");
     assert!(h.query_by_label_contains(NIGHTLY).is_some());
     let origin = h.get_by_label_contains("Based on PdfCraft by the ArtCraft team");
-    let said = origin.label().or_else(|| origin.value()).unwrap_or_default();
+    let said = origin.accesskit_node().label().or_else(|| origin.accesskit_node().value()).unwrap_or_default();
     assert!(said.contains("MIT OR Apache-2.0") && said.contains("Not affiliated with or endorsed by them"), "{said}");
 }
 

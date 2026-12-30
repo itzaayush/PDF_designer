@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore: ["**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
 
@@ -18,6 +17,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_MIN_STACK: "8388608"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   windows:
@@ -59,20 +60,30 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: Tests (${{ matrix.os }})
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # GitHub has few Macs, so all of a Mac's tests run on one.
+        include:
+          - name: Engine tests (Windows)
+            os: windows-latest
+            packages: -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine
+          - name: Interface tests (Windows)
+            os: windows-latest
+            packages: -p pdfcraft-ui-egui -p pdfcraft
+          - name: Engine and interface tests (Mac)
+            os: macos-latest
+            packages: -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine -p pdfcraft-ui-egui -p pdfcraft
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Test fonts, editing and the engine
-        run: cargo test --locked -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine
+          key: ${{ matrix.name }}
+      - run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
 
   scores:
     name: Editing scores

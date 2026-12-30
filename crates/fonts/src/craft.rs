@@ -1,8 +1,10 @@
-//! Fonts from the optional craft-fonts build input (<https://github.com/storytold/craft-fonts>).
+//! Fonts compiled in: the ones of the optional craft-fonts build input
+//! (<https://github.com/storytold/craft-fonts>), and the document fonts of this repository.
 //!
 //! `build.rs` embeds every font in craft-fonts' manifest when PdfCraft is built with
-//! `CRAFT_FONTS_DIR=<checkout>`; otherwise [`CRAFT_FONTS`] is empty and everything here returns
-//! nothing. Callers must work either way.
+//! `CRAFT_FONTS_DIR=<checkout>`; otherwise [`CRAFT_FONTS`] is empty and what comes from it alone
+//! is missing. Callers must work either way. [`DOCUMENT_FONTS`] (`assets/fonts/documents`) are in
+//! every build: the fonts [`crate::stand_in`] draws missing letters in, and Noto Sans Devanagari.
 
 /// A font from the optional craft-fonts build input, with the manifest line's face index and role
 /// (`ui`, `mono`, `signature`), which the interface font stack reads.
@@ -58,16 +60,15 @@ pub fn document_thai_font() -> Option<&'static EmbeddedFace> {
     ui_thai_fonts().into_iter().next()
 }
 
-/// The `Deva` craft-fonts faces for Devanagari interface text (the Hindi catalog, file names,
-/// document titles), in manifest order. Empty when built without craft-fonts or when its revision
-/// has no Devanagari face; a desktop build then falls back to one font already installed on the
-/// machine (`SYSTEM_DEVANAGARI_FALLBACK`), and the web build shows replacement boxes.
+/// The `Deva` faces for Devanagari interface text (the Hindi catalog, file names, document
+/// titles): the craft-fonts ones in manifest order, else the bundled Noto Sans Devanagari.
 pub fn ui_devanagari_fonts() -> Vec<&'static EmbeddedFace> {
-    CRAFT_FONTS.iter().filter(|f| f.has_script("Deva")).collect()
+    let own = || DOCUMENT_FONTS.iter().filter(|f| f.has_script("Deva"));
+    let craft: Vec<&EmbeddedFace> = CRAFT_FONTS.iter().filter(|f| f.has_script("Deva")).collect();
+    if craft.is_empty() { own().collect() } else { craft }
 }
 
-/// The face for Devanagari text written into PDFs: the first `Deva` face. `None` when built
-/// without craft-fonts or when its revision has no Devanagari face.
+/// The face for Devanagari text written into PDFs: the first `Deva` face.
 pub fn document_devanagari_font() -> Option<&'static EmbeddedFace> {
     ui_devanagari_fonts().into_iter().next()
 }
