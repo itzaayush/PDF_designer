@@ -3515,11 +3515,16 @@ fn uzbek_and_kazakh_cyrillic_use_the_bundled_latin_face() {
                 if paragraph { text::replace_block(&mut doc, 0, 0, replacement) } else { text::replace_line(&mut doc, 0, 0, replacement) }.unwrap();
             let reopened = reopen(&doc);
             if paragraph {
-                assert_eq!((edit.substituted.as_deref(), edit.matches), (Some("Liberation Sans"), crate::font_check::FontMatch::Close), "{replacement}");
+                assert_eq!(
+                    (edit.substituted.as_deref(), edit.matches),
+                    (Some("Liberation Sans"), crate::font_check::FontMatch::Close),
+                    "{replacement}"
+                );
                 assert_eq!(text::text_blocks(&reopened, 0).unwrap()[0].text, replacement);
                 let own: String = replacement.chars().filter(|ch| ['a', 'b'].contains(ch)).collect();
                 assert_eq!(shown_in(&reopened, "F2").iter().filter(|b| own.as_bytes().contains(b)).count(), own.len(), "{replacement}");
-                let cut = page_font_programs(&reopened).into_iter().find(|(subtype, _)| subtype == b"Type0").and_then(|(_, program)| program).unwrap();
+                let cut =
+                    page_font_programs(&reopened).into_iter().find(|(subtype, _)| subtype == b"Type0").and_then(|(_, program)| program).unwrap();
                 let shown = shown_in(&reopened, "PCCut0").len() / 2;
                 assert_eq!(shown, replacement.chars().filter(|ch| *ch != ' ' && !['a', 'b'].contains(ch)).count(), "{replacement}");
                 assert!(cut.len() < 60_000, "{}", cut.len());
@@ -4761,14 +4766,17 @@ fn first_line_words(doc: &Document) -> Vec<(String, [f64; 2])> {
 /// still ends at the edge, its gaps alike; else the gaps keep their width too.
 #[test]
 fn deleting_a_word_from_a_justified_row_keeps_the_letters_as_wide_as_they_were() {
-    for (justified, row) in [false, true].into_iter().flat_map(|justified| [
-        "[(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "[(one) -1200 (two) -1200 (three) -1200 (four)] TJ",
-        "[(one ) 60 (two ) 60 (three ) 60 (four)] TJ",
-        "0.7 Tc 80 Tz [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "-0.3 Tc 3 Tw [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
-        "[(one ) -900 (t) 40 (wo ) -900 (three ) -900 (four)] TJ",
-    ].map(|row| (justified, row))) {
+    for (justified, row) in [false, true].into_iter().flat_map(|justified| {
+        [
+            "[(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "[(one) -1200 (two) -1200 (three) -1200 (four)] TJ",
+            "[(one ) 60 (two ) 60 (three ) 60 (four)] TJ",
+            "0.7 Tc 80 Tz [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "-0.3 Tc 3 Tw [(one ) -900 (two ) -900 (three ) -900 (four)] TJ",
+            "[(one ) -900 (t) 40 (wo ) -900 (three ) -900 (four)] TJ",
+        ]
+        .map(|row| (justified, row))
+    }) {
         let last = if justified { "consequently so" } else { "consequently" };
         let mut doc = text_page(&format!("BT /F1 12 Tf 72 700 Td {row} 0 -14 Td ({last}) Tj ET"));
         let before = first_line_words(&doc);
@@ -6106,7 +6114,11 @@ fn paragraphs_are_found_and_rewrapped() {
     // The next paragraph moved down by the rows added, and the new text is blue like the old.
     assert_eq!(blocks[1].text, "Next paragraph");
     let added = 12.0 * (blocks[0].lines.len() - 3) as f64;
-    assert!(blocks[1].rect.iter().zip([next[0], next[1] - added, next[2], next[3] - added]).all(|(a, b)| (a - b).abs() < 0.01), "{:?}", blocks[1].rect);
+    assert!(
+        blocks[1].rect.iter().zip([next[0], next[1] - added, next[2], next[3] - added]).all(|(a, b)| (a - b).abs() < 0.01),
+        "{:?}",
+        blocks[1].rect
+    );
     let content = String::from_utf8_lossy(&page_content_bytes(&doc, 0)).into_owned();
     assert!(content.contains("0 0 1 rg"), "{content}");
     // Shorter text: fewer lines.
@@ -14051,8 +14063,12 @@ fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
 fn a_space_typed_in_a_font_without_one_reads_back() {
     // Letters of 6 pt, a space of none.
     let mut doc = text_page("BT /F4 12 Tf 72 700 Td (ab ba) Tj ET");
-    let font = "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+NoSuchFace /FirstChar 97 /LastChar 99 /Widths [500 520 0] /Encoding /WinAnsiEncoding >>";
-    let font = build(&["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", font]).get(pdfcraft_cos::ObjRef::new(3, 0)).as_ref().clone();
+    let font =
+        "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+NoSuchFace /FirstChar 97 /LastChar 99 /Widths [500 520 0] /Encoding /WinAnsiEncoding >>";
+    let font = build(&["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", font])
+        .get(pdfcraft_cos::ObjRef::new(3, 0))
+        .as_ref()
+        .clone();
     let page = pdfcraft_model::pages(&doc).remove(0).obj;
     let fonts = Dict::from_iter([(b"F4".to_vec(), font)]);
     doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
@@ -14080,7 +14096,9 @@ fn a_draft_of_a_justified_paragraph_is_drawn_as_it_shows() {
     let doc = text_page(&format!("BT /F1 10 Tf 72 700 Td {rows} (by the sea.) Tj ET BT /F1 10 Tf 72 630 Td (Below it) Tj ET"));
     let source = text::text_blocks(&doc, 0).unwrap()[0].editor_text.clone();
     assert_eq!(source.lines().count(), 4, "{source:?}");
-    for (from, to) in [("quick", "quack"), ("lazy ", ""), ("fox", "fox and hare and"), ("sea.", "sea. The sea was calm and the road was long that day.")] {
+    for (from, to) in
+        [("quick", "quack"), ("lazy ", ""), ("fox", "fox and hare and"), ("sea.", "sea. The sea was calm and the road was long that day.")]
+    {
         let (layout, _) = assert_draft_is_drawn(&doc, 0, &source.replacen(from, to, 1));
         let rows = layout.letters.unwrap().rows;
         assert!(rows.iter().rev().skip(1).all(|row| (row.end - 232.0).abs() < 0.1), "{to:?}: the rows end at 232: {rows:?}");
@@ -14105,6 +14123,11 @@ fn a_draft_of_a_table_cell_and_the_page_beneath_it_are_drawn_as_they_show() {
     let letters = layout.letters.unwrap();
     assert!(letters.rows.len() > 1 && letters.rows.iter().all(|row| row.end < 172.0), "inside the cell: {:?}", letters.rows);
     assert!(letters.pushed > 5.0 && letters.beneath != 0, "{} {}", letters.pushed, letters.beneath);
+    let (before, after) = (text::text_blocks(&doc, 0).unwrap(), text::text_blocks(&saved, 0).unwrap());
+    let lower = |b: &text::TextBlock| after.iter().any(|a| a.text == b.text && (b.rect[3] - a.rect[3] - letters.pushed).abs() < 0.01);
+    let moved: Vec<usize> = before.iter().enumerate().filter(|(i, b)| *i != paper && lower(b)).map(|(i, _)| i).collect();
+    assert_eq!(letters.moved, moved, "the paragraphs that go down with it");
+    assert_eq!(moved.len(), 3);
 
     let mut beneath = doc.clone();
     text::show_beneath(&mut beneath, 0, paper, typed).unwrap();
@@ -14113,11 +14136,18 @@ fn a_draft_of_a_table_cell_and_the_page_beneath_it_are_drawn_as_they_show() {
         let lines = text::text_lines(doc, 0).unwrap();
         let place = |l: &text::TextLine| l.baseline().map(|v| (v * 100.0).round() as i64);
         let own: Vec<usize> = text::text_blocks(doc, 0).unwrap().iter().filter(|b| b.text == own).flat_map(|b| b.lines.clone()).collect();
-        lines.iter().enumerate().filter(|(i, l)| !own.contains(i) && !l.text.trim().is_empty()).map(|(_, l)| (l.text.trim().to_owned(), place(l))).collect()
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| !own.contains(i) && !l.text.trim().is_empty())
+            .map(|(_, l)| (l.text.trim().to_owned(), place(l)))
+            .collect()
     };
     assert_eq!(others(&beneath, typed), others(&saved, typed), "all but the text, where the saved page has it");
     assert_eq!(others(&beneath, "").len(), 4, "the text itself is not there: {:?}", others(&beneath, ""));
-    let boxes = |doc: &Document| page_content(doc).split_whitespace().collect::<Vec<_>>().windows(5).filter(|w| w[4] == "re").map(|w| w.join(" ")).collect::<Vec<_>>();
+    let boxes = |doc: &Document| {
+        page_content(doc).split_whitespace().collect::<Vec<_>>().windows(5).filter(|w| w[4] == "re").map(|w| w.join(" ")).collect::<Vec<_>>()
+    };
     assert_eq!(boxes(&beneath), boxes(&saved), "the cells are as tall as on the saved page");
     assert_ne!(boxes(&saved), boxes(&doc));
 

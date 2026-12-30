@@ -93,8 +93,9 @@ pub struct DraftLetters {
     pub pieces: Vec<DraftPiece>,
     /// The fonts letters of this paragraph are drawn in besides the page's own. A later draft adds to them.
     pub faces: Vec<DraftFace>,
-    /// How far what is below the paragraph moves down for it, in points.
+    /// How far what is below the paragraph moves down for it, in points, and which paragraphs of the page that is.
     pub pushed: f64,
+    pub moved: Vec<usize>,
     /// The page has no room for it: writing it is refused.
     pub no_room: bool,
     /// What the page looks like beneath the text: another number means something else of it changed, a paragraph below
@@ -136,7 +137,16 @@ impl Reading {
         self.prepared.get_or_init(|| self.prepare());
         let Some((text, layout)) = self.set(of.lines, &chars, &BlockStyle::default())? else { return Ok(None) };
         let (dx, dy) = self.par.dir;
-        let mut out = DraftLetters { direction: [dx, dy], rows: Vec::new(), pieces: Vec::new(), faces: Vec::new(), pushed: 0.0, no_room: false, beneath: 0 };
+        let mut out = DraftLetters {
+            direction: [dx, dy],
+            rows: Vec::new(),
+            pieces: Vec::new(),
+            faces: Vec::new(),
+            pushed: 0.0,
+            moved: Vec::new(),
+            no_room: false,
+            beneath: 0,
+        };
         let area = self.place(&text, &layout, &chars, &mut out);
         self.surroundings(doc, of, (&text.items, &layout), &mut out);
         out.faces = self.letters.faces();
@@ -172,7 +182,9 @@ impl Reading {
             let first = out.pieces.len();
             let mut inked = (first, area);
             for i in row.items.clone() {
-                let (Some(item), Some(chars), Some(place)) = (text.items.get(i), text.chars.get(i), layout.places.get(i).copied().flatten()) else { continue };
+                let (Some(item), Some(chars), Some(place)) = (text.items.get(i), text.chars.get(i), layout.places.get(i).copied().flatten()) else {
+                    continue;
+                };
                 let Some((mut piece, stand)) = self.piece(item, &stands).filter(|_| !chars.is_empty()) else { continue };
                 piece.chars = chars.clone();
                 piece.start = place.start;
@@ -193,7 +205,14 @@ impl Reading {
                 }
             }
             let broken = from < to && chars.get(to - 1) == Some(&'\n');
-            out.rows.push(DraftRow { chars: from..to, pieces: first..out.pieces.len(), baseline: row.across, start: row.start, end: row.end, broken });
+            out.rows.push(DraftRow {
+                chars: from..to,
+                pieces: first..out.pieces.len(),
+                baseline: row.across,
+                start: row.start,
+                end: row.end,
+                broken,
+            });
             from = to;
         }
         // The empty row after a break at the end, or of an empty draft: nothing of it is written.
@@ -238,30 +257,51 @@ impl Reading {
             }
             let font = place.map_or_else(|| self.letters.shown_in(&font.resource, &font), |place| self.letters.shown_at(place, &font));
             let width = if t.blank { t.advance } else { t.width };
-            Some((DraftPiece { chars: 0..0, line: show.line, start: 0.0, width, raised: stand.raised, scale: show.state.scale, font, blank: t.blank }, stand))
+            Some((
+                DraftPiece { chars: 0..0, line: show.line, start: 0.0, width, raised: stand.raised, scale: show.state.scale, font, blank: t.blank },
+                stand,
+            ))
         };
         match item {
             Item::Typed(t) => typed(t),
             Item::Soft { space: Some(t), .. } => typed(t).map(|(piece, stand)| (DraftPiece { width: 0.0, ..piece }, stand)),
             Item::Soft { row, space: None } => {
                 let first = par.rows.get(*row)?.clusters.start;
-                let show = par.clusters.iter().skip(first).find_map(|c| par.show_of(c)).or_else(|| par.clusters.iter().find_map(|c| par.show_of(c)))?;
-                self.piece(&Item::Typed(Typed { text: String::new(), show, face: show, glyphs: Vec::new(), advance: 0.0, width: 0.0, blank: true }), stands)
+                let show =
+                    par.clusters.iter().skip(first).find_map(|c| par.show_of(c)).or_else(|| par.clusters.iter().find_map(|c| par.show_of(c)))?;
+                self.piece(
+                    &Item::Typed(Typed { text: String::new(), show, face: show, glyphs: Vec::new(), advance: 0.0, width: 0.0, blank: true }),
+                    stands,
+                )
             }
             Item::Hard { .. } => None,
             Item::Kept(c) => {
                 let cluster = par.clusters.get(*c)?;
                 // A gap has no letters: it is like the text before it.
-                let near = || par.clusters.get(..*c).unwrap_or_default().iter().rev().chain(par.clusters.iter().skip(*c)).find_map(|c| par.show_of(c));
+                let near =
+                    || par.clusters.get(..*c).unwrap_or_default().iter().rev().chain(par.clusters.iter().skip(*c)).find_map(|c| par.show_of(c));
                 let s = par.show_of(cluster).or_else(near)?;
                 let (show, stand) = (par.shows.get(s)?, stands.get(s).copied()?);
                 let font = show.font()?;
                 let text = par.text.get(cluster.text.clone())?;
                 // Letters that join are shaped by the complete font, as the ones typed are.
                 let whole = || self.letters.shaper(&font, &text.iter().collect::<String>()).map(|shaper| DraftFont::Face(shaper.program));
-                let shown = text.iter().any(|c| read::joins(*c)).then(whole).flatten().unwrap_or_else(|| self.letters.shown_in(&font.resource, &font));
+                let shown =
+                    text.iter().any(|c| read::joins(*c)).then(whole).flatten().unwrap_or_else(|| self.letters.shown_in(&font.resource, &font));
                 let width = cluster.end - cluster.start;
-                Some((DraftPiece { chars: 0..0, line: show.line, start: 0.0, width, raised: stand.raised, scale: show.state.scale, font: shown, blank: cluster.blank }, stand))
+                Some((
+                    DraftPiece {
+                        chars: 0..0,
+                        line: show.line,
+                        start: 0.0,
+                        width,
+                        raised: stand.raised,
+                        scale: show.state.scale,
+                        font: shown,
+                        blank: cluster.blank,
+                    },
+                    stand,
+                ))
             }
         }
     }
@@ -274,8 +314,8 @@ impl Reading {
         match self.shift(&around, layout) {
             None => out.no_room = true,
             Some(Some(shift)) if shift.moves() => {
-                out.pushed = shift.down;
                 changes.extend([1, hundredths(shift.down)]);
+                (out.pushed, out.moved) = (shift.down, shift.blocks.into_iter().collect());
             }
             Some(_) => {}
         }

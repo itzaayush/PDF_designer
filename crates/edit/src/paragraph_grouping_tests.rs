@@ -387,13 +387,10 @@ fn paragraphs_by_word(tagged: bool) -> String {
         let spacing = |text: &str| if text.starts_with(',') { 0.036 } else { 0.0 };
         pieces.iter().map(|(x, y, text)| format!("BT /F2 12 Tf {} Tc 1 0 0 1 {x} {y} Tm ({text}) Tj ET ", spacing(text))).collect()
     };
-    let first = words(&[(72.0, 700.0, "You should read it"), (201.59, 700.0, ", "), (216.07, 700.0, "because it is"), (72.0, 681.5, "written well.")]);
+    let first =
+        words(&[(72.0, 700.0, "You should read it"), (201.59, 700.0, ", "), (216.07, 700.0, "because it is"), (72.0, 681.5, "written well.")]);
     let second = words(&[(72.0, 655.0, "Your name"), (136.79, 655.0, ", "), (151.27, 655.0, "address and"), (72.0, 636.5, "signature.")]);
-    if tagged {
-        format!("/Span <</MCID 0/Lang (en-IN)>> BDC {first}EMC /Span <</MCID 1/Lang (en-IN)>> BDC {second}EMC")
-    } else {
-        first + &second
-    }
+    if tagged { format!("/Span <</MCID 0/Lang (en-IN)>> BDC {first}EMC /Span <</MCID 1/Lang (en-IN)>> BDC {second}EMC") } else { first + &second }
 }
 
 fn editor_texts(content: &str) -> Vec<String> {
@@ -415,7 +412,9 @@ fn joins_a_comma_drawn_as_a_text_object_of_its_own_to_its_sentence() {
 #[test]
 fn typing_beside_a_comma_drawn_by_itself_flows_with_the_sentence() {
     let more = " and then once more with all of its many notes";
-    for (old, new) in [(",", " now,"), (",", ", perhaps"), ("it is\n", "it is so\n"), (",", &format!("{more},")), ("it is\n", &format!("it is{more}\n"))] {
+    for (old, new) in
+        [(",", " now,"), (",", ", perhaps"), ("it is\n", "it is so\n"), (",", &format!("{more},")), ("it is\n", &format!("it is{more}\n"))]
+    {
         let mut doc = page(&paragraphs_by_word(true), "Courier");
         let before = text::text_blocks(&doc, 0).unwrap();
         let draft = before[0].editor_text.replacen(old, new, 1);
