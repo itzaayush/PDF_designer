@@ -347,12 +347,14 @@ fn heading_over_body(above: &[usize], row: &[usize], next: Option<&Vec<usize>>, 
         && (leading - gap).abs() > scale * 0.08 + 0.5
 }
 
-/// Whether the first word of `row` had room in the row above it, which ends at `end`: the rows around `row_at` that start at
-/// `left` say how far a row of the column goes.
-fn room_for(row: &[usize], end: f64, left: f64, row_at: usize, rows: &[Vec<usize>], lines: &[TextLine]) -> bool {
+/// Whether the first word of `row` had room in the row `above` it: the rows around `row_at` that start where one of them does
+/// say how far a row of the column goes.
+fn room_for(row: &[usize], above: [f64; 4], row_at: usize, rows: &[Vec<usize>], lines: &[TextLine]) -> bool {
     const AROUND: usize = 12;
+    let left = frame_row_rect(row, lines).map_or(above[0], |r| r[0]);
+    let end = above[2];
     let near = rows.iter().skip(row_at.saturating_sub(AROUND)).take(AROUND * 2 + 1).filter_map(|row| frame_row_rect(row, lines));
-    let edge = near.filter(|r| (r[0] - left).abs() < 1.0).map(|r| r[2]).fold(end, f64::max);
+    let edge = near.filter(|r| (r[0] - left).abs() < 1.0 || (r[0] - above[0]).abs() < 1.0).map(|r| r[2]).fold(end, f64::max);
     let Some(first) = row.iter().filter_map(|i| lines.get(*i)).find(|line| !line.text.trim().is_empty()) else { return true };
     let [start, _, stop, _] = first.frame_rect();
     let letters = first.text.trim_end().chars().count().max(1) as f64;
@@ -381,8 +383,8 @@ fn goes_on(prev: &TextLine, line: &TextLine, mixed: bool, reach: f64) -> bool {
         && same_plane(prev, line)
         // The wider baseline tolerance joins unlike sizes at an adjoining edge (#3252).
         // A raised or lowered smaller run can overlap that edge by rounding its advance (#7190).
-        // Allow only 1% of its size, so overprinted text and truly stacked rows stay apart.
-        && (rise.abs() < smaller * 0.2 || (gap >= -smaller * 0.01 && smaller < larger * 0.9 && rise.abs() < larger * 0.5))
+        // Allow only 4% of its size, so overprinted text and truly stacked rows stay apart.
+        && (rise.abs() < smaller * 0.2 || (gap >= -smaller * 0.04 && smaller < larger * 0.9 && rise.abs() < larger * 0.5))
         && gap >= -smaller * 0.2
         && gap < larger * reach
         // Separate same-style text objects that merely touch or overlap, with no space
@@ -557,9 +559,20 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                     return false;
                 }
             }
-            // The first row of a paragraph stands further in than the others. It is one when it had no room left for the
-            // first word of the row below it.
-            let indented = || block.rows.len() == 1 && (1.0..=tol * 5.0).contains(&-indent) && !room_for(row, pr[2], frame[0], row_at, &rows, lines);
+            // In a list whose items go on further in, a row back at the outer edge opens the next item.
+            let outer = block.rows.first().and_then(left);
+            let inner = block.rows.len() > 1 && block.rows.iter().skip(1).all(|row| left(row).is_some_and(|x| (x - pr[0]).abs() < 1.0));
+            if inner && -indent > tol * 0.8 && outer.is_some_and(|x| (x - frame[0]).abs() < 1.0) {
+                return false;
+            }
+            // The first row of a paragraph can stand further in or further out than the others. It is one when it had no room
+            // left for the first word of the row below it, which is as large.
+            let indented = || {
+                block.rows.len() == 1
+                    && (1.0..=tol * 5.0).contains(&indent.abs())
+                    && prev.size.min(first.size) > prev.size.max(first.size) * 0.9
+                    && !room_for(row, pr, row_at, &rows, lines)
+            };
             let aligned = (pr[0] - frame[0]).abs() < tol
                 || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
                 || (pr[2] - frame[2]).abs() < tol

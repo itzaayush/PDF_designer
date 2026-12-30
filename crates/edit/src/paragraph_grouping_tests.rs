@@ -515,7 +515,7 @@ fn text_drawn_later_beside_a_paragraph_stays_apart() {
 /// TeX puts a subscript where the letter before it ends, give or take the rounding of its numbers.
 #[test]
 fn joins_a_subscript_that_overlaps_by_a_rounding_error() {
-    for (x, y) in [(53.998, -1.5), (54.002, -1.5), (53.998, 3.6)] {
+    for (x, y) in [(53.998, -1.5), (54.002, -1.5), (53.998, 3.6), (53.8, 3.6)] {
         let content = format!("BT /F2 10 Tf 72 700 Td (a state h) Tj /F2 7 Tf {x} {y} Td (t) Tj /F2 10 Tf 4.199 {} Td ( follows) Tj ET", -y);
         assert_eq!(editor_texts(&content), ["a state ht follows"], "{x} {y}");
     }
@@ -621,4 +621,25 @@ fn an_edited_paragraph_leaves_the_headings_above_it_apart() {
     let draft = before[2].replace("line;", "lane;");
     text::rewrite_block(&mut doc, 0, 2, Some(&draft), &text::BlockStyle::default()).unwrap();
     assert_eq!(texts(&reopen(&doc)), [before[0].clone(), before[1].clone(), draft]);
+}
+
+/// The rows of a list of names, each going on further in when it wraps.
+#[test]
+fn a_first_row_further_out_belongs_to_the_rows_below_it() {
+    let rows = [
+        (72.0, "Carlos Garriga, Vice President, Federal"),
+        (96.0, "Reserve Bank of a city"),
+        (72.0, "Michael S. Gibson, Director, Division of"),
+        (96.0, "Supervision and of many more things"),
+        (96.0, "of that kind, Board"),
+        (72.0, "Ann E. Misback"),
+        (72.0, "Jane E. Ihrig, Special Adviser to all of"),
+        (96.0, "the Board"),
+    ];
+    let content: String = [(700.0, 0..2), (664.0, 2..5), (613.6, 5..6), (592.0, 6..8)].into_iter().map(|(y, range)| typed_rows("F2", y, &rows[range])).collect();
+    let joined = |range: std::ops::Range<usize>| rows[range].iter().map(|(_, text)| *text).collect::<Vec<_>>().join("\n");
+    assert_eq!(editor_texts(&content), [joined(0..2), joined(2..5), joined(5..6), joined(6..8)]);
+    // A heading that had room for the next word is no such row.
+    let rows = [(72.0, "Definition 3"), (96.0, "Let this be a text that fills the row"), (96.0, "it stands in.")];
+    assert_eq!(editor_texts(&typed_rows("F2", 700.0, &rows)), ["Definition 3", "Let this be a text that fills the row\nit stands in."]);
 }

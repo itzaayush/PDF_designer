@@ -315,6 +315,12 @@ impl Room<'_> {
                 }
             }
         }
+        for (label, text) in self.labels() {
+            let number = |block: usize| all.iter().copied().find(|i| kind(*i) == Thing::Block(block));
+            if let (Some(label), Some(text)) = (number(label), number(text)) {
+                sets.join(label, text);
+            }
+        }
         let table = self.columns(&all, &kind, &mut sets);
         if home.is_none() && table {
             home = all.iter().copied().find(|i| kind(*i) == Thing::Block(self.around.block));
@@ -372,6 +378,23 @@ impl Room<'_> {
         units
     }
 
+    /// The numbers and bullets that stand by themselves, each with the text it belongs to: what starts in its row, right
+    /// after it.
+    fn labels(&self) -> Vec<(usize, usize)> {
+        let rows = self.around.rows;
+        let short = |r: &&super::setting::TextRow| {
+            let block = self.around.blocks.get(r.block);
+            r.along && block.is_some_and(|b| b.rows.len() == 1 && (1..=6).contains(&b.text.trim().chars().count()))
+        };
+        let text_of = |label: &super::setting::TextRow| {
+            let after = |r: &&super::setting::TextRow| {
+                r.along && r.row == 0 && r.block != label.block && (r.across - label.across).abs() < 1.5 && r.start > label.end - 0.5 && r.start - label.end < label.size * 5.0
+            };
+            rows.iter().filter(after).min_by(|a, b| a.start.total_cmp(&b.start))
+        };
+        rows.iter().filter(short).filter_map(|label| Some((label.block, text_of(label)?.block))).collect()
+    }
+
     /// Whether shapes with these bounds divide an area into rows or columns.
     fn ruled(&self, boxes: impl Iterator<Item = Box4>) -> bool {
         let (mut xs, mut ys): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
@@ -408,15 +431,20 @@ impl Room<'_> {
         }
         // What stands at the edge of running text is a row of its column, not a cell. Two columns have rows at one height
         // too. A table in a column can start at its edge.
-        let page = self.around.page;
-        let mut columns: Vec<f64> = Vec::new();
-        for block in (0..self.around.blocks.len()).filter(|b| self.around.blocks.get(*b).is_some_and(|b| b.rows.len() >= 4)) {
-            let bounds = self.bounds(Thing::Block(block));
-            if bounds[2] - bounds[0] > (page[2] - page[0]) * 0.25 {
-                columns.push(rows.iter().filter(|r| r.block == block && r.along).map(|r| r.start).fold(f64::INFINITY, f64::min));
-            }
+        let wide = (self.around.page[2] - self.around.page[0]) * 0.25;
+        let mut edges: HashMap<i64, (usize, usize)> = HashMap::new();
+        for row in rows.iter().filter(|r| r.along && r.start.is_finite()) {
+            let edge = edges.entry(row.start.round() as i64).or_default();
+            *edge = (edge.0 + 1, edge.1 + usize::from(row.end - row.start > wide));
         }
-        let cell = |r: &&super::setting::TextRow| !columns.iter().any(|left| (left - r.start).abs() < 1.5);
+        let long = (0..self.around.blocks.len()).filter(|b| self.around.blocks.get(*b).is_some_and(|b| b.rows.len() >= 4));
+        let long: Vec<f64> = long.map(|b| self.bounds(Thing::Block(b))).filter(|b| b[2] - b[0] > wide).map(|b| b[0]).collect();
+        // A wide paragraph of four rows, or six rows at one edge, most of them wide.
+        let cell = |r: &&super::setting::TextRow| {
+            let at = r.start.round() as i64;
+            let (all, wide) = (at - 1..=at + 1).filter_map(|x| edges.get(&x)).fold((0, 0), |sum, edge| (sum.0 + edge.0, sum.1 + edge.1));
+            !long.iter().any(|left| (left - r.start).abs() < 1.5) && (all < 6 || wide * 2 < all)
+        };
         for line in &mut lines {
             line.sort_by(|a, b| a.start.total_cmp(&b.start));
             let first = line.iter().position(cell).unwrap_or(line.len());
