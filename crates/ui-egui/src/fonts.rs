@@ -100,6 +100,13 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     if system_fonts_off { fonts.on_demand(Arc::new(NoCandidates)) } else { fonts.on_demand(Arc::new(SystemCandidates)) }
 }
 
+/// Draws text as heavy in the dark look as in the light one. egui thickens all text in a dark look, which suits light
+/// letters on a dark ground; text typed on a page is dark on white, beside letters the page's own renderer drew.
+pub fn even_weight(ctx: &egui::Context) {
+    let light = ctx.style_of(egui::Theme::Light).visuals.text_options.color_transfer_function;
+    ctx.style_mut_of(egui::Theme::Dark, |style| style.visuals.text_options.color_transfer_function = light);
+}
+
 const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Regular.ttf");
 const FIGTREE_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Medium.ttf");
 const FIGTREE_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Figtree-SemiBold.ttf");
@@ -148,6 +155,16 @@ mod tests {
         defs.font_data.insert("JetBrainsMono".to_owned(), Arc::new(own_face(platform, "JetBrainsMono", JETBRAINS_MONO)));
         defs.families.insert(FontFamily::Monospace, vec!["JetBrainsMono".to_owned()]);
         defs
+    }
+
+    /// A paragraph being typed in looks like the page around it in both looks.
+    #[test]
+    fn typed_text_is_as_heavy_in_the_dark_look_as_in_the_light_one() {
+        let ctx = egui::Context::default();
+        let weight = |theme| ctx.style_of(theme).visuals.text_options.color_transfer_function;
+        assert_ne!(weight(egui::Theme::Dark), weight(egui::Theme::Light), "egui's own dark text is heavier");
+        super::even_weight(&ctx);
+        assert_eq!(weight(egui::Theme::Dark), weight(egui::Theme::Light));
     }
 
     #[test]

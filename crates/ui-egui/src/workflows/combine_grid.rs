@@ -424,6 +424,16 @@ pub(crate) fn release_thumbnails(ctx: &egui::Context, tab: &CombineTab) {
     source::lock(&tab.open_documents).clear();
 }
 
+/// Draws the first page of a file nobody has open, at `scale` pixels to a point. For a background job.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn first_page(
+    bytes: Arc<Vec<u8>>,
+    scale: f32,
+    cancel: &craft::host::queue::Cancel,
+) -> Result<craft::ui::primitives::textures::LoadedPicture, craft::ui::primitives::textures::LoadFailure> {
+    source::render_page(&std::sync::Mutex::default(), &bytes, 0, None, 0, scale, cancel)
+}
+
 /// The render configuration of a Combine thumbnail. Thumbnails are only shown on screen, so installed CJK
 /// faces may draw fonts a PDF doesn't embed, as in the viewer; the combined file itself is written from
 /// the original bytes and never from these rasters (docs/development.md "Fonts and attribution").

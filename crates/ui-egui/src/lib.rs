@@ -44,9 +44,9 @@ pub use sign_ui::{DigitalIdEntry, SignDraft, SignGraphic, SignStep};
 mod dialogs;
 mod shown_boxes;
 pub use edit_text_ui::{CropMode, ImageSelection};
+mod changes;
 mod editing;
 mod home;
-mod changes;
 mod hotbar;
 mod modes;
 mod panels;
@@ -351,9 +351,7 @@ pub struct PdfCraftApp {
     pub(crate) hotbar: hotbar::Hotbar,
     /// Preferences ▸ Appearance: light, dark, or as the system says.
     pub theme_preference: craft::theme::ModeChoice,
-    /// The suite the Appearance page reads its themes from: an in-memory one, as PdfCraft keeps
-    /// its own appearance in its settings rather than in the suite's shared selection.
-    pub(crate) suite: craft::theme_store::SuiteClient,
+
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: pdfcraft_render::ReadingColors,
@@ -853,8 +851,6 @@ pub struct PdfCraftApp {
     pub text_style: pdfcraft_engine::AddedText,
     /// PDF font resource names are local to a document and page.
     pub(crate) text_font_page: Option<(DocId, usize)>,
-    /// Edit a PDF shows its More tools.
-    pub(crate) edit_more: bool,
     /// The file Replace pages takes its pages from, once picked.
     pub(crate) replace_source: Option<std::sync::Arc<dialogs::page_dialogs::ReplaceSource>>,
     /// The fonts installed on this machine, for Add text and font embedding (desktop).

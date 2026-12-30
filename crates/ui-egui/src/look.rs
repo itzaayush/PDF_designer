@@ -174,7 +174,8 @@ mod tests {
     fn every_colour_reads_where_it_stands() {
         for accent in accents() {
             for mode in [Mode::Light, Mode::Dark] {
-                let look = Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::default(), reduced_motion: false };
+                let look =
+                    Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::default(), reduced_motion: false };
                 let c = resolve(&theme(&accent.id).unwrap(), look, None).tokens.color;
                 let s = c.surface;
                 let mut pairs = vec![
@@ -189,13 +190,16 @@ mod tests {
                     ("the edge of a check box on a card", c.line.control_edge, s.raised, 3.0),
                     ("the caret", c.overlay.caret, s.raised, 3.0),
                 ];
-                for (place, surface) in [("canvas", s.background), ("panel", s.panel), ("card", s.raised), ("field", s.sunken), ("control", s.control)] {
+                for (place, surface) in
+                    [("canvas", s.background), ("panel", s.panel), ("card", s.raised), ("field", s.sunken), ("control", s.control)]
+                {
                     pairs.push((place, c.text.normal, surface, 4.5));
                     pairs.push((place, c.text.muted, surface, 4.5));
                     pairs.push((place, c.text.faint, surface, 4.5));
                     pairs.push((place, c.accent.text, surface, 4.5));
                 }
-                for (word, status) in [("exact", &c.status.good), ("close", &c.status.warn), ("substitute", &c.status.bad), ("note", &c.status.info)] {
+                for (word, status) in [("exact", &c.status.good), ("close", &c.status.warn), ("substitute", &c.status.bad), ("note", &c.status.info)]
+                {
                     pairs.push((word, status.text, status.soft, 4.5));
                     pairs.push((word, status.text, s.panel, 4.5));
                 }
@@ -211,7 +215,8 @@ mod tests {
     #[test]
     fn the_accent_does_not_change_what_exact_looks_like() {
         let exact = |id: &str, mode| {
-            let look = Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::default(), reduced_motion: false };
+            let look =
+                Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::default(), reduced_motion: false };
             let c = resolve(&theme(id).unwrap(), look, None).tokens.color;
             (c.status.good.text, c.status.good.soft)
         };

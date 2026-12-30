@@ -113,6 +113,8 @@ impl PdfCraftApp {
         self.all_tools_full = false;
         if mode == Mode::Edit {
             self.quick_tool = QuickTool::EditText;
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::panels::font_card::warm_up();
         } else if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
             self.put_down_edit_text(ctx);
         } else if Mode::of_tool(self.quick_tool).is_some_and(|own| own != mode) {

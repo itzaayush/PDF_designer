@@ -25,6 +25,8 @@ pub(crate) struct OpenPrompts {
     pub(crate) lock_signatures: Option<DialogId>,
     /// The confirmation question before deleting pages.
     pub(crate) delete_pages: Option<DialogId>,
+    /// The question about letters set in another font, with the edit that waits for it.
+    pub(crate) substitute: Option<super::substitute::Waiting>,
 }
 
 /// `name` cut to at most `max` characters by replacing its middle with "…", keeping the start and

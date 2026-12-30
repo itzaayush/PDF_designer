@@ -1255,14 +1255,13 @@ fn aligned_galley(
     std::sync::Arc::new(egui::Galley::concat(whole, &galleys, ctx.pixels_per_point()))
 }
 
-/// How to use the tools, under the Add content list.
+/// How to add text, over the look it gets.
 pub(crate) fn hint(ui: &mut egui::Ui) {
-    let _ = Text::new(tl!(
-        "Click on the page to add text; each click starts a new box, and ✓ finishes. Drag items to move them, drag a corner to resize, double-click text to edit it."
-    ))
-    .role(craft::theme::TypeRole::Caption)
-    .shade(Shade::Muted)
-    .show(ui);
+    craft::ui::layout_components::Stack::new().fill_width().gap(craft::ui::contract::Gap::Tight).show(ui, |ui, _| {
+        let _ = Text::new(tl!("New text")).role(craft::theme::TypeRole::Title).show(ui);
+        let words = tl!("Click on the page where it should start. Each click starts another piece, and ✓ finishes.");
+        let _ = Text::new(words).role(craft::theme::TypeRole::Label).shade(Shade::Muted).show(ui);
+    });
 }
 
 impl crate::PdfCraftApp {

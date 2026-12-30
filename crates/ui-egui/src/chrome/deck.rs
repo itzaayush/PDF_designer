@@ -6,12 +6,12 @@ use craft::ui::buttons::{Button, ControlPlace, IconButton};
 use craft::ui::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Divider;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::env::{Env, with_env};
+use craft::ui::runtime::env::{Env, Overrides, with_env};
 use egui::{Align, Align2, Layout, Rect, Response, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::kit::{Board, Brush, Spot, Weight, glide, ink, mix, time};
 use crate::modes::{self, Does, Group, Tool};
-use crate::{Mode, PdfCraftApp};
+use crate::{Mode, PdfCraftApp, menus};
 
 /// The least room the tools keep before the switch shows only the icons of the modes that are off.
 const TOOLS_LEAST: f32 = 400.0;
@@ -39,7 +39,10 @@ fn cluster(ui: &mut Ui, key: &str, rect: Rect, end: bool, body: impl FnOnce(&mut
     let mut child = ui.new_child(UiBuilder::new().id_salt(("deck", key)).max_rect(rect).layout(layout));
     child.spacing_mut().item_spacing = Vec2::splat(Env::of(ui).tokens.space.gap.tight);
     // Bare buttons stand closer than framed ones.
-    with_env(&mut child, |env| drop(env.values.set(ControlPlace::Ribbon)), body);
+    let bare = |env: &mut Overrides| {
+        let _ = env.values.set(ControlPlace::Ribbon);
+    };
+    with_env(&mut child, bare, body);
     child.min_rect()
 }
 
@@ -50,7 +53,7 @@ fn history(app: &mut PdfCraftApp, ui: &mut Ui) {
         .label(tl!("Changes"))
         .popup(PopupKind::Dialog)
         .selected(app.changes.open)
-        .enabled(app.active.is_some())
+        .enabled(app.active.is_some() && !menus::gated(app))
         .show(ui)
         .response;
     if opener.clicked() {
@@ -69,10 +72,11 @@ fn output(app: &mut PdfCraftApp, ui: &mut Ui, room: f32) {
     } else {
         Button::command("file.save").painted(tl!("Save")).variant(look).icon(IconId::new("save")).show(ui);
     }
+    let free = !menus::gated(app);
     let export = if room < 1120.0 {
-        IconButton::new(IconId::new("share-2")).label(tl!("Export")).popup(PopupKind::Menu).show(ui).response
+        IconButton::new(IconId::new("share-2")).label(tl!("Export")).popup(PopupKind::Menu).enabled(free).show(ui).response
     } else {
-        menu_button(tl!("Export"), "share-2").show(ui).response
+        menu_button(tl!("Export"), "share-2").enabled(free).show(ui).response
     };
     Menu::new(tl!("Export")).opened_by(&export, Trigger::Press).show(ui, |ui, _| {
         for (at, group) in modes::EXPORT.iter().enumerate() {
@@ -103,6 +107,8 @@ fn switch(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) -> Rect {
     let icons = narrow && spare < widest + bare * others;
     let (widest, bare) = if icons { (bare.min(spare / (others + 1.0)), bare.min(spare / (others + 1.0))) } else { (widest, bare) };
 
+    // Under a dialog the switch dims as the buttons beside it do.
+    let free = !menus::gated(app);
     let mut spots = Vec::with_capacity(Mode::ALL.len());
     let mut at = rim;
     for (mode, width) in Mode::ALL.into_iter().zip(widths) {
@@ -114,7 +120,8 @@ fn switch(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) -> Rect {
             (true, false) => bare,
         };
         let word = tl!(mode.word());
-        let spot = Spot::new(Rect::from_min_size(pos2(at, rim), vec2(width, height)), word).tip(tl!(mode.purpose())).selected(on);
+        let place = Rect::from_min_size(pos2(at, rim), vec2(width, height));
+        let spot = Spot::new(place, word).tip(tl!(mode.purpose())).selected(on).enabled(free);
         spots.push(spot);
         at += width;
     }
@@ -126,14 +133,14 @@ fn switch(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) -> Rect {
     let id = ui.scope_id().with("mode-switch");
     let c = tokens.color.clone();
     let mark = glide(ui, id, spots[index].rect, time::SLIDE, MotionKind::Travel).translate(track.min.to_vec2());
-    brush.fill(mark, mark.height() / 2.0, c.accent.soft);
+    brush.fill(mark, mark.height() / 2.0, if free { ink(c.accent.soft) } else { mix(c.surface.panel, c.accent.soft, 0.5) });
 
     let out = Board::new(tl!("Modes"), size, &spots).tabs().show_at(ui, track);
     for ((mode, spot), lit) in Mode::ALL.into_iter().zip(&spots).zip(&out.lit) {
         let rect = spot.rect.translate(track.min.to_vec2());
         let rest = mix(c.text.muted, c.text.normal, lit.hover);
         let on = crate::kit::fade(ui, id.with(mode.word()), spot.selected);
-        let color = rest.lerp_to_gamma(ink(c.accent.on_soft), on);
+        let color = if free { rest.lerp_to_gamma(ink(c.accent.on_soft), on) } else { ink(c.text.disabled) };
         if !spot.selected && (lit.hover > 0.0 || lit.pressed) {
             let shade = if lit.pressed { c.state.pressed } else { c.state.hover };
             brush.faded(if lit.pressed { 1.0 } else { lit.hover }).fill(rect.shrink(1.0), rect.height() / 2.0, shade);
@@ -172,7 +179,7 @@ fn tools(app: &mut PdfCraftApp, ui: &mut Ui, room: Rect) {
                 Menu::new(tl!(tool.word)).opened_by(&button, Trigger::Press).show(ui, |ui, _| rows(ui, commands));
             }
         }
-        let opener = menu_button(tl!("More"), "").show(ui).response;
+        let opener = menu_button(tl!("More"), "").enabled(!menus::gated(app)).show(ui).response;
         all = more_menu(ui, &opener, &tools[shown..], groups);
     });
     if all {
@@ -228,7 +235,7 @@ fn tool_button(app: &PdfCraftApp, tool: &Tool) -> Button<'static> {
     let on = tool.commands().iter().any(|command| modes::in_hand(app, command));
     match tool.does {
         Does::Runs(command) => Button::command(command).painted(tl!(tool.word)).variant(Variant::GHOST).icon(IconId::new(tool.icon)).selected(on),
-        Does::Offers(_) => menu_button(tl!(tool.word), tool.icon).selected(on),
+        Does::Offers(_) => menu_button(tl!(tool.word), tool.icon).selected(on).enabled(!menus::gated(app)),
     }
 }
 

@@ -11,6 +11,7 @@ pub(crate) mod bookmarks;
 pub(super) mod comments_panel;
 mod edit;
 mod fields;
+pub(crate) mod font_card;
 pub(super) mod format_text_ui;
 mod layers;
 pub(super) mod organize_panel;
@@ -22,7 +23,7 @@ pub mod side_panels;
 mod tools;
 
 pub use bookmarks::BmAction;
-pub(crate) use edit::inspector as edit_inspector;
+pub(crate) use edit::{has_subject as edit_has_subject, inspector as edit_inspector};
 pub use tools::left_panel;
 pub(crate) use tools::{footer, has_footer};
 

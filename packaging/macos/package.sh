@@ -33,7 +33,8 @@ plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 lipo -archs "$APP/Contents/MacOS/PDFount"
-"$APP/Contents/MacOS/PDFount" --version
+# An Intel Mac can build this app, but not start it.
+if [ "$(uname -m)" = arm64 ]; then "$APP/Contents/MacOS/PDFount" --version; fi
 
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname PDFount -srcfolder "$STAGE" -ov -format UDZO "$ROOT/dist/PDFount.dmg"

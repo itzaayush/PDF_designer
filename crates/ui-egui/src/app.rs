@@ -152,6 +152,7 @@ impl PdfCraftApp {
     /// [`Self::new`] reading the files to open from `intake` (another launch's, the Apple events').
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_intake(ctx: &egui::Context, intake: FileIntake) -> Self {
+        crate::fonts::even_weight(ctx);
         let services = AppServices::system(ctx, intake);
         let (files, panels) = craft::dialogs::service::FileService::new(services.wake.clone());
         // An agent's request in the open window reaches only the agent folders, also through the window's own saves.
@@ -310,7 +311,6 @@ impl PdfCraftApp {
             hotbar: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
-            suite: craft::theme_store::SuiteClient::memory(),
             reading_colors: Default::default(),
             custom_reading_colors: None,
             show_page_edge_shadows: true,
@@ -540,7 +540,6 @@ impl PdfCraftApp {
             print_preview_pictures: Vec::new(),
             text_style: content_ui::default_style(),
             text_font_page: None,
-            edit_more: false,
             replace_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             document_fonts: None,

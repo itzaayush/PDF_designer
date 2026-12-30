@@ -9,8 +9,8 @@ use craft::behavior::DockSide;
 use craft::theme::color::{Rgba, Srgba};
 use craft::theme::selection::MotionChoice;
 use craft::theme::variant::Tone;
+use craft::theme::{ModeChoice, TypeRole};
 use craft::theme_store::SelectionChange;
-use craft::theme_store::ui::AppearancePage;
 use craft::ui::contract::{Bind, Entry, Show as _};
 use craft::ui::dialog::DialogHost;
 use craft::ui::notices::{Notice, NoticeLayout};
@@ -27,6 +27,7 @@ use crate::PdfCraftApp;
 use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
 use crate::i18n::{self, Lang};
+use crate::kit::{Board, Brush, Spot, Weight};
 use crate::scroll_speed::ScrollSpeed;
 use crate::state::Mode;
 use crate::ui_scale;
@@ -270,6 +271,8 @@ struct PrefsDraft {
     /// The view controls sit in a bar above the document, not in the rail.
     controls_top: bool,
     animation: MotionChoice,
+    /// The id of one of the accents ([`crate::look::accents`]).
+    accent: String,
     reopen_last_session: bool,
     restore_last_view: bool,
     reload_changed_files: bool,
@@ -314,6 +317,7 @@ impl PrefsDraft {
             rail_right: app.rail_side != DockSide::Start,
             controls_top: app.rail_controls_top,
             animation: app.animation_effects,
+            accent: crate::look::accent(&app.accent).map(|accent| accent.id.clone()).unwrap_or_default(),
             reopen_last_session: app.reopen_last_session,
             restore_last_view: app.restore_last_view,
             reload_changed_files: app.reload_changed_files,
@@ -357,10 +361,11 @@ impl PrefsDraft {
         Self {
             language: i18n::AUTO.to_string(),
             ui_scale: None,
-            tools_right: false,
-            rail_right: true,
+            tools_right: true,
+            rail_right: false,
             controls_top: false,
             animation: MotionChoice::System,
+            accent: crate::look::accents().first().map(|accent| accent.id.clone()).unwrap_or_default(),
             reopen_last_session: false,
             restore_last_view: true,
             reload_changed_files: true,
@@ -609,10 +614,9 @@ fn side_table<'a>() -> Table<'a, bool> {
     vec![(false, "left", tl!("Left")), (true, "right", tl!("Right"))]
 }
 
-/// Where the view controls (page number, page stepping, zoom, page display) sit: in the rail, or in a bar above the
-/// document.
+/// Where the page and zoom bar floats over the document.
 fn controls_table<'a>() -> Table<'a, bool> {
-    vec![(false, "rail", tl!("In the rail")), (true, "top", tl!("In a bar at the top"))]
+    vec![(false, "rail", tl!("At the bottom")), (true, "top", tl!("At the top"))]
 }
 
 fn animation_table<'a>() -> Table<'a, MotionChoice> {
@@ -623,6 +627,51 @@ fn animation_table<'a>() -> Table<'a, MotionChoice> {
         (MotionChoice::Reduced, "reduced", tl_ctx!("animation effects", "Reduced")),
         (MotionChoice::Off, "off", tl_ctx!("animation effects", "Off")),
     ]
+}
+
+fn theme_table<'a>() -> Table<'a, ModeChoice> {
+    vec![(ModeChoice::System, "system", tl!("Sync with system")), (ModeChoice::Light, "light", tl!("Light")), (ModeChoice::Dark, "dark", tl!("Dark"))]
+}
+
+/// The accents as dots, the chosen one ringed and named. Returns whether another was picked.
+fn accent_dots(ui: &mut Ui, chosen: &mut String) -> bool {
+    let brush = Brush::new(ui);
+    let t = brush.tokens().clone();
+    let c = &t.color;
+    let accents = crate::look::accents();
+    let dark = craft::theme::relative_luminance(c.surface.panel) < craft::theme::relative_luminance(c.text.normal);
+    let (side, gap) = (t.size.control.md, t.space.gap.tight);
+    let font = brush.font(TypeRole::Label, Weight::Regular);
+    let names = accents.iter().map(|accent| brush.width(tl!(accent.name.as_str()), font.clone())).fold(0.0, f32::max);
+    let spots: Vec<Spot> = accents
+        .iter()
+        .enumerate()
+        .map(|(at, accent)| {
+            let place = egui::Rect::from_min_size(egui::pos2((side + gap) * at as f32, 0.0), egui::Vec2::splat(side));
+            let name = tl!(accent.name.as_str());
+            Spot::new(place, name).tip(name).selected(accent.id == *chosen)
+        })
+        .collect();
+    let dots = (side + gap) * accents.len() as f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(dots + t.space.gap.item + names, side), egui::Sense::hover());
+    let board = Board::new(tl!("Accent colour"), egui::vec2(dots, side), &spots).choices().show_at(ui, rect.with_max_x(rect.left() + dots));
+    for ((accent, spot), lit) in accents.iter().zip(&spots).zip(&board.lit) {
+        let center = spot.rect.translate(rect.min.to_vec2()).center();
+        let color = crate::kit::ink(if dark { accent.dark } else { accent.light });
+        let radius = t.size.icon.lg / 2.0;
+        brush.painter.circle_filled(center, radius + lit.hover, color);
+        if spot.selected || lit.focused {
+            let ring = if spot.selected { color } else { crate::kit::ink(c.line.focus) };
+            brush.painter.circle_stroke(center, radius + 3.0, egui::Stroke::new(t.stroke.focus, ring));
+        }
+        if spot.selected {
+            let at = egui::pos2(rect.left() + dots + t.space.gap.item, rect.center().y);
+            brush.text(at, egui::Align2::LEFT_CENTER, tl!(accent.name.as_str()), font.clone(), c.text.muted, names);
+        }
+    }
+    let Some(accent) = board.picked.and_then(|at| accents.get(at)).filter(|accent| accent.id != *chosen) else { return false };
+    *chosen = accent.id.clone();
+    true
 }
 
 fn mode_table<'a>() -> Table<'a, Mode> {
@@ -693,16 +742,10 @@ fn date_language_picker_name(ctx: &egui::Context, l: &pdfcraft_engine::dates::Da
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut pages = vec![
-            self.general_page(),
-            self.appearance_page(),
-            self.documents_page(),
-            self.comment_page(),
-            self.fill_sign_page(),
-            self.javascript_page(),
-        ];
+        let mut pages = vec![self.general_page(), self.appearance_page(), self.documents_page(), self.comment_page(), self.fill_sign_page()];
+        // Letting AI agents in is not offered; whoever has done it finds the page, to take it back.
         #[cfg(not(target_arch = "wasm32"))]
-        if self.agents.is_some() {
+        if self.agents.as_ref().is_some_and(|agents| agents.saved.connect_agents) {
             let keywords = "agents AI MCP ArtCraft Launcher control port folders";
             pages.push(PageSpec::custom(crate::agents::PAGE, tl!(crate::agents::PAGE_TITLE)).keywords(keywords));
         }
@@ -722,6 +765,13 @@ impl PreferencesModel for Prefs<'_> {
             ("general.rail_side", PrefValue::Choice(id)) => d.rail_right = lookup(&side_table(), &id).unwrap_or(d.rail_right),
             ("general.rail_controls", PrefValue::Choice(id)) => d.controls_top = lookup(&controls_table(), &id).unwrap_or(d.controls_top),
             ("general.animation", PrefValue::Choice(id)) => {
+                let motion = lookup(&animation_table(), &id).unwrap_or(d.animation);
+                self.pick_motion(motion);
+            }
+            ("appearance.mode", PrefValue::Choice(id)) => {
+                self.selection.mode = lookup(&theme_table(), &id).filter(|mode| *mode != self.app.theme_preference);
+            }
+            ("appearance.motion", PrefValue::Choice(id)) => {
                 let motion = lookup(&animation_table(), &id).unwrap_or(d.animation);
                 self.pick_motion(motion);
             }
@@ -810,6 +860,9 @@ impl PreferencesModel for Prefs<'_> {
     }
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
+        if key == "appearance.accent" {
+            return accent_dots(ui, &mut self.draft.accent);
+        }
         if key != "fill.date_pattern" {
             return false;
         }
@@ -839,25 +892,8 @@ impl PreferencesModel for Prefs<'_> {
         {
             return agents.show(ui);
         }
-        if page != "appearance" {
-            return false;
-        }
-        let before = self.selection.clone();
-        // PdfCraft keeps its own appearance and no favourite themes (L-224).
-        let Some(suite) = self.app.suite_view() else { return false };
-        let system_dark = craft::ui::runtime::env::system_appearance(self.ctx).appearance.mode == Some(craft::theme::Mode::Dark);
-        AppearancePage::new(&suite, Bind::bound(&mut *self.selection))
-            .can_favorite(false)
-            .size(false)
-            .text_size(false)
-            .contrast(false)
-            .system_dark(system_dark)
-            .show(ui);
-        let changed = *self.selection != before;
-        if let Some(motion) = self.selection.motion.filter(|_| self.selection.motion != before.motion) {
-            self.pick_motion(motion);
-        }
-        changed
+        let _ = (ui, page);
+        false
     }
 
     fn reset_page(&mut self, page: &str) {
@@ -890,6 +926,7 @@ impl PreferencesModel for Prefs<'_> {
             "appearance" => {
                 *self.selection = SelectionChange::default();
                 d.animation = self.app.animation_effects;
+                d.accent = fresh.accent;
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.reading_colors = fresh.reading_colors;
                 d.custom_reading_colors = fresh.custom_reading_colors;
@@ -909,6 +946,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.show_page_boxes = fresh.show_page_boxes;
                 d.scroll_speed = fresh.scroll_speed;
                 d.invert_middle_drag = fresh.invert_middle_drag;
+                d.javascript = fresh.javascript;
             }
             "comment" => {
                 d.author = fresh.author;
@@ -920,7 +958,6 @@ impl PreferencesModel for Prefs<'_> {
                 d.date_format = fresh.date_format;
                 d.date_language = fresh.date_language;
             }
-            "javascript" => d.javascript = fresh.javascript,
             _ => {}
         }
     }
@@ -983,6 +1020,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.ui_scale = d.ui_scale;
         self.app.rail_controls_top = d.controls_top;
         self.app.animation_effects = d.animation;
+        self.app.accent = d.accent;
         self.app.reopen_last_session = d.reopen_last_session;
         self.app.restore_last_view = d.restore_last_view;
         self.app.reload_changed_files = d.reload_changed_files;
@@ -1098,12 +1136,13 @@ impl Prefs<'_> {
             t.scale_ids.iter().find(|(id, _)| id.parse::<u32>().is_ok_and(|p| p == ui_scale::percent(f))).map_or(AUTO_ID, |(id, _)| id.as_str())
         });
         let mut rows = vec![
-            RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)),
+            // The words are written in English; another language can only be left.
+            RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)).visible(i18n::current() != Lang::EN),
             RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales))
                 .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
-            choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
-            choice_row("general.rail_controls", tl!("Page navigation controls"), d.controls_top, &controls_table()),
+            choice_row("general.rail_side", tl!("Page strip side"), d.rail_right, &side_table()),
+            choice_row("general.rail_controls", tl!("Page and zoom bar"), d.controls_top, &controls_table()),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];
         #[cfg(not(target_arch = "wasm32"))]
@@ -1168,7 +1207,14 @@ impl Prefs<'_> {
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
-        PageSpec::custom("appearance", tl_ctx!("theme", "Appearance"))
+        let look = vec![
+            choice_row("appearance.mode", tl!("Appearance Mode"), self.selection.mode.unwrap_or(self.app.theme_preference), &theme_table()),
+            RowSpec::new("appearance.accent", tl!("Accent colour"), RowKind::Custom)
+                .keywords("theme color Verdigris Ocean Violet Berry Moss Slate")
+                .help(tl!("Colours the main button and what is selected.")),
+            choice_row("appearance.motion", tl!("Motion"), d.animation, &animation_table()),
+        ];
+        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), look)
             .group(GroupSpec::new(None, display))
             .group(GroupSpec::new(Some(tl!("Reading colours")), reading))
             .footnote(tl!("Colours are remapped while rendering; the document itself never changes."))
@@ -1179,7 +1225,7 @@ impl Prefs<'_> {
         let v = &d.view_defaults;
         let rows = vec![
             choice_row("view.mode", tl!("Default workspace mode"), d.default_mode, &mode_table())
-                .help(tl!("Used when opening PDFs. An explicit launch or control mode takes precedence for the session.")),
+                .help(tl!("The mode a PDF opens in.")),
             RowSpec::new("view.form_reminder", tl!("Show form field reminder"), RowKind::Bool(d.show_form_field_reminder)),
             choice_row("view.layout", tl!("Default page display"), v.display, &layout_table()),
             RowSpec::new("view.continuous", tl!("Continuous scrolling"), RowKind::Bool(v.continuous)),
@@ -1207,6 +1253,9 @@ impl Prefs<'_> {
             choice_row("view.scroll_speed", tl!("Scroll speed (mouse wheel and arrow keys)"), d.scroll_speed, &speed_table()),
             RowSpec::new("view.invert_middle", tl!("Invert middle-button drag"), RowKind::Bool(d.invert_middle_drag))
                 .help(tl!("Panning or auto-scrolling with the middle (wheel) button moves the page the other way.")),
+            RowSpec::new("javascript.enable", tl!("Run the scripts in PDF forms"), RowKind::Bool(d.javascript)).keywords("JavaScript").help(tl!(
+                "Forms use them to add up fields and to check what you type. They run without access to your files or the network, and ask before they open a web page. With this off, the usual formats and sums still work."
+            )),
         ];
         PageSpec::new("documents", tl!("Documents and view"), rows)
     }
@@ -1248,15 +1297,6 @@ impl Prefs<'_> {
             RowSpec::new("fill.date_language", tl!("Language"), RowKind::choice(language, languages)).keywords(tl!("Date format")),
         ];
         PageSpec::new("fill", tl!("Fill & Sign"), rows)
-    }
-
-    fn javascript_page(&self) -> PageSpec<'_> {
-        let rows = vec![
-            RowSpec::new("javascript.enable", tl!("Use JavaScript"), RowKind::Bool(self.draft.javascript)).help(tl!(
-                "Scripts run in a sandbox without file or network access. A script that asks to open a web page needs your permission first. With JavaScript off, Acrobat's standard format, validate and calculate functions still work."
-            )),
-        ];
-        PageSpec::new("javascript", "JavaScript", rows)
     }
 }
 
@@ -1312,5 +1352,17 @@ fn apply_view_pref_changes(view: &mut crate::DocView, defaults: &ViewDefaults, c
                 shown.zoom = defaults.zoom;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+
+    /// Reset Section puts back what a fresh window starts with; the two lists are kept apart in the code.
+    #[test]
+    fn a_reset_gives_the_places_and_the_accent_of_a_fresh_window() {
+        let places = |d: PrefsDraft| (d.tools_right, d.rail_right, d.controls_top, d.accent);
+        assert_eq!(places(PrefsDraft::defaults()), places(PrefsDraft::from_app(&PdfCraftApp::for_unit_tests())));
     }
 }

@@ -37,17 +37,22 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: PDFount-Windows
-          path: |
-            dist/PDFount-Setup.exe
-            dist/PDFount-Portable.zip
+          path: dist/PDFount-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PDFount-Windows-Portable
+          path: dist/PDFount-Portable.zip
           if-no-files-found: error
 
   mac:
     name: Mac app (Apple Silicon)
-    runs-on: macos-latest
+    # GitHub often has no Apple Silicon Mac free. An Intel one builds the same app.
+    runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -75,7 +80,7 @@ jobs:
             os: windows-latest
             packages: -p pdfcraft-ui-egui -p pdfcraft
           - name: Engine and interface tests (Mac)
-            os: macos-latest
+            os: macos-15
             packages: -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine -p pdfcraft-ui-egui -p pdfcraft
     steps:
       - uses: actions/checkout@v7
@@ -83,7 +88,15 @@ jobs:
         with:
           cache-on-failure: true
           key: ${{ matrix.name }}
-      - run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
+      # The run's page names the tests that failed; the log itself needs a GitHub sign-in.
+      - name: Run the tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast ${{ matrix.packages }} 2>&1 | tee tests.log && exit 0
+          failed=$(sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | head -n 300)
+          echo "::error title=Failing tests::${failed//$'\n'/%0A}"
+          exit 1
 
   scores:
     name: Editing scores
@@ -108,10 +121,50 @@ jobs:
           $table | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           exit $code
 
+  use-windows:
+    name: Install and use it (Windows)
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PDFount-Windows
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pypdfium2
+      - name: Install PDFount, then open, edit and save a PDF with it
+        shell: pwsh
+        run: |
+          Start-Process ./PDFount-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          python tools/smoke/use_app.py "$env:LOCALAPPDATA/Programs/PDFount/pdfount.exe"
+
+  use-mac:
+    name: Install and use it (Mac)
+    needs: mac
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PDFount-Mac
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pypdfium2
+      - name: Install PDFount, then open, edit and save a PDF with it
+        run: |
+          hdiutil attach PDFount.dmg
+          cp -R /Volumes/PDFount/PDFount.app /Applications/
+          python tools/smoke/use_app.py /Applications/PDFount.app/Contents/MacOS/PDFount
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, mac, test, scores]
+    needs: [windows, mac, use-windows, use-mac, test, scores]
     runs-on: ubuntu-latest
     permissions:
       contents: write
