@@ -3985,13 +3985,14 @@ fn opening_a_paragraph_leaves_the_page_as_it_is() {
     h.hover_at(at);
     h.run_steps(2);
     let before = h.render().unwrap();
-    // Inside the paragraph, away from the caret (at the click) and the frame around it.
+    // Inside the paragraph, away from the frame around it and the caret: at an edge of the letter clicked, so within half
+    // an em of the click.
     let inside = r.shrink(3.0);
     let changed = |img: &image::RgbaImage| {
         let mut n = 0;
         for y in inside.top() as u32..inside.bottom() as u32 {
             for x in inside.left() as u32..inside.right() as u32 {
-                if (x as f32 - at.x).abs() < 14.0 {
+                if (x as f32 - at.x).abs() < 10.0 * k {
                     continue;
                 }
                 let (a, b) = (img.get_pixel(x, y).0, before.get_pixel(x, y).0);
@@ -4453,6 +4454,7 @@ fn the_live_editor_groups_a_repeated_step_and_keeps_the_neighbour() {
     save_live_shot(&mut h, "live-after-adding-a-row.png");
     // The neighbour made room for the row that was added.
     let [x0, y0, x1, y1] = blocks[1].1;
+    assert!(y1 < 656.0, "{:?}", blocks[1].1);
     click_page(&mut h, ((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
     let neighbour = h.state().views[0].session.line_editor.clone().expect("the neighbour opens on its own");
     assert_eq!(neighbour.text, "Neighbor stays.");
@@ -5531,6 +5533,36 @@ fn the_format_panel_restyles_the_paragraph_being_edited() {
     assert!(s.views[0].session.line_editor.as_ref().is_some_and(|e| e.extras.underline));
 }
 
+/// The keys every word processor has do what the panel's buttons do.
+#[test]
+fn the_keys_for_bold_italic_and_underline_style_the_open_paragraph() {
+    let mut h = harness(1, |_| {});
+    assert!(h.execute("edit.edit_text"));
+    h.run_steps(2);
+    let r = h.state().views[0].page_screen_rect(0).expect("on screen");
+    let at = egui::pos2(r.left() + 40.0 / 200.0 * r.width(), r.top() + (300.0 - 158.0) / 300.0 * r.height());
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(3);
+    let bookmarks = h.state().session.get(h.state().views[0].id).unwrap().info.outline.len();
+    let mut press = |key| {
+        h.key_press_modifiers(Modifiers::COMMAND, key);
+        h.run_steps(4);
+        let s = h.state();
+        let doc = s.session.get(s.views[0].id).unwrap();
+        assert_eq!(doc.info.outline.len(), bookmarks, "no bookmark is made");
+        let ed = s.views[0].session.line_editor.as_ref().expect("still editing");
+        (doc.text_blocks(0)[0].base_font.clone(), ed.extras.underline)
+    };
+    assert_eq!(press(Key::B), ("Helvetica-Bold".to_owned(), false));
+    assert_eq!(press(Key::I), ("Helvetica-BoldOblique".to_owned(), false));
+    assert_eq!(press(Key::U), ("Helvetica-BoldOblique".to_owned(), true));
+    assert_eq!(press(Key::B), ("Helvetica-Oblique".to_owned(), true), "a second press takes it away");
+}
+
 /// Bold on a selected word keeps the word selected, as Acrobat does, so the next letter typed
 /// replaces it rather than landing after the paragraph's last character.
 #[test]
@@ -5748,7 +5780,7 @@ fn selected_text_formatting_keeps_the_rest_of_the_paragraph_and_reopens() {
     h.run_steps(1);
     h.drop_at(at);
     h.run_steps(4);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::ArrowRight);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
     h.run_steps(1);
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
     h.run_steps(2);
@@ -7592,17 +7624,19 @@ fn inline_editor_preserves_source_font_and_previews_live_bounds() {
     let live = frame(&h);
     assert!(
         (live.min - expected_frame.min).length() < 0.1 && (live.max - expected_frame.max).length() < 0.1,
-        "the live frame shows the same PDF geometry as Apply/Save"
+        "the live frame shows the same PDF geometry as Apply/Save: {live:?} {expected_frame:?}"
     );
     assert!(!dirty(&h), "draft measurement does not modify the document");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run_steps(3);
     assert!(dirty(&h));
-    assert_eq!(h.state().session.get(id).unwrap().text_blocks(0)[0].rect, measured);
+    // But for how numbers are rounded when they are written.
+    let same = |rect: [f64; 4]| rect.iter().zip(measured).all(|(a, b)| (a - b).abs() < 1e-3);
+    assert!(same(h.state().session.get(id).unwrap().text_blocks(0)[0].rect));
     let bytes = h.state().session.save_bytes(id).unwrap();
     let mut reopened = pdfcraft_engine::Session::new();
     let reopened_id = reopened.open("again.pdf", None, bytes, None).unwrap();
-    assert_eq!(reopened.get(reopened_id).unwrap().text_blocks(0)[0].rect, measured);
+    assert!(same(reopened.get(reopened_id).unwrap().text_blocks(0)[0].rect));
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().text_blocks(0)[0], source);
@@ -9277,6 +9311,112 @@ fn a_click_on_a_paragraph_released_just_below_it_opens_it() {
     let bottom = point_on(&h, (block.rect[0] + block.rect[2]) / 2.0, block.rect[1]) + egui::vec2(0.0, 2.0);
     slipping_click(&mut h, bottom - egui::vec2(0.0, 1.0), bottom + egui::vec2(0.0, 1.0));
     assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph pressed is open for typing");
+}
+
+/// Two paragraphs of two rows, the second right below the first.
+const TWO_PARAGRAPHS: &str = "BT /F1 12 Tf 14 TL 40 400 Td (The first paragraph has) Tj T* (two rows of many words) Tj ET \
+     BT /F1 12 Tf 14 TL 40 360 Td (The second one also has) Tj T* (rows and some apples in it) Tj ET";
+
+/// The screen points just inside the left and the right edge of `word`, which is on one line of the first page of `doc`: the
+/// page shown, or a copy of it that has been edited.
+fn word_edges(h: &Harness<'static, PdfCraftApp>, doc: &pdfcraft_engine::Document, word: &str) -> [egui::Pos2; 2] {
+    let line = doc.text_lines(0).into_iter().find(|l| l.text.split_whitespace().any(|w| w == word)).expect("a line with the word");
+    let [x0, y0, x1, y1] = line.ink[line.text.split_whitespace().position(|w| w == word).unwrap()];
+    let view = &h.state().views[0];
+    let shown = h.state().session.get(view.id).unwrap();
+    let page = &shown.info.pages[0];
+    let xf =
+        pdfcraft_ui_egui::canvas::PageXform { rect: view.page_screen_rect(0).unwrap(), rot: view.view.rotation, pw: page.width, ph: page.height };
+    let y = ((y0 + y1) / 2.0) as f32;
+    [x0 + 0.5, x1 - 0.5].map(|x| xf.user_rect(&shown.info, 0, [x as f32, y, x as f32, y]).center())
+}
+
+fn word_start(h: &Harness<'static, PdfCraftApp>, doc: &pdfcraft_engine::Document, word: &str) -> egui::Pos2 {
+    word_edges(h, doc, word)[0]
+}
+
+/// Typing goes where the paragraph was clicked: in the middle of its second row, and also when the click first applies the
+/// paragraph that was open, whose new row shows this one lower on the page already.
+#[test]
+fn a_click_opens_a_paragraph_with_the_caret_where_it_was_clicked() {
+    let bytes = paragraph_drag_fixture(TWO_PARAGRAPHS, 0, 1);
+    let mut h = paragraph_drag_harness(bytes.clone(), 0);
+    let id = h.state().views[0].id;
+    let open = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].session.line_editor.as_ref().expect("a paragraph is open").text.clone();
+    let at = word_start(&h, h.state().session.get(id).unwrap(), "many");
+    click_at(&mut h, at);
+    h.event(egui::Event::Text("x".into()));
+    h.run_steps(2);
+    assert_eq!(open(&h), "The first paragraph has\ntwo rows of xmany words");
+    h.event(egui::Event::Text(" and some that take another row for themselves so ".into()));
+    h.run_steps(3);
+
+    // Where the page beneath the draft shows the second paragraph: where applying the first one puts it.
+    let mut copy = pdfcraft_engine::Session::new();
+    let copied = copy.open("copy.pdf", None, std::sync::Arc::new(bytes), None).unwrap();
+    let edit = pdfcraft_engine::Edit::EditTextBlock { page: 0, block: 0, text: open(&h), style: Default::default() };
+    copy.apply(copied, edit).unwrap();
+    let applied = copy.get(copied).unwrap();
+    let moved = word_start(&h, applied, "apples");
+    assert!(moved.y > word_start(&h, h.state().session.get(id).unwrap(), "apples").y + 5.0, "the first paragraph gained a row");
+    click_at(&mut h, moved);
+    h.run_steps(2);
+    let first = h.state().session.get(id).unwrap().text_blocks(0)[0].text.clone();
+    assert_eq!(first, applied.text_blocks(0)[0].text, "the first paragraph is applied");
+    h.event(egui::Event::Text("y".into()));
+    h.run_steps(2);
+    assert_eq!(open(&h), "The second one also has\nrows and some yapples in it");
+}
+
+/// The end of the widest row, where one goes on typing, lies on the handle that sets the paragraph's width: a click there
+/// opens the paragraph too.
+#[test]
+fn a_click_at_the_end_of_the_widest_row_opens_the_paragraph_there() {
+    let mut h = paragraph_drag_harness(
+        paragraph_drag_fixture("BT /F1 12 Tf 14 TL 40 400 Td (The first row is the wider one) Tj T* (of the two) Tj ET", 0, 1),
+        0,
+    );
+    let [_, at] = word_edges(&h, h.state().session.get(h.state().views[0].id).unwrap(), "one");
+    click_at(&mut h, at);
+    h.event(egui::Event::Text("s".into()));
+    h.run_steps(2);
+    let editor = h.state().views[0].session.line_editor.as_ref().expect("the paragraph opens");
+    assert_eq!(editor.text, "The first row is the wider ones\nof the two");
+}
+
+/// A double click opens the paragraph and selects the word under it, as in any text.
+#[test]
+fn a_double_click_on_a_word_opens_its_paragraph_with_the_word_selected() {
+    let mut h = paragraph_drag_harness(paragraph_drag_fixture(TWO_PARAGRAPHS, 0, 1), 0);
+    let at = word_start(&h, h.state().session.get(h.state().views[0].id).unwrap(), "many") + egui::vec2(6.0, 0.0);
+    crate::support::input::double_click(&mut h, at);
+    let editor = h.state().views[0].session.line_editor.as_ref().expect("the paragraph opens");
+    let selected: String = editor.text.chars().skip(editor.selection.unwrap().range().start).take(editor.selection.unwrap().range().len()).collect();
+    assert_eq!(selected, "many");
+    h.event(egui::Event::Text("few".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().views[0].session.line_editor.as_ref().unwrap().text, "The first paragraph has\ntwo rows of few words");
+}
+
+/// The frame of a paragraph that gains a row stays around its text. What makes way below, a table and the line after it, is
+/// not part of it: the frame reached down to there.
+#[test]
+fn the_frame_of_a_paragraph_that_gains_a_row_stays_around_its_text() {
+    let content = "BT /F1 12 Tf 14 TL 40 400 Td (A paragraph above) Tj T* (a table of many rows) Tj ET \
+                   0.5 w 40 346 120 20 re S 40 326 120 20 re S BT /F1 10 Tf 44 352 Td (Paper) Tj 0 -20 Td (Ink) Tj ET \
+                   BT /F1 12 Tf 40 300 Td (After the table) Tj ET";
+    let mut h = paragraph_drag_harness(paragraph_drag_fixture(content, 0, 1), 0);
+    let id = h.state().views[0].id;
+    let at = word_start(&h, h.state().session.get(id).unwrap(), "many");
+    click_at(&mut h, at);
+    let frame = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Text editing line").rect();
+    let before = frame(&h);
+    h.event(egui::Event::Text("not so very ".into()));
+    h.run_steps(4);
+    let row = 14.0 * h.state().views[0].page_screen_rect(0).unwrap().width() / 360.0;
+    let grown = frame(&h).height() - before.height();
+    assert!(grown > row * 0.8 && grown < row * 1.3, "one row more, {row} high, not {grown}");
+    assert_eq!(frame(&h).top(), before.top());
 }
 
 /// With the Select tool and the Edit panel open, a click on added text selects it where it was
@@ -11255,7 +11395,7 @@ fn format_panel_shows_selection_size_and_updates_after_font_applied() {
     assert!(text.contains("Paragraph"), "text is {text}");
 
     // Select the 12 pt paragraph text "Paragraph" via keyboard selection in the TextEdit
-    h.key_press_modifiers(Modifiers::COMMAND, Key::ArrowRight);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
     h.run_steps(1);
     for _ in 0.."Paragraph".len() {
         h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
@@ -12191,6 +12331,8 @@ fn one_click_on_grouped_text_opens_it_for_editing() {
     assert_eq!(doc(&h), (1, 1, Some("Prepare grouped text".into())), "the page's grouped text is prepared, in one step");
     let editing = h.state().views[0].session.line_editor.as_ref().map(|e| e.text.clone());
     assert_eq!(editing.as_deref(), Some("Grouped words"), "the paragraph clicked opens for typing");
+    let caret = h.state().views[0].session.line_editor.as_ref().and_then(|e| e.selection).map(|s| s.range());
+    assert_eq!(caret, Some(1..1), "with the caret where it was clicked, after the G");
 
     assert!(h.execute("edit.undo"));
     h.run_steps(3);

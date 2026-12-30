@@ -2,6 +2,7 @@ use craft::ui::primitives::textures::{CachedTexture, Revision, TextureState, Tex
 use craft::ui::primitives::{ContentPainterCx, Draw};
 use egui::Color32;
 
+use super::picture::LetterPicture;
 use super::{Arc, Edit, LineEditor, PageXform, Pos2, TextTarget};
 
 /// The store's salt: the one raster of the open paragraph's page lives under it.
@@ -30,6 +31,12 @@ pub(crate) struct TextBackground {
     shown: Option<CachedTexture>,
     draft_key: Option<(String, pdfcraft_engine::BlockStyle)>,
     draft_rect: Option<[f64; 4]>,
+    /// What the raster asked for last shows beneath the draft ([`pdfcraft_engine::DraftLetters::beneath`]), and how many
+    /// times that changed. The raster of before stays up until the new one is there.
+    beneath: u64,
+    changes: u64,
+    /// What is typed in the open paragraph, as a page draws it.
+    letters: Option<LetterPicture>,
     /// How the open paragraph looked in its editor last frame.
     look: Option<EditorLook>,
     /// An applied paragraph's last look. The page raster still has the old text until the page
@@ -43,6 +50,8 @@ struct EditorLook {
     page: usize,
     block: usize,
     galley: Arc<egui::Galley>,
+    /// The letters as a page draws them; without it, `galley` is drawn.
+    letters: Option<LetterPicture>,
     at: (f32, f32),
     color: Color32,
     page_width: f32,
@@ -54,9 +63,32 @@ impl TextBackground {
         self.renderer.is_some() && self.received != self.tag
     }
 
-    /// The open paragraph's editor drew `galley` at `pos` this frame.
-    pub fn remember(&mut self, xf: &PageXform, page: usize, block: usize, galley: Arc<egui::Galley>, pos: Pos2, color: Color32) {
-        self.look = Some(EditorLook { page, block, galley, at: xf.screen_to_norm(pos), color, page_width: xf.rect.width(), rot: xf.rot });
+    /// The picture of what is typed in `ed`, whose box has its top left at `origin`, with `scale` screen points to a point
+    /// of the page. `None` when egui has to draw it.
+    pub(super) fn letters(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &pdfcraft_engine::Document,
+        ed: &LineEditor,
+        origin: Pos2,
+        scale: f32,
+    ) -> Option<LetterPicture> {
+        self.letters = LetterPicture::of(ctx, doc, ed, origin, scale, self.letters.as_ref());
+        self.letters.clone()
+    }
+
+    /// The editor of `block` on `page` drew `galley`, or its `letters`, at `pos` this frame.
+    pub(super) fn remember(
+        &mut self,
+        xf: &PageXform,
+        (page, block): (usize, usize),
+        galley: Arc<egui::Galley>,
+        letters: Option<LetterPicture>,
+        pos: Pos2,
+        color: Color32,
+    ) {
+        let (at, page_width) = (xf.screen_to_norm(pos), xf.rect.width());
+        self.look = Some(EditorLook { page, block, galley, letters, at, color, page_width, rot: xf.rot });
     }
 
     /// An edit was applied. When it is the open paragraph's, its last look stays up over the
@@ -114,8 +146,18 @@ impl TextBackground {
         if let Some(ed) = editor {
             let draft_key = (ed.text.clone(), ed.style());
             if self.draft_key.as_ref() != Some(&draft_key) {
-                self.draft_rect = doc.text_edit_layout(ed.page, ed.block, &ed.text, &draft_key.1).ok().and_then(|layout| layout.draft_rect);
+                let layout = doc.text_edit_layout(ed.page, ed.block, &ed.text, &draft_key.1).ok();
+                self.draft_rect = layout.as_ref().and_then(|layout| layout.draft_rect);
                 self.draft_key = Some(draft_key);
+                // A paragraph that gains a row moves what is below it, and an underline follows its word.
+                let beneath = layout.and_then(|layout| layout.letters).map_or(0, |letters| letters.beneath);
+                if beneath != self.beneath
+                    && let Ok(preview) =
+                        if beneath == 0 { doc.text_edit_preview(ed.page, ed.block) } else { doc.text_draft_preview(ed.page, ed.block, &ed.text) }
+                {
+                    (self.beneath, self.changes) = (beneath, self.changes.wrapping_add(1));
+                    self.renderer = Some(preview.renderer());
+                }
             }
         }
         let (Some(key), Some(renderer)) = (self.key, self.renderer.as_ref()) else { return };
@@ -127,7 +169,7 @@ impl TextBackground {
         // soft past 1.2x.
         let max_side = ctx.input(|i| i.max_texture_side) as f32;
         let scale = scale.min(crate::canvas::TILE_THRESHOLD.min(max_side) / p.width.max(p.height).max(1.0));
-        let tag = (scale * 1000.0) as u64;
+        let tag = (scale * 1000.0) as u64 | (self.changes << 32);
         if self.tag != Some(tag) {
             renderer.set_queue(vec![pdfcraft_render::RenderRequest { page, scale, tag, ..Default::default() }]);
             self.tag = Some(tag);
@@ -200,7 +242,11 @@ impl TextBackground {
             xf.paint_image(&content.painter, tex.id, 0.0, 0.0, 1.0, 1.0);
         }
         if let Some(look) = settled {
-            content.painter.galley(xf.norm_to_screen(look.at.0, look.at.1), Arc::clone(&look.galley), look.color);
+            let at = xf.norm_to_screen(look.at.0, look.at.1);
+            match &look.letters {
+                Some(letters) => drop(content.painter.add(letters.shape(at))),
+                None => content.painter.galley(at, Arc::clone(&look.galley), look.color),
+            }
         }
     }
 }

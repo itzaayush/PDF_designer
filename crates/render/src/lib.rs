@@ -10,6 +10,7 @@
 
 mod backend;
 mod inspect;
+mod letters;
 mod link_area;
 mod pixels;
 mod raster;
@@ -25,6 +26,7 @@ pub use inspect::{
     RemoteDestination, ReviewStates, TransitionStyle, View3d, Xfa, annot_3d, attachment_data, check_pages, fill_group_text, group_primaries, inspect,
     inspect_fonts, link_replies, looks_like_pdf, named_destination, page_count, pretty_date, thread_tops, upright_rect,
 };
+pub use letters::{Letters, draw_letters};
 pub use link_area::{MAX_LINK_QUADS, MAX_URI_BASE_BYTES, link_quads, quad_contains, resolve_uri};
 pub use pixels::Pixels;
 pub use raster::{

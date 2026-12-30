@@ -25,7 +25,6 @@ pub(crate) struct Tool {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Group {
     pub title: &'static str,
-    pub icon: &'static str,
     pub commands: &'static [&'static str],
 }
 
@@ -37,8 +36,8 @@ const fn offers(word: &'static str, icon: &'static str, commands: &'static [&'st
     Tool { word, icon, does: Does::Offers(commands) }
 }
 
-const fn group(title: &'static str, icon: &'static str, commands: &'static [&'static str]) -> Group {
-    Group { title, icon, commands }
+const fn group(title: &'static str, commands: &'static [&'static str]) -> Group {
+    Group { title, commands }
 }
 
 impl Tool {
@@ -61,14 +60,13 @@ const READ: &[Tool] = &[
     runs("Compare", "git-compare", "doc.compare"),
 ];
 const READ_MORE: &[Group] = &[
-    group("Select and move", "mouse_pointer_2", &["view.select_tool", "view.hand_tool", "edit.column_select"]),
+    group("Select and move", &["view.select_tool", "view.hand_tool", "edit.column_select"]),
     group(
         "Look closer",
-        "zoom_in",
         &["view.marquee_zoom", "view.fit_visible", "view.zoom.actual_size", "view.zoom.fit_width", "view.zoom.page_level", "view.rulers"],
     ),
-    group("Search further", "file-search", &["edit.advanced_search", "file.word_count", "file.properties"]),
-    group("Arrange the window", "columns-2", &["view.split", "view.read_mode", "view.full_screen_with_menu_bar", "view.toggle_interface"]),
+    group("Search further", &["edit.advanced_search", "file.word_count", "file.properties"]),
+    group("Arrange the window", &["view.split", "view.read_mode", "view.full_screen_with_menu_bar", "view.toggle_interface"]),
 ];
 
 const EDIT: &[Tool] = &[
@@ -81,17 +79,12 @@ const EDIT: &[Tool] = &[
     offers("Header & footer", "heading", &["edit.header_footer", "edit.header_footer.update", "edit.header_footer.remove"]),
 ];
 const EDIT_MORE: &[Group] = &[
-    group("Background", "palette", &["edit.background", "edit.background.update", "edit.background.remove"]),
-    group("Bates numbering", "hash", &["edit.bates", "edit.bates_files"]),
-    group("Links and files", "paperclip", &["edit.links_from_urls", "edit.remove_links", "edit.attach"]),
-    group(
-        "Scanned pages",
-        "scan-text",
-        &["ocr.recognize", "ocr.correct", "ocr.enhance", "ocr.enhance_camera", "ocr.recognize_batch", "actions.optimize_scans"],
-    ),
+    group("Background", &["edit.background", "edit.background.update", "edit.background.remove"]),
+    group("Bates numbering", &["edit.bates", "edit.bates_files"]),
+    group("Links and files", &["edit.links_from_urls", "edit.remove_links", "edit.attach"]),
+    group("Scanned pages", &["ocr.recognize", "ocr.correct", "ocr.enhance", "ocr.enhance_camera", "ocr.recognize_batch", "actions.optimize_scans"]),
     group(
         "Accessibility",
-        "accessibility",
         &[
             "a11y.check",
             "a11y.report",
@@ -103,7 +96,7 @@ const EDIT_MORE: &[Group] = &[
             "a11y.tags",
         ],
     ),
-    group("Print production", "printer", &["prepress.convert_colors", "prepress.marks", "prepress.marks.remove", "prepress.hairlines"]),
+    group("Print production", &["prepress.convert_colors", "prepress.marks", "prepress.marks.remove", "prepress.hairlines"]),
 ];
 
 const COMMENT: &[Tool] = &[
@@ -130,16 +123,11 @@ const COMMENT: &[Tool] = &[
     runs("Stamp", "stamp", "comment.stamp"),
 ];
 const COMMENT_MORE: &[Group] = &[
-    group("Mark up text", "spline", &["comment.squiggly", "comment.freehand_highlight", "comment.caret", "comment.replace"]),
-    group("Drawings and files", "eraser", &["comment.eraser", "comment.attach"]),
-    group(
-        "Measure",
-        "ruler",
-        &["measure.distance", "measure.perimeter", "measure.area", "measure.scale", "measure.info", "measure.snap", "measure.export"],
-    ),
+    group("Mark up text", &["comment.squiggly", "comment.freehand_highlight", "comment.caret", "comment.replace"]),
+    group("Drawings and files", &["comment.eraser", "comment.attach"]),
+    group("Measure", &["measure.distance", "measure.perimeter", "measure.area", "measure.scale", "measure.info", "measure.snap", "measure.export"]),
     group(
         "All comments",
-        "message-square-text",
         &[
             "comment.list",
             "comment.hide_all",
@@ -164,9 +152,9 @@ const PAGES: &[Tool] = &[
     runs("Combine", "files", "page.combine"),
 ];
 const PAGES_MORE: &[Group] = &[
-    group("Copy and paste", "copy", &["page.copy", "page.cut", "page.paste"]),
-    group("Change pages", "replace", &["page.replace", "page.reverse", "page.scale", "page.boxes", "page.properties"]),
-    group("Numbers and bookmarks", "bookmark-plus", &["page.number", "bookmark.add", "bookmark.from_structure", "bookmark.from_text_styles"]),
+    group("Copy and paste", &["page.copy", "page.cut", "page.paste"]),
+    group("Change pages", &["page.replace", "page.reverse", "page.scale", "page.boxes", "page.properties"]),
+    group("Numbers and bookmarks", &["page.number", "bookmark.add", "bookmark.from_structure", "bookmark.from_text_styles"]),
 ];
 
 const FORMS: &[Tool] = &[
@@ -178,14 +166,9 @@ const FORMS: &[Tool] = &[
     runs("Build a form", "text-cursor-input", "form.prepare"),
 ];
 const FORMS_MORE: &[Group] = &[
-    group(
-        "Saved signature",
-        "signature",
-        &["sign.fill.signature.change", "sign.fill.initials.change", "sign.fill.signature.remove", "sign.fill.initials.remove"],
-    ),
+    group("Saved signature", &["sign.fill.signature.change", "sign.fill.initials.change", "sign.fill.signature.remove", "sign.fill.initials.remove"]),
     group(
         "Add a field",
-        "square",
         &[
             "form.detect",
             "form.add.text",
@@ -202,7 +185,6 @@ const FORMS_MORE: &[Group] = &[
     ),
     group(
         "Fields",
-        "list",
         &[
             "form.fields",
             "form.field.properties",
@@ -213,7 +195,7 @@ const FORMS_MORE: &[Group] = &[
             "form.flatten",
         ],
     ),
-    group("Form data", "file-spreadsheet", &["form.clear", "form.import_data", "form.export_data", "form.merge_data"]),
+    group("Form data", &["form.clear", "form.import_data", "form.export_data", "form.merge_data"]),
 ];
 
 const PROTECT: &[Tool] = &[
@@ -225,17 +207,17 @@ const PROTECT: &[Tool] = &[
     runs("Check signatures", "shield-check", "sign.validate"),
 ];
 const PROTECT_MORE: &[Group] = &[
-    group("Redaction", "rectangle", &["redact.pages", "redact.apply", "redact.clear", "redact.properties", "redact.sanitize"]),
-    group("Security", "lock_open", &["protect.properties", "protect.unlock", "protect.remove"]),
-    group("Certify", "signature", &["sign.certify", "sign.certify_invisible", "sign.panel"]),
-    group("Several files", "list-checks", &["actions.wizard", "actions.distribution"]),
+    group("Redaction", &["redact.pages", "redact.apply", "redact.clear", "redact.properties", "redact.sanitize"]),
+    group("Security", &["protect.properties", "protect.unlock", "protect.remove"]),
+    group("Certify", &["sign.certify", "sign.certify_invisible", "sign.panel"]),
+    group("Several files", &["actions.wizard", "actions.distribution"]),
 ];
 
 /// What the Export button offers: another kind of file, a smaller one or one to keep.
 pub(crate) const EXPORT: &[Group] = &[
-    group("To edit elsewhere", "file-text", &["export.docx", "export.pptx", "export.rtf", "export.html", "export.text"]),
-    group("As pictures", "image", &["export.image", "export.all_images"]),
-    group("As a PDF", "file-down", &["optimize.reduce", "optimize.advanced", "optimize.audit", "standards.pdfa", "file.save_as"]),
+    group("To edit elsewhere", &["export.docx", "export.pptx", "export.rtf", "export.html", "export.text"]),
+    group("As pictures", &["export.image", "export.all_images"]),
+    group("As a PDF", &["optimize.reduce", "optimize.advanced", "optimize.audit", "standards.pdfa", "file.save_as"]),
 ];
 
 impl Mode {

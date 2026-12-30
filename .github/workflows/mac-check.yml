@@ -1,0 +1,38 @@
+name: Mac check
+
+# Installs the finished Mac app on an Apple Silicon Mac and edits a PDF with it. GitHub often has none free, so this has
+# a run of its own: it may wait or be given up without holding back the downloads.
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  use:
+    name: Install and use it (Apple Silicon)
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: PDFount-Mac
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pypdfium2
+      - name: Install PDFount, then open, edit and save a PDF with it
+        run: |
+          hdiutil attach PDFount.dmg
+          cp -R /Volumes/PDFount/PDFount.app /Applications/
+          python tools/smoke/use_app.py /Applications/PDFount.app/Contents/MacOS/PDFount

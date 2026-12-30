@@ -243,6 +243,16 @@ impl Automation {
         })
     }
 
+    /// Update the listing after an edit moved the page's paragraphs `before` to where `after` has them, by index: those
+    /// that made way for a new row keep their numbers.
+    pub(crate) fn follow_move(&mut self, doc: DocId, page: usize, before: &[TextBlock], after: &[TextBlock]) {
+        for (i, key) in self.listed.get_mut(&(doc, page)).into_iter().flatten().enumerate() {
+            if let Some(block) = key.find(before, i).and_then(|at| after.get(at)) {
+                *key = BlockKey::of(block);
+            }
+        }
+    }
+
     /// Update the listing after paragraph `k` was edited into `edited`, one of the page's
     /// paragraphs `after`. Returns the numbers of the listed paragraphs that are gone.
     pub(crate) fn follow_edit(&mut self, doc: DocId, page: usize, k: i64, edited: Option<&TextBlock>, after: &[TextBlock]) -> Vec<usize> {

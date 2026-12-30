@@ -1,5 +1,5 @@
 //! A new bookmark goes to where the reader is (#3865): the top of the window, or the corner of
-//! the selected text, instead of the top of the page. Driven like a user would, with ⌘B.
+//! the selected text, instead of the top of the page. Driven like a user would, with ⇧⌘B.
 
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
@@ -62,9 +62,9 @@ fn harness(rotate: u16) -> Harness<'static, PdfCraftApp> {
     h
 }
 
-/// Make a bookmark with ⌘B, as the Bookmarks button does, and say what it goes to.
+/// Make a bookmark with ⇧⌘B, as the Bookmarks button does, and say what it goes to.
 fn new_bookmark(h: &mut Harness<'static, PdfCraftApp>) -> (Option<usize>, DestView) {
-    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
     h.run_steps(3);
     let id = h.state().views[0].id;
     let outline = &h.state().session.get(id).unwrap().info.outline;

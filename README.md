@@ -31,7 +31,12 @@ A PDF usually carries only the letters its text used. When you type a new one, m
 | **Close match** | A free font drawn to the same widths, so lines stay where they are |
 | **Substitute** | The nearest similar font. PDFount asks first, and names the font that would make it exact |
 
-When a paragraph grows, what is below it moves down, tables and pictures included. Nothing is printed over anything else.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.png">
+  <img src="docs/images/app-light.png" alt="PDFount with a paragraph open for typing. The panel beside the page says: Calibri, Exact." width="100%">
+</picture>
+
+What you see while you type is what gets saved. When a paragraph grows, what is below it moves down, tables and pictures included. Nothing is printed over anything else.
 
 **Measured, not promised.** A script makes real edits to PDFs from Word, Excel and Edge, and a second PDF program checks every saved page: the fonts, each letter, and everything around the edit. In the latest run, 99% of 812 edits left no trace. The editor PDFount is based on scored 48% on the same files. You can [run it yourself](tools/fidelity/score.py).
 
@@ -76,6 +81,7 @@ On a Mac, press <kbd>⌘</kbd> where this table shows <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd> <kbd>O</kbd> · <kbd>Ctrl</kbd> <kbd>S</kbd> · <kbd>Ctrl</kbd> <kbd>P</kbd> | Open, save, print |
 | <kbd>Ctrl</kbd> <kbd>Z</kbd> · <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> | Undo, redo |
 | <kbd>Ctrl</kbd> <kbd>F</kbd> · <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>H</kbd> | Find, replace |
+| <kbd>Ctrl</kbd> <kbd>B</kbd> · <kbd>Ctrl</kbd> <kbd>I</kbd> · <kbd>Ctrl</kbd> <kbd>U</kbd> | Bold, italic, underline |
 | <kbd>Ctrl</kbd> <kbd>0</kbd> · <kbd>Ctrl</kbd> <kbd>1</kbd> · <kbd>Ctrl</kbd> <kbd>2</kbd> | Whole page, actual size, full width |
 | <kbd>Alt</kbd> while dragging | Move freely, without snapping |
 
@@ -107,7 +113,7 @@ Please <a href="https://github.com/itzaayush/PDF_designer/issues/new">report it<
 
 ## Build it yourself
 
-With [Rust](https://rustup.rs) installed, `cargo run --release -p pdfcraft` starts the app. The installers come from `packaging/windows/package.ps1` and `packaging/macos/package.sh`.
+With [Rust](https://rustup.rs) installed, `cargo run --release -p pdfcraft` starts the app. The installers come from `packaging/windows/package.ps1` and `packaging/macos/package.sh`. How it looks and why is in the [design guide](docs/design.md), and what it is meant to do is in the [product plan](docs/prd.md).
 
 ## Credits and licence
 

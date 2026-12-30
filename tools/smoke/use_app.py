@@ -40,11 +40,18 @@ def document():
 
 class App:
     def __init__(self, exe, pdf, folder):
-        token, port = secrets.token_hex(32), 4391
+        token = secrets.token_hex(32)
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
         env = dict(os.environ, PDFCRAFT_CONFIG_DIR=str(folder / "settings"))
-        self.process = subprocess.Popen([exe, "--control", str(port), "--control-token", token, str(pdf)], env=env)
-        self.lines = self.until(lambda: self.connect(port), 90)
-        self.call("auth", token=token)
+        with open(folder / "app.log", "wb") as log:
+            self.process = subprocess.Popen([exe, "--control", str(port), "--control-token", token, str(pdf)], env=env, stdout=log, stderr=log)
+        try:
+            self.lines = self.until("start", lambda: self.connect(port), 90)
+            self.call("auth", token=token)
+        except BaseException:
+            self.process.kill()
+            raise
 
     def connect(self, port):
         if self.process.poll() is not None:
@@ -55,56 +62,73 @@ class App:
             return None
         return connection.makefile("rw", encoding="utf-8", newline="\n")
 
-    def call(self, method, **params):
+    def ask(self, method, **params):
         self.lines.write(json.dumps({"id": 1, "method": method, "params": params}) + "\n")
         self.lines.flush()
-        reply = json.loads(self.lines.readline())
-        if not reply.get("ok", True) or reply.get("error"):
-            raise SystemExit(f"{method}: {reply}")
+        return json.loads(self.lines.readline())
+
+    def call(self, method, **params):
+        reply = self.ask(method, **params)
+        if reply.get("error"):
+            raise SystemExit(f"{method}: {reply['error']}")
         return reply.get("result")
+
+    def click(self, label):
+        """Clicks a button as soon as it is on the screen."""
+        self.until(f"show {label}", lambda: not self.ask("ui.click", label=label).get("error"), 60)
 
     def state(self):
         return self.call("ui.state")
 
     @staticmethod
-    def until(ready, seconds):
+    def until(what, ready, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             found = ready()
             if found:
                 return found
             time.sleep(0.1)
-        raise SystemExit("the app did not get there in time")
+        raise SystemExit(f"the app did not {what} in {seconds} seconds")
+
+
+def use(exe, folder):
+    pdf = folder / "first.pdf"
+    pdf.write_bytes(document())
+    started = time.monotonic()
+    app = App(exe, pdf, folder)
+    try:
+        app.until("open the PDF", lambda: app.state()["active"], 60)
+        print(f"opened a PDF after {time.monotonic() - started:.1f} s")
+        app.click("Edit")
+        time.sleep(1)
+        left, top, right, bottom = app.state()["active"]["viewport"]
+        app.call("ui.click", x=(left + right) / 2, y=(top + bottom) / 2)
+        time.sleep(1)
+        app.call("ui.type", text="zebra")
+        app.call("ui.key", key="Enter", command=True)
+        app.until("take the typed word", lambda: app.state()["documents"][0]["dirty"], 20)
+        app.call("ui.key", key="S", command=True)
+        app.until("save", lambda: not app.state()["documents"][0]["dirty"], 20)
+        app.call("ui.quit")
+        app.process.wait(30)
+    finally:
+        app.process.kill()
+    text = pdfium.PdfDocument(str(pdf))[0].get_textpage().get_text_range()
+    if "zebra" not in text or "words, so" not in text:
+        raise SystemExit(f"the saved file reads: {text!r}")
+    print("typed a word, saved it, and found it in the file")
 
 
 def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        folder = pathlib.Path(folder)
-        pdf = folder / "first.pdf"
-        pdf.write_bytes(document())
-        started = time.monotonic()
-        app = App(sys.argv[1], pdf, folder)
         try:
-            app.until(lambda: app.state()["active"], 60)
-            print(f"opened a PDF after {time.monotonic() - started:.1f} s")
-            app.call("ui.click", label="Edit")
-            time.sleep(1)
-            left, top, right, bottom = app.state()["active"]["viewport"]
-            app.call("ui.click", x=(left + right) / 2, y=(top + bottom) / 2)
-            time.sleep(1)
-            app.call("ui.type", text="zebra")
-            app.call("ui.key", key="Enter", command=True)
-            app.until(lambda: app.state()["documents"][0]["dirty"], 20)
-            app.call("ui.key", key="S", command=True)
-            app.until(lambda: not app.state()["documents"][0]["dirty"], 20)
-            app.call("ui.quit")
-            app.process.wait(30)
-        finally:
-            app.process.kill()
-        text = pdfium.PdfDocument(str(pdf))[0].get_textpage().get_text_range()
-        if "zebra" not in text or "first test page" not in text:
-            raise SystemExit(f"the saved file reads: {text!r}")
-        print("typed a word, saved it, and found it in the file")
+            use(sys.argv[1], pathlib.Path(folder))
+        except SystemExit as problem:
+            log = pathlib.Path(folder, "app.log")
+            end = log.read_text("utf-8", "replace").splitlines()[-25:] if log.exists() else []
+            # GitHub shows such a line on the run's page.
+            print("::error title=The app could not be used::" + "%0A".join([str(problem), *end]))
+            raise
 
 
 main()

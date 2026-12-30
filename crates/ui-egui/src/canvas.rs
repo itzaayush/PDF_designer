@@ -392,8 +392,9 @@ pub struct PageSession {
     pub(crate) applied_editor: Option<crate::edit_text_ui::LineEditor>,
     /// The box a click switched to while another paragraph was being edited: it opens once the
     /// queued edit has applied, so its index and geometry come from the document it now is (#2022).
-    /// It is held as the paragraph's text and box, not an index: the edit can regroup the page.
-    pub(crate) pending_text_open: Option<(usize, pdfcraft_engine::BlockKey)>,
+    /// It is held as the paragraph's text and box, not an index: the edit can regroup the page. With the
+    /// point clicked (user space), where its caret goes.
+    pub(crate) pending_text_open: Option<(usize, pdfcraft_engine::BlockKey, Option<[f64; 2]>)>,
     pub(crate) text_background: crate::edit_text_ui::TextBackground,
     pub(crate) move_background: crate::content_ui::MoveBackground,
     pub objects: crate::object_ui::ObjectSelection,
@@ -1819,7 +1820,7 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
             crate::edit_text_ui::picture_controls(ui, body, session, cx.doc, cx.info, geo),
             crate::object_ui::object_controls(ui, body, session, cx.info, parts_out.press.as_slice(), geo),
             crate::content_ui::content_controls(ui, body, session, cx.doc, added_hovered, cx.view_key),
-            crate::edit_text_ui::paragraph_controls(ui, body, session, cx.doc, parts_out, geo, cx.tool == QuickTool::AddText),
+            crate::edit_text_ui::paragraph_controls(ui, body, session, cx.doc, parts_out, geo),
         ];
         // One edit per pass, the first control's that made one, as each control's own `or` keeps its first.
         if let Some(edit) = edits.into_iter().flatten().next() {

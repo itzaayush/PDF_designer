@@ -248,38 +248,12 @@ fn centred_text(cx: &craft::ui::primitives::ContentPainterCx<'_>, at: egui::Pos2
 /// Edit a PDF ▸ Format text: for the selected added text (one undoable change), or the style
 /// new text gets.
 fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    use crate::format_text_ui::{Target, panel};
-    let page_fonts = |app: &PdfCraftApp, view: usize, page: usize, include_choice_only: bool| -> Vec<(String, String)> {
-        app.views
-            .get(view)
-            .and_then(|v| app.session.get(v.id))
-            .map(|d| d.text_editor_fonts(page))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|f| include_choice_only || !f.choice_only)
-            .map(|f| (f.resource, f.face))
-            .collect()
-    };
-    // Editing a paragraph of existing text: its formatting, applied as it changes.
-    if let Some((i, _)) = app.active_ids()
-        && let Some(ed) = app.views.get(i).and_then(|v| v.session.line_editor.clone())
-    {
-        let mut ed = ed;
-        let sources = page_fonts(app, i, ed.page, true);
-        let fmt = ed.selection_formatting(&sources);
-        ed.sync_selection_look(&fmt);
-        panel(app, ui, i, Target::Paragraph(Box::new(ed)), Some(&fmt), &sources);
-        return;
-    }
-    // Typing added text: the box's formatting, and alignment for the lines a selection touches.
-    if let Some(i) = app.active_ids().map(|(i, _)| i)
-        && let Some(draft) = app.views.get(i).and_then(|v| v.session.content.draft.clone())
-    {
-        if draft.index.is_none() && app.quick_tool == crate::QuickTool::AddText {
+    use crate::format_text_ui::{OpenText, Target, open_text, page_fonts, panel};
+    if let Some(OpenText { view, target, fmt, sources }) = open_text(app) {
+        if matches!(&target, Target::Draft(draft) if draft.index.is_none()) && app.quick_tool == crate::QuickTool::AddText {
             crate::content_ui::hint(ui);
         }
-        let sources = page_fonts(app, i, draft.page, false);
-        panel(app, ui, i, Target::Draft(Box::new(draft)), None, &sources);
+        panel(app, ui, view, target, fmt.as_ref(), &sources);
         return;
     }
     match selected_added(app) {

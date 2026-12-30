@@ -10,16 +10,18 @@
 use super::blocks::{BlockStyle, TextBlock, row_break};
 use super::interp::{Carry, TextState, interpret, to_frame};
 use super::letters::{FontLetters, Letter, Place, RunFont};
-use super::lines::{content_streams, joined, page_dict, rewritten_contents};
+use super::lines::{ContentStream, content_streams, joined, page_dict, rewritten_contents};
 use super::regions::{draft_sources, paragraph_marker, splice_with_marker};
 use super::rewrite::{LineEdit, coincident_ops};
-use super::{Dict, Document, EditError, HashMap, Object, Op, TextLine};
+use super::{Dict, Document, EditError, HashMap, Object, Op, Pieces, TextLine};
 use crate::font_check::FontMatch;
 use flow::{Align, Item, Layout, NewGlyph, Setting, Spaces, Typed};
 use read::Paragraph;
+use std::ops::Range;
 use write::{Changes, Move, Piece, Stand};
 
 mod diff;
+mod draft;
 mod flow;
 mod marks;
 mod read;
@@ -28,9 +30,15 @@ mod scene;
 mod setting;
 mod write;
 
+#[cfg(test)]
+pub(crate) use draft::drawn;
+pub use draft::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
+
 /// The text after an edit, in pieces, and what drawing it takes.
 struct Draft {
     items: Vec<Item>,
+    /// The characters of the draft each piece is.
+    chars: Vec<Range<usize>>,
     matches: FontMatch,
     /// The font typed letters are drawn in, when it is not the text's own.
     face: Option<String>,
@@ -38,110 +46,236 @@ struct Draft {
     missing: Vec<(RunFont, char)>,
 }
 
-/// Writes `draft` as the text of paragraph `block` of `page`. `None`: nothing was changed, and the paragraph has to be
-/// edited the other way.
-pub(super) fn edit(
-    doc: &mut Document,
-    page: usize,
-    lines: &[TextLine],
-    blocks: &[TextBlock],
-    block: usize,
-    draft: &str,
-    style: &BlockStyle,
-) -> Result<Option<LineEdit>, EditError> {
-    let Some(b) = blocks.get(block) else { return Ok(None) };
-    let plain = BlockStyle { sources: Vec::new(), ..style.clone() }.is_plain();
-    if !plain || b.invisible || b.clips {
-        return Ok(None);
+impl Draft {
+    fn push(&mut self, item: Item, chars: Range<usize>) {
+        self.items.push(item);
+        self.chars.push(chars);
     }
-    let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
-    members.iter().try_for_each(|line| line.ensure_editable())?;
-    if !style.sources.is_empty() {
-        draft_sources(b, draft, style)?;
-    }
-    // Text drawn twice, one copy over the other, has to change in both. A font that draws Indic text in visual order
-    // takes it in that order.
-    let own: std::collections::HashSet<usize> = members.iter().flat_map(|l| l.ops.iter().copied()).collect();
-    if members.iter().any(|l| l.hides || l.visual_order) || !coincident_ops(lines, &members).is_subset(&own) {
-        return Ok(None);
-    }
-    let p = page_dict(doc, page)?;
-    let mut resources = p.dict.get(b"Resources").and_then(|r| doc.dict(r)).unwrap_or_default();
-    let streams = content_streams(doc, &p.dict)?;
-    let pieces = joined(&streams);
-    let ops = pieces.parse().ops;
-    let Some(par) = Paragraph::read(doc, &ops, &resources, lines, b)? else { return Ok(None) };
-    let draft = characters(draft);
-    if draft == par.text {
-        return Ok(Some(LineEdit::default()));
-    }
+}
 
-    let scene = scene::Scene::read(doc, &ops, &resources, par.dir);
-    let rows = setting::text_rows(blocks, lines, par.dir);
-    let [x0, y0, x1, y1] = p.crop(doc);
-    let visible = scene::bounds(par.dir, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
-    let around = setting::Around { par: &par, lines, blocks, block, rows: &rows, scene: &scene, page: visible };
-    if around.covered() {
-        return Ok(None);
-    }
-    let setting = around.setting();
-    let letters = FontLetters::open(doc, page)?;
-    let Some(text) = (Builder { par: &par, lines, letters: &letters, setting: &setting, draft: &draft, style }).build()? else { return Ok(None) };
-    if !style.allow_substitute {
-        text.missing.iter().try_for_each(|(font, ch)| letters.check_reduced(font, *ch))?;
-    }
-    let layout = flow::set(&par, &text.items, &setting);
+/// The lines and paragraphs of a page, and one of the paragraphs.
+#[derive(Clone, Copy)]
+pub(super) struct Source<'a> {
+    pub(super) lines: &'a [TextLine],
+    pub(super) blocks: &'a [TextBlock],
+    /// The paragraph's number among `blocks`.
+    pub(super) block: usize,
+}
 
-    let mut fonts = resources.get(b"Font").and_then(|f| doc.dict(f)).unwrap_or_default();
-    let Some(mut changes) = Drawing { par: &par, ops: &ops, resources: &resources, setting: &setting }.changes(doc, &letters, &mut fonts, &text.items, &layout)? else {
-        return Ok(None);
-    };
-    let shown = interpret(doc, &ops, &resources, &mut HashMap::new(), &mut Carry::new(), None, None)?;
-    let stands: HashMap<usize, Stand> = shown.iter().map(|s| (s.op, Stand::of(s))).collect();
-    let notes = marks::notes(doc, &p.dict, par.dir);
-    let own = marks::own_shapes(&around);
-    let follow = marks::Follow { around: &around, items: &text.items, layout: &layout };
-    if follow.shapes(&own, &ops, &mut changes).is_none() {
+/// A paragraph and all that setting it takes, read once for any number of drafts.
+pub(super) struct Reading {
+    page: pdfcraft_model::Page,
+    streams: Vec<ContentStream>,
+    pieces: Pieces,
+    ops: Vec<Op>,
+    resources: Dict,
+    par: Paragraph,
+    scene: scene::Scene,
+    rows: Vec<setting::TextRow>,
+    /// The page's visible area in the paragraph's frame.
+    visible: scene::Box4,
+    setting: Setting,
+    letters: FontLetters,
+    /// Where each operator of the page that shows text stands.
+    stands: HashMap<usize, Stand>,
+    notes: Vec<marks::Note>,
+    /// The underlines and highlights of its text, each with its row.
+    own: Vec<(usize, usize)>,
+    /// Something painted between its rows lies over one of them.
+    covered: bool,
+    /// The fonts of the letters people type were looked for ([`Reading::draft`]).
+    prepared: std::cell::OnceCell<()>,
+}
+
+/// Writes `draft` as the text of the paragraph. `None`: nothing was changed, and the paragraph has to be edited the
+/// other way.
+pub(super) fn edit(doc: &mut Document, page: usize, of: Source<'_>, draft: &str, style: &BlockStyle) -> Result<Option<LineEdit>, EditError> {
+    if !(BlockStyle { sources: Vec::new(), ..style.clone() }).is_plain() {
         return Ok(None);
     }
-    let mut changed_notes = follow.notes(doc, &notes);
-    let grown = layout.rows.last().zip(par.rows.last()).map_or(0.0, |(new, old)| old.across - new.across);
-    if grown > 0.3 {
-        let own = own.iter().map(|(s, _)| *s).collect();
-        let room = room::Room { around: &around, layout: &layout, notes: &notes, own: &own, lead: setting.lead, right: setting.right };
-        let shift = room.find(grown).ok_or_else(no_room)?;
-        let by = (shift.down * par.dir.1, -shift.down * par.dir.0);
-        if room::apply(&shift, by, &around, &ops, &mut changes).is_none() {
+    match Reading::open(doc, page, of)? {
+        Some(reading) => reading.write(doc, of, draft, style),
+        None => Ok(None),
+    }
+}
+
+impl Reading {
+    /// Reads a paragraph of `page`. `None` when it has to be edited the other way, whatever the draft.
+    pub(super) fn open(doc: &Document, page: usize, of: Source<'_>) -> Result<Option<Self>, EditError> {
+        let Source { lines, blocks, block } = of;
+        let Some(b) = blocks.get(block).filter(|b| !b.invisible && !b.clips) else { return Ok(None) };
+        let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
+        members.iter().try_for_each(|line| line.ensure_editable())?;
+        // Text drawn twice, one copy over the other, has to change in both. A font that draws Indic text in visual order
+        // takes it in that order.
+        let own: std::collections::HashSet<usize> = members.iter().flat_map(|l| l.ops.iter().copied()).collect();
+        if members.iter().any(|l| l.hides || l.visual_order) || !coincident_ops(lines, &members).is_subset(&own) {
             return Ok(None);
         }
-        for n in &shift.notes {
-            if let Some(note) = notes.get(*n) {
-                changed_notes.entry(*n).or_insert_with(|| marks::shifted(doc, &note.dict, by));
+        let p = page_dict(doc, page)?;
+        let resources = p.dict.get(b"Resources").and_then(|r| doc.dict(r)).unwrap_or_default();
+        let streams = content_streams(doc, &p.dict)?;
+        let pieces = joined(&streams);
+        let ops = pieces.parse().ops;
+        let Some(par) = Paragraph::read(doc, &ops, &resources, lines, b)? else { return Ok(None) };
+        let scene = scene::Scene::read(doc, &ops, &resources, par.dir);
+        let rows = setting::text_rows(blocks, lines, par.dir);
+        let [x0, y0, x1, y1] = p.crop(doc);
+        let visible = scene::bounds(par.dir, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+        let around = setting::Around { par: &par, lines, blocks, block, rows: &rows, scene: &scene, page: visible };
+        let (covered, setting, own) = (around.covered(), around.setting(), marks::own_shapes(&around));
+        let shown = interpret(doc, &ops, &resources, &mut HashMap::new(), &mut Carry::new(), None, None)?;
+        let stands = shown.iter().map(|s| (s.op, Stand::of(s))).collect();
+        let notes = marks::notes(doc, &p.dict, par.dir);
+        let letters = FontLetters::open(doc, page)?;
+        let prepared = std::cell::OnceCell::new();
+        Ok(Some(Self {
+            page: p,
+            streams,
+            pieces,
+            ops,
+            resources,
+            par,
+            scene,
+            rows,
+            visible,
+            setting,
+            letters,
+            stands,
+            notes,
+            own,
+            covered,
+            prepared,
+        }))
+    }
+
+    fn around<'a>(&'a self, of: Source<'a>) -> setting::Around<'a> {
+        let Source { lines, blocks, block } = of;
+        setting::Around { par: &self.par, lines, blocks, block, rows: &self.rows, scene: &self.scene, page: self.visible }
+    }
+
+    /// `draft` in pieces, and where each goes.
+    fn set(&self, lines: &[TextLine], draft: &[char], style: &BlockStyle) -> Result<Option<(Draft, Layout)>, EditError> {
+        let builder = Builder { par: &self.par, lines, letters: &self.letters, setting: &self.setting, draft, style };
+        let Some(text) = builder.build()? else { return Ok(None) };
+        let layout = flow::set(&self.par, &text.items, &self.setting);
+        Ok(Some((text, layout)))
+    }
+
+    fn write(&self, doc: &mut Document, of: Source<'_>, draft: &str, style: &BlockStyle) -> Result<Option<LineEdit>, EditError> {
+        let Some(b) = of.blocks.get(of.block) else { return Ok(None) };
+        if !style.sources.is_empty() {
+            draft_sources(b, draft, style)?;
+        }
+        let draft = characters(draft);
+        if draft == self.par.text {
+            return Ok(Some(LineEdit::default()));
+        }
+        if self.covered {
+            return Ok(None);
+        }
+        let Some((text, layout)) = self.set(of.lines, &draft, style)? else { return Ok(None) };
+        if !style.allow_substitute {
+            text.missing.iter().try_for_each(|(font, ch)| self.letters.check_reduced(font, *ch))?;
+        }
+        let mut fonts = self.resources.get(b"Font").and_then(|f| doc.dict(f)).unwrap_or_default();
+        let drawing = Drawing { par: &self.par, ops: &self.ops, resources: &self.resources };
+        let Some(mut changes) = drawing.changes(doc, &self.letters, &mut fonts, &text.items, &layout)? else { return Ok(None) };
+        let Some(notes) = self.make_way(doc, of, (&text.items, &layout), &mut changes)? else { return Ok(None) };
+        let typed = text.items.iter().any(|item| matches!(item, Item::Typed(_) | Item::Soft { space: Some(_), .. }));
+        let marker = paragraph_marker(b, of.lines, &self.ops);
+        if self.save(doc, changes, typed.then_some(fonts), notes, marker)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(LineEdit { substituted: text.face, matches: text.matches }))
+    }
+
+    /// Writes the page as it is beneath `draft`: without the paragraph's text, and with all that follows the text, or
+    /// makes way for it, where it goes. `false`: the draft would be written the other way.
+    pub(super) fn write_beneath(&self, doc: &mut Document, of: Source<'_>, draft: &str) -> Result<bool, EditError> {
+        let Some((text, layout)) = self.set(of.lines, &characters(draft), &BlockStyle::default())? else { return Ok(false) };
+        let mut changes = Changes::default();
+        changes.redrawn.extend(self.par.shows.iter().map(|show| (show.op, Vec::new())));
+        let Some(notes) = self.make_way(doc, of, (&text.items, &layout), &mut changes)? else { return Ok(false) };
+        Ok(self.save(doc, changes, None, notes, None)?.is_some())
+    }
+
+    /// What has to move with the text set as `layout`: its underlines, highlights and links, and what is below a paragraph
+    /// that grows. Returns the changed annotations; `None` when the page draws something in a way that can't be moved.
+    fn make_way(
+        &self,
+        doc: &Document,
+        of: Source<'_>,
+        (items, layout): (&[Item], &Layout),
+        changes: &mut Changes,
+    ) -> Result<Option<HashMap<usize, Dict>>, EditError> {
+        let around = self.around(of);
+        let follow = marks::Follow { around: &around, items, layout };
+        if follow.shapes(&self.own, &self.ops, changes).is_none() {
+            return Ok(None);
+        }
+        let mut notes = follow.notes(doc, &self.notes);
+        if let Some(shift) = self.shift(&around, layout).ok_or_else(no_room)? {
+            let by = (shift.down * self.par.dir.1, -shift.down * self.par.dir.0);
+            if room::apply(&shift, by, &around, &self.ops, changes).is_none() {
+                return Ok(None);
+            }
+            for n in &shift.notes {
+                if let Some(note) = self.notes.get(*n) {
+                    notes.entry(*n).or_insert_with(|| marks::shifted(doc, &note.dict, by));
+                }
             }
         }
+        Ok(Some(notes))
     }
-    let Some(patches) = write::patches(&ops, &stands, changes) else { return Ok(None) };
-    let patched = patches.keys().copied().collect();
-    let spliced = |marker| splice_with_marker(&pieces, &ops, marker, usize::MAX, Vec::new(), &patched, |i, _| patches.get(&i).cloned().unwrap_or_default());
-    // The marker keeps the paragraph one for later edits. It may end in a stream that can't be changed.
-    let marker = paragraph_marker(b, lines, &ops);
-    let marked = marker.is_some().then(|| rewritten_contents(doc, &streams, spliced(marker)));
-    let contents = match marked {
-        Some(Ok(contents)) => contents,
-        _ => rewritten_contents(doc, &streams, spliced(None))?,
-    };
-    let typed = text.items.iter().any(|item| matches!(item, Item::Typed(_) | Item::Soft { space: Some(_), .. }));
-    if typed {
-        resources.set(b"Font".to_vec(), Object::Dict(fonts));
-    }
-    doc.update_dict(p.obj, |d| {
-        d.set(b"Contents".to_vec(), contents);
-        if typed {
-            d.set(b"Resources".to_vec(), Object::Dict(resources));
+
+    /// What moves down for the text set as `layout`, when it needs more height than it had; `None` when the page has no
+    /// room.
+    fn shift(&self, around: &setting::Around<'_>, layout: &Layout) -> Option<Option<room::Shift>> {
+        let grown = layout.rows.last().zip(self.par.rows.last()).map_or(0.0, |(new, old)| old.across - new.across);
+        if grown <= 0.3 {
+            return Some(None);
         }
-    })?;
-    marks::write_notes(doc, p.obj, &notes, changed_notes)?;
-    Ok(Some(LineEdit { substituted: text.face, matches: text.matches }))
+        let own = self.own.iter().map(|(s, _)| *s).collect();
+        let room = room::Room { around, layout, notes: &self.notes, own: &own, lead: self.setting.lead, right: self.setting.right };
+        room.find(grown).map(Some)
+    }
+
+    /// Writes `changes` into the page, with `fonts` as its fonts when they changed. `None`: the page draws its text in a
+    /// way this can't change.
+    fn save(
+        &self,
+        doc: &mut Document,
+        changes: Changes,
+        fonts: Option<Dict>,
+        notes: HashMap<usize, Dict>,
+        marker: Option<Range<usize>>,
+    ) -> Result<Option<()>, EditError> {
+        let Some(patches) = write::patches(&self.ops, &self.stands, changes) else { return Ok(None) };
+        let patched = patches.keys().copied().collect();
+        let spliced = |marker| {
+            splice_with_marker(&self.pieces, &self.ops, marker, usize::MAX, Vec::new(), &patched, |i, _| patches.get(&i).cloned().unwrap_or_default())
+        };
+        // The marker keeps the paragraph one for later edits. It may end in a stream that can't be changed.
+        let marked = marker.is_some().then(|| rewritten_contents(doc, &self.streams, spliced(marker)));
+        let contents = match marked {
+            Some(Ok(contents)) => contents,
+            _ => rewritten_contents(doc, &self.streams, spliced(None))?,
+        };
+        let resources = fonts.map(|fonts| {
+            let mut resources = self.resources.clone();
+            resources.set(b"Font".to_vec(), Object::Dict(fonts));
+            resources
+        });
+        doc.update_dict(self.page.obj, |d| {
+            d.set(b"Contents".to_vec(), contents);
+            if let Some(resources) = resources {
+                d.set(b"Resources".to_vec(), Object::Dict(resources));
+            }
+        })?;
+        marks::write_notes(doc, self.page.obj, &self.notes, notes)?;
+        Ok(Some(()))
+    }
 }
 
 /// The page is full: what the person can do about it.
@@ -178,27 +312,34 @@ impl Builder<'_> {
                 *slot = Some(c);
             }
         }
+        // A break between two rows whose text is gone but for a few letters was typed, like the text around it.
+        let stays: std::collections::HashSet<usize> = from.iter().flatten().copied().collect();
+        let keeps = |row: usize| {
+            let letters = || par.clusters.iter().filter(|c| c.row == row && !c.blank);
+            letters().filter(|c| stays.contains(&c.text.start)).count() * 3 >= letters().count()
+        };
+        let wrapped = |p: usize| wraps(p) && (keeps(row_at(p)) || keeps(row_at(p).saturating_sub(1)));
         let spaces = Spaces::of(par, self.setting.align == Align::Justify);
-        let mut out = Draft { items: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new() };
+        let mut out = Draft { items: Vec::new(), chars: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new() };
         let mut i = 0;
         while let Some(ch) = self.draft.get(i) {
             let source = from.get(i).copied().flatten();
             if let Some(p) = source.filter(|p| par.text.get(*p) == Some(&'\n')) {
                 let row = row_at(p);
-                out.items.push(if wraps(p) { self.wrap(row, &spaces) } else { Item::Hard { row: Some(row) } });
+                out.push(if wrapped(p) { self.wrap(row, &spaces) } else { Item::Hard { row: Some(row) } }, i..i + 1);
                 i += 1;
                 continue;
             }
             if *ch == '\n' {
-                out.items.push(Item::Hard { row: None });
+                out.push(Item::Hard { row: None }, i..i + 1);
                 i += 1;
                 continue;
             }
             // A cluster stays when all its characters are there.
             let whole = source.and_then(|p| starts.get(p).copied().flatten()).and_then(|c| Some((c, par.clusters.get(c)?.text.clone())));
             if let Some((c, text)) = whole.filter(|(_, text)| (0..text.len()).all(|k| from.get(i + k).copied().flatten() == Some(text.start + k))) {
-                self.join_rows(c, &spaces, &mut out.items);
-                out.items.push(Item::Kept(c));
+                self.join_rows(c, &spaces, i, &mut out);
+                out.push(Item::Kept(c), i..i + text.len());
                 i += text.len();
                 continue;
             }
@@ -208,7 +349,7 @@ impl Builder<'_> {
             let word = rest.get(..len).unwrap_or_default();
             if word.iter().any(|c| read::joins(*c)) {
                 let Some(typed) = self.word(&word.iter().collect::<String>(), (show, face), &mut out) else { return Ok(None) };
-                out.items.push(Item::Typed(typed));
+                out.push(Item::Typed(typed), i..i + len);
                 i += len;
                 continue;
             }
@@ -217,13 +358,14 @@ impl Builder<'_> {
                 continue;
             }
             let Some(typed) = self.letter(*ch, (show, face), &spaces, &mut out) else { return Ok(None) };
-            out.items.push(Item::Typed(typed));
+            out.push(Item::Typed(typed), i - 1..i);
         }
         Ok(self.spaces_read(&out.items).then_some(out))
     }
 
     /// Whether the spaces typed read back as they were. Where the font has none, a gap or another font's space reads
-    /// as one space between words, but spaces side by side, or at the start or the end of the text, get lost.
+    /// as one space between words, but spaces side by side, or at the start or the end of the text, get lost, and so do
+    /// gaps between single letters, which read as letters set apart.
     fn spaces_read(&self, items: &[Item]) -> bool {
         let shows_text = |item: Option<&Item>| match item {
             Some(Item::Kept(c)) => self.par.clusters.get(*c).is_some_and(|c| !c.blank),
@@ -231,6 +373,11 @@ impl Builder<'_> {
             Some(Item::Soft { .. }) => true,
             Some(Item::Hard { .. }) | None => false,
         };
+        let gap = |item: &Item| matches!(item, Item::Typed(t) if t.blank && t.glyphs.is_empty());
+        let mut words = items.split(gap).map(|word| word.iter().filter(|item| shows_text(Some(item))).count());
+        if items.iter().filter(|item| gap(item)).count() > 2 && words.all(|letters| letters < 2) {
+            return false;
+        }
         items.iter().enumerate().all(|(i, item)| {
             let Item::Typed(t) = item else { return true };
             let alone = || i > 0 && shows_text(items.get(i - 1)) && shows_text(items.get(i + 1));
@@ -243,7 +390,9 @@ impl Builder<'_> {
         let par = self.par;
         let first = par.rows.get(row).map_or(0, |r| r.clusters.start);
         let before = first.checked_sub(1).and_then(|c| par.clusters.get(c));
-        let glued = |c: char| matches!(u32::from(c), 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF) || matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}');
+        let glued = |c: char| {
+            matches!(u32::from(c), 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF) || matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}')
+        };
         let last = before.and_then(|c| par.text.get(c.text.end.checked_sub(1)?)).copied().unwrap_or(' ');
         let apart = self.soft_gap(row).map_or(!glued(last), |gap| gap > 0) && !last.is_whitespace();
         let show = before.and_then(|c| par.show_of(c)).unwrap_or(0);
@@ -257,14 +406,13 @@ impl Builder<'_> {
         line.soft_break.then_some(line.soft_gap)
     }
 
-    /// A wrap whose line break the draft leaves out: the text goes on after the space before it.
-    fn join_rows(&self, cluster: usize, spaces: &Spaces, items: &mut Vec<Item>) {
+    /// A wrap whose line break the draft leaves out, before character `at`: the text goes on after the space before it.
+    fn join_rows(&self, cluster: usize, spaces: &Spaces, at: usize, out: &mut Draft) {
         let Some(row) = self.par.clusters.get(cluster).map(|c| c.row) else { return };
         let starts = self.par.rows.get(row).is_some_and(|r| r.clusters.start == cluster) && row > 0;
         let blank = |i: &Item| matches!(i, Item::Kept(c) if self.par.clusters.get(*c).is_some_and(|c| c.blank && c.row + 1 == row));
-        if starts && !self.setting.hard.get(row).copied().unwrap_or(true) && items.last().is_some_and(blank) {
-            let wrap = self.wrap(row, spaces);
-            items.push(wrap);
+        if starts && !self.setting.hard.get(row).copied().unwrap_or(true) && out.items.last().is_some_and(blank) {
+            out.push(self.wrap(row, spaces), at..at);
         }
     }
 
@@ -307,7 +455,11 @@ impl Builder<'_> {
                 let letter = |p: &usize| par.text.get(*p).is_some_and(|c| !c.is_whitespace());
                 let state = |s: usize| par.shows.get(s).map(|s| TextState::of(&s.state));
                 let (left, right) = ((0..p).rev().find(letter).and_then(show_at), (p + 1..par.text.len()).find(letter).and_then(show_at));
-                let Some(left) = left.filter(|left| !letter(&p) && state(*left) != state(own) && right.is_none_or(|right| state(right) != state(own))) else { return (own, own) };
+                let Some(left) =
+                    left.filter(|left| !letter(&p) && state(*left) != state(own) && right.is_none_or(|right| state(right) != state(own)))
+                else {
+                    return (own, own);
+                };
                 let mut painted = state(own);
                 if let Some(painted) = &mut painted {
                     painted.font = state(left).and_then(|s| s.font);
@@ -319,9 +471,7 @@ impl Builder<'_> {
     }
 
     fn font(&self, show: usize) -> Option<RunFont> {
-        let (name, m) = self.par.shows.get(show)?.state.font.as_ref()?;
-        let base_font = m.stands_in_for.clone().unwrap_or_else(|| m.base_font.clone());
-        Some(RunFont { resource: String::from_utf8_lossy(name).into_owned(), base_font, bold: m.bold, italic: m.italic })
+        self.par.shows.get(show)?.font()
     }
 
     /// Points per em of text drawn in `show`, and what its character spacing adds after a letter.
@@ -367,7 +517,15 @@ impl Builder<'_> {
         let (em, spacing) = self.scale(show);
         let glyph = NewGlyph { place: letter.place, text: ch.to_string(), x: 0.0, y: 0.0, advance: letter.advance };
         let width = letter.advance * em;
-        Some(Typed { text: ch.to_string(), show, face, glyphs: vec![glyph], advance: width + spacing + flow::tracking(self.par, face), width, blank: false })
+        Some(Typed {
+            text: ch.to_string(),
+            show,
+            face,
+            glyphs: vec![glyph],
+            advance: width + spacing + flow::tracking(self.par, face),
+            width,
+            blank: false,
+        })
     }
 
     /// A word whose letters depend on their neighbours, shaped as a whole.
@@ -392,11 +550,17 @@ struct Drawing<'a> {
     par: &'a Paragraph,
     ops: &'a [Op],
     resources: &'a Dict,
-    setting: &'a Setting,
 }
 
 impl Drawing<'_> {
-    fn changes(&self, doc: &mut Document, letters: &FontLetters, fonts: &mut Dict, items: &[Item], layout: &Layout) -> Result<Option<Changes>, EditError> {
+    fn changes(
+        &self,
+        doc: &mut Document,
+        letters: &FontLetters,
+        fonts: &mut Dict,
+        items: &[Item],
+        layout: &Layout,
+    ) -> Result<Option<Changes>, EditError> {
         let par = self.par;
         // The letters typed, in the order they are drawn, and where the fonts have them.
         let typed = |i: usize| -> Option<&Typed> {
@@ -410,7 +574,8 @@ impl Drawing<'_> {
                 _ => None,
             }
         };
-        let wanted: Vec<(String, Place)> = (0..items.len()).filter_map(typed).flat_map(|t| t.glyphs.iter().map(|g| (g.text.clone(), g.place.clone()))).collect();
+        let wanted: Vec<(String, Place)> =
+            (0..items.len()).filter_map(typed).flat_map(|t| t.glyphs.iter().map(|g| (g.text.clone(), g.place.clone()))).collect();
         let mut codes = letters.write(doc, fonts, &wanted)?.into_iter();
 
         let mut pieces: Vec<Vec<(Option<usize>, Piece)>> = par.shows.iter().map(|_| Vec::new()).collect();
@@ -440,7 +605,16 @@ impl Drawing<'_> {
                 for g in cluster.glyphs.clone() {
                     let (Some(glyph), Some(stand)) = (par.glyphs.get(g), par.glyphs.get(g).and_then(|g| stands.get(g.show))) else { return Ok(None) };
                     let Some((x, y)) = stand.inward(place.start - cluster.start, down) else { return Ok(None) };
-                    let piece = Piece { x: glyph.at + x, y, rise: 0.0, code: glyph.code.clone(), font: None, advance: glyph.advance, opens: Vec::new(), closes: Vec::new() };
+                    let piece = Piece {
+                        x: glyph.at + x,
+                        y,
+                        rise: 0.0,
+                        code: glyph.code.clone(),
+                        font: None,
+                        advance: glyph.advance,
+                        opens: Vec::new(),
+                        closes: Vec::new(),
+                    };
                     add(glyph.show, Some(g), piece, cluster.blank);
                 }
                 continue;
@@ -457,7 +631,16 @@ impl Drawing<'_> {
                 let marks = (count > 1 || t.text.chars().any(read::joins)).then(|| write::mark_word(&t.text));
                 let (opens, closes) = marks.map_or((None, None), |[open, close]| ((k == 0).then_some(open), (k + 1 == count).then_some(close)));
                 let font = (font != stand.font).then_some(font);
-                let piece = Piece { x, y, rise: glyph.y * stand.size, code, font, advance, opens: opens.into_iter().collect(), closes: closes.into_iter().collect() };
+                let piece = Piece {
+                    x,
+                    y,
+                    rise: glyph.y * stand.size,
+                    code,
+                    font,
+                    advance,
+                    opens: opens.into_iter().collect(),
+                    closes: closes.into_iter().collect(),
+                };
                 add(t.show, None, piece, t.blank);
             }
         }
@@ -479,7 +662,11 @@ impl Drawing<'_> {
         for (s, (show, list)) in par.shows.iter().zip(pieces).enumerate() {
             let whole = list.len() == show.glyphs.len() && list.iter().zip(show.glyphs.clone()).all(|((glyph, _), g)| *glyph == Some(g));
             let first = list.first().zip(par.glyphs.get(show.glyphs.start)).map(|((_, p), g)| (p.x - g.at, p.y));
-            let same = |(x, y): Move| list.iter().zip(show.glyphs.clone()).all(|((_, p), g)| par.glyphs.get(g).is_some_and(|g| (p.x - g.at - x).abs() < 1e-7 && (p.y - y).abs() < 1e-7));
+            let same = |(x, y): Move| {
+                list.iter()
+                    .zip(show.glyphs.clone())
+                    .all(|((_, p), g)| par.glyphs.get(g).is_some_and(|g| (p.x - g.at - x).abs() < 1e-7 && (p.y - y).abs() < 1e-7))
+            };
             let marks: Vec<Op> = list.iter().flat_map(|(_, p)| p.opens.iter().chain(&p.closes).cloned()).collect();
             if let Some(by) = first.filter(|by| whole && same(*by))
                 && marks.len() == list.first().map_or(0, |(_, p)| p.opens.len())
@@ -508,16 +695,28 @@ impl Drawing<'_> {
             Item::Hard { .. } => false,
         };
         let first = layout.places.iter().zip(items).position(|(p, item)| p.is_some_and(|p| p.row == n) && !blank(item)).unwrap_or(0);
-        items.get(..first).unwrap_or_default().iter().rev().take_while(|item| blank(item) || matches!(item, Item::Soft { .. })).filter(|item| blank(item)).count()
+        items
+            .get(..first)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|item| blank(item) || matches!(item, Item::Soft { .. }))
+            .filter(|item| blank(item))
+            .count()
     }
 
     /// Takes away the marks of breaks that are no longer there.
     fn forget_breaks(&self, items: &[Item], layout: &Layout, changes: &mut Changes) {
         for (r, row) in self.par.rows.iter().enumerate().skip(1) {
-            let Some(op) = self.par.clusters.get(row.clusters.start).and_then(|c| self.par.show_of(c)).and_then(|s| self.par.shows.get(s)).map(|s| s.op) else { continue };
+            let Some(op) =
+                self.par.clusters.get(row.clusters.start).and_then(|c| self.par.show_of(c)).and_then(|s| self.par.shows.get(s)).map(|s| s.op)
+            else {
+                continue;
+            };
             let Some(marker) = write::break_marker(self.ops, op) else { continue };
             let starts = items.iter().zip(&layout.places).any(|(item, place)| {
-                matches!(item, Item::Kept(c) if row.clusters.contains(c)) && place.is_some_and(|p| layout.rows.get(p.row).is_some_and(|n| n.source == Some(r)))
+                matches!(item, Item::Kept(c) if row.clusters.contains(c))
+                    && place.is_some_and(|p| layout.rows.get(p.row).is_some_and(|n| n.source == Some(r)))
             });
             if !starts {
                 changes.replaced.extend(marker.map(|i| (i, Vec::new())));

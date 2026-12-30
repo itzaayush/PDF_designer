@@ -9,7 +9,7 @@ use pdfcraft_cos::ObjRef;
 use super::super::{Dict, Document, HashMap, Object, Op};
 use super::flow::{Item, Layout};
 use super::room::reshaped;
-use super::scene::{Box4, bounds, join, NOTHING};
+use super::scene::{Box4, NOTHING, bounds, join};
 use super::setting::Around;
 use super::write::{Changes, Move, number};
 
@@ -32,7 +32,12 @@ pub(super) fn notes(doc: &Document, page: &Dict, dir: (f64, f64)) -> Vec<Note> {
         let rect = numbers(doc, &dict, b"Rect")?;
         let [x0, y0, x1, y1] = <[f64; 4]>::try_from(rect).ok()?;
         let bounds = bounds(dir, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
-        (dict.name(b"Subtype") != Some(b"Popup") && bounds.iter().all(|v| v.is_finite())).then_some(Note { object: entry.as_ref(), index, dict, bounds })
+        (dict.name(b"Subtype") != Some(b"Popup") && bounds.iter().all(|v| v.is_finite())).then_some(Note {
+            object: entry.as_ref(),
+            index,
+            dict,
+            bounds,
+        })
     };
     list.iter().enumerate().take(4096).filter_map(read).collect()
 }
@@ -102,20 +107,23 @@ impl Follow<'_> {
         Some(rows.into_iter().map(|(n, (a, b))| [a + before, b + after, across(n)]).collect())
     }
 
+    /// The shapes `own` whose text is elsewhere now, each with the stretches it covers.
+    pub(super) fn moved(&self, own: &[(usize, usize)]) -> Vec<(usize, Vec<[f64; 3]>)> {
+        let moved = |(s, row): &(usize, usize)| {
+            let [from, _, to, _] = self.around.scene.shapes.get(*s)?.bounds;
+            let rows = self.stretch(*row, from, to)?;
+            let stays = matches!(rows.as_slice(), [[a, b, across]] if (a - from).abs() < 0.01 && (b - to).abs() < 0.01 && across.abs() < 0.01);
+            (!stays).then_some((*s, rows))
+        };
+        own.iter().filter_map(moved).collect()
+    }
+
     /// Redraws the underlines and highlights of the paragraph's text where that text is now.
     pub(super) fn shapes(&self, own: &[(usize, usize)], ops: &[Op], changes: &mut Changes) -> Option<()> {
         let dir = self.around.par.dir;
-        for (s, row) in own {
-            let shape = self.around.scene.shapes.get(*s)?;
+        for (s, rows) in self.moved(own) {
+            let shape = self.around.scene.shapes.get(s)?;
             let [from, _, to, _] = shape.bounds;
-            let Some(rows) = self.stretch(*row, from, to) else { continue };
-            if let [only] = rows.as_slice()
-                && (only[0] - from).abs() < 0.01
-                && (only[1] - to).abs() < 0.01
-                && only[2].abs() < 0.01
-            {
-                continue;
-            }
             let back = shape.ctm.invert()?;
             let mut out = Vec::new();
             for [start, end, across] in rows {
@@ -151,7 +159,8 @@ impl Follow<'_> {
             };
             let row_of = |b: &Box4| {
                 let middle = (b[1] + b[3]) / 2.0;
-                let near = |r: &super::read::Row| middle > r.across - r.size * 0.35 && middle < r.across + r.size * 0.95 && b[3] - b[1] < r.size * 2.2;
+                let near =
+                    |r: &super::read::Row| middle > r.across - r.size * 0.35 && middle < r.across + r.size * 0.95 && b[3] - b[1] < r.size * 2.2;
                 par.rows.iter().position(|r| near(r) && b[0] < r.end && b[2] > r.start)
             };
             if !on_text || !areas.iter().any(|b| row_of(b).is_some()) {
@@ -194,7 +203,9 @@ impl Follow<'_> {
 /// Annotation `dict` moved `by` in user space.
 pub(super) fn shifted(doc: &Document, dict: &Dict, by: Move) -> Dict {
     let mut out = dict.clone();
-    let moved = |list: Vec<f64>| Object::Array(list.chunks(2).flat_map(|p| [p.first().map(|x| number(x + by.0)), p.get(1).map(|y| number(y + by.1))]).flatten().collect());
+    let moved = |list: Vec<f64>| {
+        Object::Array(list.chunks(2).flat_map(|p| [p.first().map(|x| number(x + by.0)), p.get(1).map(|y| number(y + by.1))]).flatten().collect())
+    };
     for key in [b"Rect".as_slice(), b"QuadPoints", b"L", b"CL", b"Vertices"] {
         if let Some(list) = numbers(doc, dict, key) {
             out.set(key.to_vec(), moved(list));
@@ -220,7 +231,8 @@ pub(super) fn write_notes(doc: &mut Document, page: ObjRef, notes: &[Note], chan
     if inline.is_empty() {
         return Ok(());
     }
-    let mut list = doc.get(page).as_dict().and_then(|p| p.get(b"Annots").map(|a| doc.resolve(a))).and_then(|a| a.as_array().cloned()).unwrap_or_default();
+    let mut list =
+        doc.get(page).as_dict().and_then(|p| p.get(b"Annots").map(|a| doc.resolve(a))).and_then(|a| a.as_array().cloned()).unwrap_or_default();
     for (index, dict) in inline {
         if let Some(slot) = list.get_mut(index) {
             *slot = Object::Dict(dict);

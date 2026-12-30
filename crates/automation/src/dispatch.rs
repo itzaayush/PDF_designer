@@ -721,8 +721,14 @@ impl Automation {
                     content::allow_font(&a, check)?;
                     style.allow_substitute = true;
                 }
+                // What is below a paragraph that gains a row makes way for it.
+                let mut made_way = blocks.clone();
+                if let Ok(layout) = self.doc(&a)?.text_edit_layout(page, index, &text, &style) {
+                    layout.make_way(&mut made_way);
+                }
                 let edit = Edit::EditTextBlock { page, block: index, text, style };
                 let mut out = self.apply(&a, edit).map_err(|e| unnamed_character(e, own_text))?;
+                self.follow_move(id, page, &blocks, &made_way);
                 if !chosen {
                     let check = check.as_ref();
                     let matches = check.map(|c| c.matches).unwrap_or_default();

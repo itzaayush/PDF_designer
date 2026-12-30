@@ -12,7 +12,7 @@
 //! Reflowing a paragraph to a new width is not done here (see `edit.text-reflow`).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use pdfcraft_content::{Matrix, Op, Pieces, parse, serialize_ops};
 use pdfcraft_cos::{DecodeBudget, Dict, Document, Object, PdfString, Stream};
@@ -56,7 +56,10 @@ pub use blocks::{
     replace_block, text_blocks,
 };
 use blocks::{kept_words, leans_right, paragraph_separator, row_break};
-pub use editor::{TextEditLayout, TextEditorFont, register_text_font, text_edit_layout, text_editor_fonts};
+pub use editor::{TextEditLayout, TextEditorFont, register_text_font, show_beneath, text_edit_layout, text_editor_fonts};
+pub use in_place::{DraftFace, DraftFont, DraftLetters, DraftPiece, DraftRow};
+#[cfg(test)]
+pub(crate) use in_place::drawn;
 use editor::{builtin_thai_choice, layout_draft};
 use fallback::{
     MAX_TYPE3_GLYPHS, Type3Glyph, encode_typed, fallback_face, needs_type3, no_fallback_font, no_glyph_for, same_base_font, same_font,
@@ -133,6 +136,8 @@ pub struct TextLine {
     origin: Origin,
     /// Explicit marked-content scope (when present); distinct scopes must not be guessed into one paragraph.
     scope: Option<usize>,
+    /// The tagged sequences (marked content with an `/MCID`) its first and its last run are drawn in.
+    tagged: [Option<usize>; 2],
     /// The layers and graphics state parameters it is drawn in; see [`Paint`].
     paint: Paint,
     containers: Vec<usize>,

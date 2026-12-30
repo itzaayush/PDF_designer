@@ -212,6 +212,7 @@ impl PdfCraftApp {
             crate::menus::QUIT => {
                 self.request_quit(ctx);
             }
+            "text.bold" | "text.italic" | "text.underline" => crate::format_text_ui::toggle(ctx, self, id),
             // The Combine list takes Select all and Delete while it shows, whatever has the focus
             // there (a text field keeps them).
             "edit.select_all" if self.combine_showing() => {

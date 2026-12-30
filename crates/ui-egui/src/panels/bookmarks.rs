@@ -17,7 +17,7 @@ use pdfcraft_render::OutlineItem;
 /// What the user asked to do with a bookmark (applied after the panel is drawn).
 #[derive(Clone, Debug, PartialEq)]
 pub enum BmAction {
-    /// New "Untitled" bookmark for the current page, after the selected one (⌘B).
+    /// New "Untitled" bookmark for the current page, after the selected one (⇧⌘B).
     New,
     StartRename(Vec<usize>),
     Rename(Vec<usize>, String),

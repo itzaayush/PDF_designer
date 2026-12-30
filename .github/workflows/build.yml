@@ -67,11 +67,11 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        # GitHub has few Macs, so all of a Mac's tests run on one.
+        # GitHub has few Macs, so all of a Mac's tests run on one. It has an Intel processor, like the one that builds.
         include:
           - name: Engine tests (Windows)
             os: windows-latest
@@ -80,7 +80,7 @@ jobs:
             os: windows-latest
             packages: -p pdfcraft-ui-egui -p pdfcraft
           - name: Engine and interface tests (Mac)
-            os: macos-15
+            os: macos-15-intel
             packages: -p pdfcraft-fonts -p pdfcraft-edit -p pdfcraft-engine -p pdfcraft-ui-egui -p pdfcraft
     steps:
       - uses: actions/checkout@v7
@@ -94,8 +94,10 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --no-fail-fast ${{ matrix.packages }} 2>&1 | tee tests.log && exit 0
-          failed=$(sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | head -n 300)
-          echo "::error title=Failing tests::${failed//$'\n'/%0A}"
+          sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | awk '
+            length(names) + length($0) > 3500 { print "::error title=Failing tests::" names; names = "" }
+            { names = names (names ? "%0A" : "") $0 }
+            END { if (names) print "::error title=Failing tests::" names }'
           exit 1
 
   scores:
@@ -141,30 +143,10 @@ jobs:
           Start-Process ./PDFount-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           python tools/smoke/use_app.py "$env:LOCALAPPDATA/Programs/PDFount/pdfount.exe"
 
-  use-mac:
-    name: Install and use it (Mac)
-    needs: mac
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: PDFount-Mac
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: pip install pypdfium2
-      - name: Install PDFount, then open, edit and save a PDF with it
-        run: |
-          hdiutil attach PDFount.dmg
-          cp -R /Volumes/PDFount/PDFount.app /Applications/
-          python tools/smoke/use_app.py /Applications/PDFount.app/Contents/MacOS/PDFount
-
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, mac, use-windows, use-mac, test, scores]
+    needs: [windows, mac, use-windows, test, scores]
     runs-on: ubuntu-latest
     permissions:
       contents: write

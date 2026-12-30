@@ -12,7 +12,8 @@ use craft::ui::style::{ComponentStyle, Metrics, StyleCx};
 use egui::{Color32, CornerRadius, Pos2, Rect, Response, Shape, Vec2, vec2};
 
 use super::LineEditor;
-use super::layout::{color32, editor_fill, editor_galley, editor_job, source_faces};
+use super::layout::{color32, draft_letters, editor_fill, editor_galley, editor_job, letter_faces, source_faces};
+use super::picture::LetterPicture;
 
 /// The style of the paragraph's paint: it paints the document's own colours and nothing of the theme.
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
@@ -33,7 +34,8 @@ struct Laid {
 /// What the cover reports: the paragraph's faces and layout, which the editor lays its text out with.
 pub(super) struct ParagraphCoverOutput {
     response: Response,
-    /// The faces of the page's embedded font programs that are ready, by the page's font resource.
+    /// The faces that are ready of the page's embedded font programs, by the page's font resource, and of the letters from
+    /// other fonts, by their keys.
     pub(super) faces: BTreeMap<String, FontRef>,
     /// The layout width, in screen pixels.
     pub(super) width: f32,
@@ -79,7 +81,11 @@ impl<'a> ParagraphCover<'a> {
     /// The paragraph laid out for the pass: by paint, which keeps it for finish, or by finish when no paint ran.
     fn lay_out(&self, cx: &impl FacesCx, ctx: &egui::Context) -> Laid {
         let (ed, scale) = (self.ed, self.scale);
-        let faces = source_faces(cx, self.doc, ed.page);
+        let mut faces = source_faces(cx, self.doc, ed.page);
+        let letters = draft_letters(self.doc, ed);
+        if let Some(letters) = &letters {
+            letter_faces(cx, letters, &mut faces);
+        }
         // The editor opens at the source size. Once text changes, show the real draft extent: single rows grow toward
         // the page edge, paragraphs rewrap at their source width, and the visible frame grows/shrinks vertically with
         // their rows. An OCR phrase (several stretched words on one scanned line) also grows rightwards.
@@ -91,7 +97,7 @@ impl<'a> ParagraphCover<'a> {
         } else {
             ed.rect.width().max(1.0)
         };
-        let measured = editor_galley(ctx, ed, &faces, &ed.text, scale, width);
+        let measured = editor_galley(ctx, ed, &faces, letters.as_ref(), &ed.text, scale, width);
         let overflow = ed.has_changes() && (measured.rect.width() > ed.rect.width() + 1.5 || measured.rect.height() > ed.rect.height() + 1.5);
         let visible = Rect::from_min_size(ed.rect.min, measured.rect.size().max(vec2(1.0, 1.0)));
         // Unsupported source programs use an interface fallback whose glyph advances can differ from the PDF's. Keep
@@ -161,11 +167,13 @@ pub(super) struct ParagraphText {
     origin: Pos2,
     galley: Arc<egui::Galley>,
     color: Color32,
+    /// The text as a page draws it, instead of `galley`.
+    letters: Option<LetterPicture>,
 }
 
 impl ParagraphText {
-    pub(super) fn new(origin: Pos2, galley: Arc<egui::Galley>, color: Color32) -> Self {
-        ParagraphText { common: Common::new(), origin, galley, color }
+    pub(super) fn new(origin: Pos2, galley: Arc<egui::Galley>, color: Color32, letters: Option<LetterPicture>) -> Self {
+        ParagraphText { common: Common::new(), origin, galley, color, letters }
     }
 }
 
@@ -194,7 +202,11 @@ impl Component for ParagraphText {
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
-        ui.content_painter(cx).data_shapes([Shape::galley(self.origin, Arc::clone(&self.galley), self.color)]);
+        let shape = match &self.letters {
+            Some(letters) => letters.shape(self.origin),
+            None => Shape::galley(self.origin, Arc::clone(&self.galley), self.color),
+        };
+        ui.content_painter(cx).data_shapes([shape]);
     }
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {

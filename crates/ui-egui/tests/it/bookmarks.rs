@@ -49,9 +49,9 @@ fn field<'a>(h: &'a Harness<'static, PdfCraftApp>, value: &'a str) -> egui_kitte
     h.query_all_by_value(value).next().unwrap_or_else(|| panic!("no editor showing {value:?}"))
 }
 
-/// Add a bookmark with ⌘B at the current page and name it by typing.
+/// Add a bookmark with ⇧⌘B at the current page and name it by typing.
 fn add(h: &mut Harness<'static, PdfCraftApp>, title: &str) {
-    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
     h.run_steps(3);
     field(h, "Untitled"); // the inline editor is open and focused
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
