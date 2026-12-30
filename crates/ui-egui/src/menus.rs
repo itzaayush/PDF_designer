@@ -111,6 +111,7 @@ const FILE: &[&str] = &[
     "optimize.advanced",
     SEP,
     "file.revert",
+    "file.restore_original",
     "file.close",
     "file.close_all",
     SEP,
@@ -227,8 +228,7 @@ const SIGN: &[&str] = &[
     "sign.panel",
 ];
 const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
-const HELP: &[&str] =
-    &["help.shortcuts", SEP, "help.github", "help.report", "help.check_updates", SEP, "help.about"];
+const HELP: &[&str] = &["help.shortcuts", SEP, "help.github", "help.report", "help.check_updates", SEP, "help.about"];
 
 /// Where the menu bar lists command `id`: the English titles of its menu and submenu, top menu first,
 /// as [`MenuBar`] builds them. The shortcuts window groups its rows by them. `None` for a command
@@ -710,7 +710,7 @@ mod tests {
                 vec!["file.save", "file.save_as"],
                 vec!["optimize.reduce", "optimize.advanced", ">Export"],
                 vec![">Protect"],
-                vec!["file.revert", "file.close", "file.close_all"],
+                vec!["file.revert", "file.restore_original", "file.close", "file.close_all"],
                 vec!["file.properties", "file.word_count"],
                 vec!["print.dialog", QUIT],
             ]

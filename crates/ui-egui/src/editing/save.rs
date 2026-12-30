@@ -581,6 +581,7 @@ impl PdfCraftApp {
         #[cfg(target_arch = "wasm32")]
         let Some(snapshot) = self.delivery_snapshot(id, bytes.clone()) else { return false };
         let intent = if target == SaveTarget::InPlace { WriteIntent::Save } else { WriteIntent::SaveAs };
+        self.keep_original(id, dest, &bytes);
         let to_page = match self.host.files().write(dest, &bytes, intent) {
             Ok(to_page) => to_page,
             Err(e) => {

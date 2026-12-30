@@ -999,6 +999,11 @@ impl Document {
         self.editor.as_ref().map_or_else(|| self.bytes.clone(), |e| e.file.clone())
     }
 
+    /// Whether the password or the restrictions changed since the document was opened or saved.
+    pub fn protection_changed(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.cos.encryption_changed())
+    }
+
     /// Notes about damage repaired while opening (Document Properties ▸ Advanced, notices).
     pub fn repair_log(&self) -> Vec<String> {
         self.editor.as_ref().map(|e| e.cos.repair_log().to_vec()).unwrap_or_default()

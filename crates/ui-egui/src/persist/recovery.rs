@@ -13,17 +13,77 @@
 //! plaintext of a protected document to disk. The web build has no recovery store.
 
 use std::path::PathBuf;
+use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::SystemTime;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
+};
 
+use craft::host::queue::Priority;
 #[cfg(not(target_arch = "wasm32"))]
-use craft::platform::autosave::{AutosaveDoc, RecoveryEntry, SettingsMode, adopt_legacy_recovery, recovery_dir};
+use craft::platform::autosave::{AutosaveDoc, RecoveryEntry, RecoveryMeta, RecoveryStore, SettingsMode, adopt_legacy_recovery, recovery_dir};
 use craft::ui::dialog::{DialogResult, RecoveredDocument, RecoveryAnswer, RecoveryDialog};
 
 use crate::PdfCraftApp;
 
 /// How often unsaved changes are written to the recovery folder.
-pub const AUTOSAVE_SECS: f64 = 60.0;
+pub const AUTOSAVE_SECS: f64 = 10.0;
+
+/// How often they are written while the largest changed file has `largest` bytes: every copy is the whole file.
+fn interval(largest: usize) -> Duration {
+    Duration::from_secs_f64(if largest > 64 << 20 { 60.0 } else { AUTOSAVE_SECS })
+}
+
+/// The recovery store and the jobs that write to it. A copy lands only while it is the latest one asked for its
+/// document: a job that comes late cannot bring back what a save, a close or a redaction took away.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Copies {
+    store: RecoveryStore,
+    latest: Mutex<HashMap<u64, u64>>,
+    /// Held while a copy is written or removed.
+    busy: Mutex<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Copies {
+    pub(crate) fn new(store: RecoveryStore) -> Self {
+        Self { store, latest: Mutex::default(), busy: Mutex::default() }
+    }
+
+    /// Announces a copy of document `id`; [`Self::write`] takes the number.
+    fn announce(&self, id: u64) -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        lock(&self.latest).insert(id, number);
+        number
+    }
+
+    fn write(&self, id: u64, number: u64, meta: &RecoveryMeta, bytes: &[u8]) -> Result<(), String> {
+        let _busy = lock(&self.busy);
+        if lock(&self.latest).get(&id) != Some(&number) {
+            return Ok(());
+        }
+        self.store.write(id, meta, bytes).map_err(|e| e.to_string())
+    }
+
+    fn discard(&self, id: u64) -> std::io::Result<()> {
+        lock(&self.latest).remove(&id);
+        let _busy = lock(&self.busy);
+        self.store.discard(id)
+    }
+
+    pub(crate) fn leftovers(&self) -> Vec<RecoveryEntry> {
+        self.store.leftovers()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The folder an earlier PdfCraft kept its recovery entries in (the portable data folder's
 /// `Recovery`, else `~/Library/Application Support/PdfCraft/Recovery` on macOS,
@@ -88,15 +148,21 @@ impl PdfCraftApp {
     /// snapshot must replace an older one).
     pub fn autosave_now(&mut self) {
         self.autosave.autosave_now();
-        self.autosave_pass(web_time::Instant::now());
+        self.autosave_pass(web_time::Instant::now(), true);
     }
 
-    /// Decide what is due at `now` and write it. Whatever the timer stops tracking (a saved,
-    /// undone-clean or closed document) loses its copy.
-    fn autosave_pass(&mut self, now: web_time::Instant) {
+    /// Decide what is due at `now` and write it, on a job unless `at_once`. Whatever the timer stops tracking (a
+    /// saved, undone-clean or closed document) loses its copy.
+    fn autosave_pass(&mut self, now: web_time::Instant, at_once: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Some(store) = self.recovery.clone() else { return };
+            while let Some(done) = self.recovery_writes.try_recv() {
+                let (revision, result) = done.result;
+                self.copy_written(done.key, revision, result);
+            }
+            let largest = self.session.docs().iter().filter(|d| d.dirty).map(|d| d.bytes.len()).max();
+            self.autosave.set_interval(Some(interval(largest.unwrap_or(0))));
             let docs: Vec<AutosaveDoc> =
                 self.session.autosave_docs().map(|(id, revision, dirty)| AutosaveDoc { id: id.0, revision, dirty }).collect();
             let due = self.autosave.due(now, docs.iter().cloned());
@@ -107,27 +173,37 @@ impl PdfCraftApp {
             }
             for id in due.save {
                 let revision = docs.iter().find(|d| d.id == id).map_or(0, |d| d.revision);
-                let result = match self.session.recovery_snapshot(pdfcraft_engine::DocId(id)) {
-                    Some(snap) => {
-                        let meta = craft::platform::autosave::RecoveryMeta {
-                            name: snap.name,
-                            original: snap.path.map(PathBuf::from),
-                            extension: "pdf".into(),
-                            revision,
-                            protected: snap.encrypted,
-                        };
-                        store.write(id, &meta, &snap.bytes).map_err(|e| e.to_string())
-                    }
-                    None => Err("the document could not be copied without its password fields".to_string()),
+                let Some(snap) = self.session.recovery_snapshot(pdfcraft_engine::DocId(id)) else {
+                    self.copy_written(id, revision, Err("the document could not be copied without its password fields".to_string()));
+                    continue;
                 };
-                // A failure leaves the document due again at the next interval.
-                if let Some(message) = self.autosave.finished(id, revision, result) {
-                    log::warn!("{message}");
+                let meta = RecoveryMeta {
+                    name: snap.name,
+                    original: snap.path.map(PathBuf::from),
+                    extension: "pdf".into(),
+                    revision,
+                    protected: snap.encrypted,
+                };
+                let (store, number) = (store.clone(), store.announce(id));
+                let write = move || (revision, store.write(id, number, &meta, &snap.bytes));
+                if at_once {
+                    let (revision, result) = write();
+                    self.copy_written(id, revision, result);
+                } else {
+                    self.recovery_writes.submit(id, Priority::BACKGROUND, move |_| write());
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = now;
+        let _ = (now, at_once);
+    }
+
+    /// A copy of document `id` was written, or could not be: it is due again at the next interval then.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn copy_written(&mut self, id: u64, revision: u64, result: Result<(), String>) {
+        if let Some(message) = self.autosave.finished(id, revision, result) {
+            log::warn!("{message}");
+        }
     }
 
     /// Drop a document's recovery entry (it was saved, discarded or closed).
@@ -148,6 +224,7 @@ impl PdfCraftApp {
     /// content out (Apply Redactions, Sanitize, Remove Hidden Information), the last snapshot still
     /// holds what went, until the next autosave, and for good if the app is killed before then.
     pub(crate) fn renew_recovery(&mut self, doc: pdfcraft_engine::DocId) {
+        self.taken_out.insert(doc);
         self.forget_recovery(doc);
         self.autosave_now();
     }
@@ -161,7 +238,7 @@ impl PdfCraftApp {
         if self.recovery.is_none() {
             return;
         }
-        self.autosave_pass(now);
+        self.autosave_pass(now, false);
         // An idle native window has no input-driven frames: wake it at the timer's deadline,
         // which exists only while a changed document waits for its write.
         if let Some(deadline) = self.autosave.deadline() {
@@ -262,13 +339,13 @@ impl PdfCraftApp {
         // The copy is already on disk: the timer waits for the next edit.
         self.autosave.mark_autosaved(id.0, revision);
         let Some(store) = self.recovery.clone() else { return };
-        store.adopt(id.0, entry);
+        store.store.adopt(id.0, entry);
         let mut meta = entry.meta.clone();
         meta.revision = revision;
         meta.protected |= self.session.get(id).is_some_and(|d| d.info.encrypted);
         match std::fs::read(&entry.path) {
             Ok(bytes) => {
-                if let Err(e) = store.write(id.0, &meta, &bytes) {
+                if let Err(e) = store.write(id.0, store.announce(id.0), &meta, &bytes) {
                     log::warn!("couldn't replace recovery metadata of {}: {e}", entry.path.display());
                 }
             }
@@ -282,7 +359,7 @@ impl PdfCraftApp {
         {
             if let Some(store) = &self.recovery {
                 for entry in self.recovered.iter().filter(|e| keys.contains(&e.key)) {
-                    if let Err(e) = store.remove(entry) {
+                    if let Err(e) = store.store.remove(entry) {
                         log::warn!("couldn't remove recovery entry {}: {e}", entry.key);
                     }
                 }
@@ -309,7 +386,7 @@ impl PdfCraftApp {
 }
 
 #[cfg(test)]
-mod idle_tests {
+pub(super) mod idle_tests {
     use super::*;
     use std::path::Path;
     use std::sync::Arc;
@@ -318,13 +395,13 @@ mod idle_tests {
 
     use craft::host::{AppInfo, Host, ManualJobs, ScriptedFiles};
 
-    pub(super) struct TestDir(PathBuf);
+    pub(in crate::persist) struct TestDir(PathBuf);
 
     impl TestDir {
         /// A new folder of this test's own. The tests run on parallel threads of one process, and
         /// two can read the same clock time (it moves in microseconds on macOS), so a counter
         /// tells their folders apart; the time keeps runs of the process apart.
-        pub(super) fn new() -> Self {
+        pub(in crate::persist) fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -334,7 +411,7 @@ mod idle_tests {
         }
 
         /// The folder.
-        pub(super) fn path(&self) -> &Path {
+        pub(in crate::persist) fn path(&self) -> &Path {
             &self.0
         }
     }
@@ -348,7 +425,7 @@ mod idle_tests {
 
     /// An app whose services name `recovery` as the recovery folder (none: recovery is off), and
     /// the host's scripted files and manual jobs.
-    pub(super) fn app_in(recovery: Option<&Path>) -> (PdfCraftApp, Arc<ScriptedFiles>, Arc<ManualJobs>) {
+    pub(in crate::persist) fn app_in(recovery: Option<&Path>) -> (PdfCraftApp, Arc<ScriptedFiles>, Arc<ManualJobs>) {
         let files = Arc::new(ScriptedFiles::new());
         let jobs = Arc::new(ManualJobs::new());
         let info = AppInfo { id: "pdfcraft", name: "PDFount", version: env!("CARGO_PKG_VERSION") };
@@ -357,7 +434,7 @@ mod idle_tests {
         let clipboard = craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::SystemClipboard::new());
         let (intake, _) = craft::platform::open::FileIntake::new(wake.clone());
         let watch = craft::platform::watch::FileWatch::new(wake.clone());
-        let services = crate::AppServices::new(wake, clipboard, recovery.map(Path::to_path_buf), None, intake, watch);
+        let services = crate::AppServices::new(wake, clipboard, recovery.map(Path::to_path_buf), intake, watch);
         (PdfCraftApp::with_host(Arc::new(host), services), files, jobs)
     }
 
@@ -424,33 +501,37 @@ mod idle_tests {
     #[test]
     fn second_edit_after_autosave_schedules_next_deadline_and_updates_snapshot() {
         let dir = TestDir::new();
-        let (mut app, ..) = app_in(Some(&dir.path().join("recovery")));
+        let (mut app, _, jobs) = app_in(Some(&dir.path().join("recovery")));
         let folder = dir.path().join("recovery");
         let bytes = app.session.create_blank(200.0, 300.0, 1).unwrap();
         let id = app.session.open_new("Untitled.pdf", bytes).unwrap();
         let ctx = egui::Context::default();
         let base = web_time::Instant::now();
         frame(&mut app, &ctx, base);
-        frame(&mut app, &ctx, base + Duration::from_secs(60));
+        frame(&mut app, &ctx, base + Duration::from_secs(10));
+        assert_eq!(copies(&folder).len(), 0, "a job writes the copy, not the interface");
+        jobs.run_all();
         let entries = copies(&folder);
         assert_eq!(entries.len(), 1);
         let copy = entries[0].clone();
         let first = std::fs::read(&copy).unwrap();
         let mut delay = Duration::ZERO;
         for _ in 0..4 {
-            delay = frame(&mut app, &ctx, base + Duration::from_secs(61));
+            delay = frame(&mut app, &ctx, base + Duration::from_secs(11));
         }
         assert_eq!(delay, Duration::MAX);
 
         app.session.apply(id, pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: "Second edit".into() }).unwrap();
         for _ in 0..4 {
-            delay = frame(&mut app, &ctx, base + Duration::from_secs(75));
+            delay = frame(&mut app, &ctx, base + Duration::from_secs(13));
         }
-        assert!(delay > Duration::ZERO && delay <= Duration::from_secs(45), "second edit wakes by 120 seconds: {delay:?}");
+        assert!(delay > Duration::ZERO && delay <= Duration::from_secs(7), "second edit wakes by 20 seconds: {delay:?}");
         assert_eq!(std::fs::read(&copy).unwrap(), first, "editing does not overwrite the snapshot before its deadline");
-        frame(&mut app, &ctx, base + Duration::from_secs(119));
+        frame(&mut app, &ctx, base + Duration::from_secs(19));
+        jobs.run_all();
         assert_eq!(std::fs::read(&copy).unwrap(), first);
-        frame(&mut app, &ctx, base + Duration::from_secs(120));
+        frame(&mut app, &ctx, base + Duration::from_secs(20));
+        jobs.run_all();
         assert_eq!(copies(&folder), std::slice::from_ref(&copy), "the same document replaces its existing snapshot");
         let second = std::fs::read(&copy).unwrap();
         assert_ne!(second, first);
@@ -459,9 +540,50 @@ mod idle_tests {
         assert_eq!(recovered.get(restored).unwrap().info_value("Title"), Some("Second edit".into()));
         assert!(app.session.get(id).unwrap().dirty);
         for _ in 0..4 {
-            delay = frame(&mut app, &ctx, base + Duration::from_secs(121));
+            delay = frame(&mut app, &ctx, base + Duration::from_secs(21));
         }
         assert_eq!(delay, Duration::MAX, "the second snapshot also lets the window sleep");
+    }
+
+    /// An app with an unsaved document whose copy a job is about to write.
+    fn app_with_a_copy_on_its_way(folder: &Path) -> (PdfCraftApp, Arc<ManualJobs>, pdfcraft_engine::DocId) {
+        let (mut app, _, jobs) = app_in(Some(folder));
+        let bytes = app.session.create_blank(200.0, 300.0, 1).unwrap();
+        let id = app.session.open_new("Untitled.pdf", bytes).unwrap();
+        let (ctx, base) = (egui::Context::default(), web_time::Instant::now());
+        frame(&mut app, &ctx, base);
+        frame(&mut app, &ctx, base + Duration::from_secs(10));
+        (app, jobs, id)
+    }
+
+    #[test]
+    fn a_copy_on_its_way_is_dropped_once_the_document_is_saved_or_closed() {
+        let dir = TestDir::new();
+        let folder = dir.path().join("recovery");
+        let (mut app, jobs, id) = app_with_a_copy_on_its_way(&folder);
+        app.forget_recovery(id);
+        jobs.run_all();
+        assert_eq!(copies(&folder), Vec::<PathBuf>::new());
+    }
+
+    /// A copy asked for before a redaction still holds what was redacted: it must not land after the one without it.
+    #[test]
+    fn a_copy_on_its_way_never_replaces_a_newer_one() {
+        let dir = TestDir::new();
+        let folder = dir.path().join("recovery");
+        let (mut app, jobs, id) = app_with_a_copy_on_its_way(&folder);
+        app.session.apply(id, pdfcraft_engine::Edit::SetInfo { key: "Title".into(), value: "Newer".into() }).unwrap();
+        app.renew_recovery(id);
+        let newer = std::fs::read(&copies(&folder)[0]).expect("written at once");
+        jobs.run_all();
+        assert_eq!(std::fs::read(&copies(&folder)[0]).unwrap(), newer);
+        assert!(newer.windows(5).any(|w| w == b"Newer"));
+    }
+
+    #[test]
+    fn a_large_file_is_copied_less_often() {
+        assert_eq!(interval(20 << 20), Duration::from_secs(10));
+        assert_eq!(interval(200 << 20), Duration::from_secs(60));
     }
 
     /// Check that a clean document and a document with recovery disabled never schedule an autosave.
