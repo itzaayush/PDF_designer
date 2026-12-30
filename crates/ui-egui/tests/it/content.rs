@@ -303,8 +303,8 @@ fn read_mode_over_refused_text_keeps_the_text_and_puts_add_text_down() {
     assert!(texts(&h).is_empty(), "nothing was written to the page");
 }
 
-/// #4863: the quick bar's pin keeps Add text selected after Done, so the next click starts another
-/// box; with the pin off, Done goes back to Select.
+/// #4863: the pin in the tool's settings keeps Add text selected after Done, so the next click starts
+/// another box; with the pin off, Done goes back to Select.
 #[test]
 fn the_pin_keeps_add_text_selected_after_done() {
     let _gpu = gpu();
@@ -1019,31 +1019,27 @@ fn the_text_editor_aligns_a_narrow_box_whose_lines_share_an_alignment() {
     );
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, PdfCraftApp>, label: &str) -> egui::Rect {
-    h.get_all_by_role_and_label(egui::accesskit::Role::Tab, label).map(|n| n.rect()).find(|r| r.bottom() < 120.0).expect("a mode tab")
-}
-
-/// Scroll `what` across the mode bar, then hover each tab it lies under.
+/// Scroll `what` up under the mode switch, then hover each tab it lies under.
 fn hover_mode_tabs(h: &mut Harness<'static, PdfCraftApp>, what: impl Fn(&Harness<'static, PdfCraftApp>) -> egui::Rect) {
     let page = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].page_screen_rect(0).expect("on screen");
     let y = what(h).center().y - page(h).top();
-    let tabs = mode_tab(h, "Convert").center().y;
+    let tabs = crate::support::mode_tab(h, "Pages").rect().center().y;
     h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
     let top = page(h).top();
     h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: 0, fraction: ((top - (tabs - y)) / page(h).height()).into() });
     h.run_steps(4);
     let under = what(h);
-    for label in ["All tools", "Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
+    for label in ["Edit", "Comment", "Pages", "Forms"] {
+        let at = crate::support::mode_tab(h, label).rect().center();
         assert!(under.contains(at), "{under:?} lies under {label} at {at:?}");
         h.hover_at(at);
         h.run_steps(2);
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Default, "{label} keeps its own cursor");
     }
 }
 
-/// Add text scrolled under the mode bar must not take the tabs' clicks (#2755).
+/// Add text scrolled under the mode switch must not take the tabs' clicks (#2755).
 #[test]
 fn mode_tabs_keep_clicks_over_added_text_scrolled_under_them() {
     let mut h = harness();
@@ -1072,8 +1068,8 @@ fn mode_tabs_keep_clicks_over_added_text_scrolled_under_them() {
     // The second box, still being typed.
     let draft = |h: &Harness<'static, PdfCraftApp>| item_on_screen(h, h.state().views[0].session.content.draft.as_ref().expect("the open box").rect);
     hover_mode_tabs(&mut h, draft);
-    let convert = mode_tab(&h, "Convert").center();
-    click(&mut h, convert);
+    let pages = crate::support::mode_tab(&h, "Pages").rect().center();
+    click(&mut h, pages);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the box");
 }
 
@@ -1145,6 +1141,8 @@ fn a_resized_added_picture_shows_only_at_its_new_size() {
 fn added_picture_resizes_repeatedly_and_drags_back_from_out_of_bounds_without_smear() {
     let _gpu = gpu();
     let mut h = harness();
+    // The whole page is in the window, so no corner comes to lie on the window's own edge.
+    h.set_option("zoom", "100").unwrap();
     assert!(h.execute("edit.edit_text"));
     h.run_steps(2);
     let img = craft_image_codecs::Image::from_u8(60, 60, craft_image_codecs::ChannelLayout::Rgb, [200u8, 30, 30].repeat(3600)).unwrap();

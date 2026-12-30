@@ -89,7 +89,7 @@ fn open_picker(
 
 /// Whether the tool in hand has something to set.
 fn has_options(app: &PdfCraftApp) -> bool {
-    matches!(app.quick_tool, QuickTool::Fill(FillTool::Text | FillTool::Date) | QuickTool::Comment(_))
+    matches!(app.quick_tool, QuickTool::Fill(FillTool::Text | FillTool::Date) | QuickTool::Comment(_) | QuickTool::AddText)
 }
 
 /// The tool in hand's own settings, on an island at the upper edge of the document: its colour, its thickness, and
