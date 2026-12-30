@@ -31,6 +31,26 @@ pub fn family_key(base_font: &str) -> String {
     face_key(&format!("{family}{rest}"))
 }
 
+/// The face of `base_font`'s family that is bold or italic, by a name [`face_key`] tells it from the others by:
+/// `BCDEEE+Calibri` in bold is `Calibri-Bold`. A lighter or heavier cut (`Calibri-Light`) has the family's own bold.
+pub fn with_style(base_font: &str, bold: bool, italic: bool) -> String {
+    let (family, style) = parts(base_font);
+    let weight = |word: &String| WEIGHTS.iter().any(|weight| word.eq_ignore_ascii_case(weight));
+    let mut style: String = style_words(style).into_iter().filter(|word| !is_plain_style(word) && !(bold && weight(word))).collect();
+    style.push_str(if bold { "Bold" } else { "" });
+    style.push_str(if italic { "Italic" } else { "" });
+    if style.is_empty() { family.to_owned() } else { format!("{family}-{style}") }
+}
+
+/// Weights between and beside regular and bold, as style names word them.
+const WEIGHTS: [&str; 9] = ["thin", "light", "semilight", "book", "medium", "semibold", "demi", "demibold", "semi"];
+
+/// [`face_key`] of a font in the words [`with_style`] uses, so `Arial,Bold` and `Arial-BoldMT` are one face.
+pub fn style_key(base_font: &str) -> String {
+    let (bold, italic) = named_style(base_font);
+    face_key(&with_style(base_font, bold, italic))
+}
+
 /// Whether a style word is one of the four styles every family has.
 fn is_plain_style(word: &str) -> bool {
     ["bold", "italic", "oblique", "regular", "roman", "normal"].iter().any(|plain| word.eq_ignore_ascii_case(plain))
@@ -105,6 +125,26 @@ mod tests {
         ] {
             assert_eq!(display_name(base_font), name, "{base_font}");
         }
+    }
+
+    #[test]
+    fn a_face_is_named_in_another_style_of_its_family() {
+        for (base_font, bold, italic, name) in [
+            ("BCDEEE+Calibri", true, false, "Calibri-Bold"),
+            ("BCDEEE+Calibri,Bold", false, false, "Calibri"),
+            ("Calibri-Bold", true, true, "Calibri-BoldItalic"),
+            ("Calibri-Light", true, false, "Calibri-Bold"),
+            ("Calibri-Light", false, true, "Calibri-LightItalic"),
+            ("ArialMT", true, false, "Arial-Bold"),
+            ("Arial-BoldItalicMT", false, true, "Arial-Italic"),
+            ("TimesNewRomanPSMT", false, true, "TimesNewRoman-Italic"),
+            ("Helvetica-Oblique", true, false, "Helvetica-Bold"),
+            ("ArialNarrow", true, false, "ArialNarrow-Bold"),
+        ] {
+            assert_eq!(with_style(base_font, bold, italic), name, "{base_font}");
+        }
+        assert_eq!(style_key("ABCDEF+Arial-BoldMT"), style_key("Arial,Bold"));
+        assert_eq!(style_key("TimesNewRomanPS-BoldItalicMT"), "timesnewromanbolditalic");
     }
 
     #[test]

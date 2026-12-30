@@ -135,7 +135,7 @@ impl Reading {
             return Ok(None);
         }
         self.prepared.get_or_init(|| self.prepare());
-        let Some((text, layout)) = self.set(of.lines, &chars, &BlockStyle::default())? else { return Ok(None) };
+        let Some((text, layout)) = self.set(of.lines, &chars, (&BlockStyle::default(), &[]))? else { return Ok(None) };
         let (dx, dy) = self.par.dir;
         let mut out = DraftLetters {
             direction: [dx, dy],

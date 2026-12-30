@@ -439,9 +439,15 @@ impl LineEditor {
     /// The formatting the panel changed.
     pub fn style(&self) -> pdfcraft_engine::BlockStyle {
         let (l, o) = (&self.look, &self.look0);
+        let family_picked = l.family != o.family || self.family_chosen;
+        // Bold and italic are asked for in the text's own family; `family` is for text that can't have them there.
+        let pressed = |now: bool, before: bool| (!family_picked && now != before).then_some(now);
+        let (bold, italic) = (pressed(l.bold, o.bold), pressed(l.italic, o.italic));
         let mut style = pdfcraft_engine::BlockStyle {
             resource: self.font_resource.clone(),
-            family: (l.family != o.family || self.family_chosen || l.bold != o.bold || l.italic != o.italic).then_some((l.family, l.bold, l.italic)),
+            family: (family_picked || l.bold != o.bold || l.italic != o.italic).then_some((l.family, l.bold, l.italic)),
+            bold,
+            italic,
             size: (self.size_chosen || l.size != o.size).then_some(l.size),
             color: (l.color != o.color).then_some(l.color),
             // The whole paragraph's alignment when it was picked, or when the rows' own were
@@ -478,8 +484,8 @@ impl LineEditor {
             style.ranges.push(pdfcraft_engine::RangeStyle {
                 range,
                 family: style.family.take(),
-                bold: None,
-                italic: None,
+                bold: style.bold.take(),
+                italic: style.italic.take(),
                 resource: style.resource.take(),
                 size: style.size.take(),
                 color: style.color.take(),
@@ -1716,6 +1722,30 @@ mod tests {
             );
             assert!(near(placed.pos.y + first.pos.y, source[3] - line.baseline()[1]), "{shown:?} stands at {}", placed.pos.y + first.pos.y);
         }
+    }
+
+    /// Bold and italic are those of the text's own family, for what is selected, and a second press takes them away.
+    #[test]
+    fn bold_and_italic_keep_the_family_of_the_text() {
+        let (mut app, mut ed) = paragraphs_app(two_paragraphs_with_their_font());
+        let (ctx, id) = (egui::Context::default(), app.views[0].id);
+        let at = ed.text.find("beta").unwrap();
+        ed.selection = Some(TextSelection::new(at, at + 4));
+        app.views[0].session.line_editor = Some(ed);
+        let mut press = |command: &str| {
+            crate::format_text_ui::toggle(&ctx, &mut app, command);
+            let lines = app.session.get(id).unwrap().text_lines(0);
+            let font = |word: &str| {
+                let line = lines.iter().find(|line| line.text.contains(word)).unwrap();
+                (line.base_font.rsplit('+').next().unwrap().to_owned(), line.bold, line.italic)
+            };
+            assert_eq!(font("Alpha"), ("Inter".into(), false, false), "what is not selected stays");
+            font("beta")
+        };
+        assert_eq!(press("text.bold"), ("Inter-Bold".into(), true, false));
+        assert_eq!(press("text.italic"), ("Inter-BoldItalic".into(), true, true));
+        assert_eq!(press("text.bold"), ("Inter-Italic".into(), false, true));
+        assert_eq!(press("text.italic"), ("Inter".into(), false, false));
     }
 
     /// While it is typed in, a paragraph looks as the saved page will: no pixel is off by more than an eye can tell.

@@ -126,3 +126,5 @@ mod raised_row_tests;
 mod tests;
 #[cfg(test)]
 mod text_rise_tests;
+#[cfg(test)]
+mod weight_tests;

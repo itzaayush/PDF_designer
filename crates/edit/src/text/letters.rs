@@ -29,7 +29,16 @@ impl RunFont {
     pub(crate) fn of(line: &TextLine) -> Self {
         Self { resource: line.font.clone(), base_font: line.base_font.clone(), bold: line.bold, italic: line.italic }
     }
+
+    /// The face of its family in that weight and slant. It is found by its name: no font of a page has its resource.
+    pub(crate) fn styled(&self, bold: bool, italic: bool) -> Self {
+        let base_font = pdfcraft_fonts::font_name::with_style(&self.base_font, bold, italic);
+        Self { resource: format!("{BY_NAME}{base_font}"), base_font, bold, italic }
+    }
 }
+
+/// Starts the resource of a font that is only known by its name.
+const BY_NAME: char = '\0';
 
 /// How a letter typed into text of some font is drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +112,7 @@ struct PageFont {
     name: String,
     /// [`embedding::face_key`] of its `/BaseFont`.
     face: String,
+    base_font: String,
     font: Object,
     metrics: std::cell::OnceCell<Option<Metrics>>,
 }
@@ -138,6 +148,13 @@ const MAX_PAGES: usize = 400;
 /// Other subsets of one font read at most.
 const MAX_SUBSETS: usize = 48;
 
+/// Whether a `/BaseFont` names the face `font` is looked for by. A font of the page is told by [`embedding::face_key`]
+/// alone.
+fn same_face(font: &RunFont) -> impl Fn(&str) -> bool + use<> {
+    let wanted = font.resource.starts_with(BY_NAME).then(|| pdfcraft_fonts::font_name::style_key(&font.base_font));
+    move |base_font| wanted.as_ref().is_some_and(|wanted| pdfcraft_fonts::font_name::style_key(base_font) == *wanted)
+}
+
 /// The fonts of `page`'s resources.
 fn fonts_of(doc: &Document, page: &pdfcraft_model::Page) -> Dict {
     page.dict.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| doc.dict(r.get(b"Font")?)).unwrap_or_default()
@@ -149,8 +166,9 @@ impl FontLetters {
         let page_fonts = fonts
             .iter()
             .filter_map(|(name, font)| {
-                let face = embedding::face_key(&pdfcraft_fonts::pdf::base_font_name(doc, &doc.dict(font)?));
-                Some(PageFont { name: String::from_utf8_lossy(name).into_owned(), face, font: font.clone(), metrics: std::cell::OnceCell::new() })
+                let base_font = pdfcraft_fonts::pdf::base_font_name(doc, &doc.dict(font)?);
+                let (name, face) = (String::from_utf8_lossy(name).into_owned(), embedding::face_key(&base_font));
+                Some(PageFont { name, face, base_font, font: font.clone(), metrics: std::cell::OnceCell::new() })
             })
             .collect();
         Ok(Self {
@@ -256,8 +274,10 @@ impl FontLetters {
     /// The page's fonts that are the text's own: the one it is in, then other subsets of it.
     fn own<'a>(&'a self, font: &'a RunFont) -> impl Iterator<Item = (&'a str, &'a Metrics)> {
         let face = embedding::face_key(&font.base_font);
+        let named = same_face(font);
         let first = self.page_fonts.iter().filter(|f| f.name == font.resource);
-        let rest = self.page_fonts.iter().take(MAX_PAGE_FONTS).filter(move |f| f.name != font.resource && !face.is_empty() && f.face == face);
+        let same = move |f: &&PageFont| f.name != font.resource && !face.is_empty() && (f.face == face || named(&f.base_font));
+        let rest = self.page_fonts.iter().take(MAX_PAGE_FONTS).filter(same);
         let read = |f: &'a PageFont| {
             f.metrics.get_or_init(|| Some(Metrics::from_dict(&self.doc, &self.doc.dict(&f.font)?))).as_ref().map(|m| (f.name.as_str(), m))
         };
@@ -296,11 +316,18 @@ impl FontLetters {
         if let Some(found) = self.subsets.borrow().get(&face) {
             return found.clone();
         }
-        let same = self.others().iter().filter(|(_, _, base)| embedding::face_key(base) == face).take(MAX_SUBSETS);
+        let named = same_face(font);
+        let same = self.others().iter().filter(|(_, _, base)| embedding::face_key(base) == face || named(base)).take(MAX_SUBSETS);
         let found = same.filter_map(|(_, object, _)| Some((*object, Metrics::from_dict(&self.doc, &self.doc.dict(&Object::Ref(*object))?))));
         let found: Arc<Vec<_>> = Arc::new(found.filter(|(_, m)| m.stands_in_for.is_none()).collect());
         self.subsets.borrow_mut().insert(face, found.clone());
         found
+    }
+
+    /// Whether text in `font` is in one of the fonts every PDF program has, which the file only names.
+    pub(crate) fn is_standard(&self, font: &RunFont) -> bool {
+        let dict = self.fonts.get(font.resource.as_bytes()).and_then(|f| self.doc.dict(f));
+        dict.is_some_and(|dict| dict.name(b"Subtype") == Some(b"Type1") && !dict.contains(b"FontDescriptor"))
     }
 
     fn program_in_file(&self, resource: &str) -> Option<FaceProgram> {

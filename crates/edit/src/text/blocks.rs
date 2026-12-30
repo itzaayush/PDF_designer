@@ -527,10 +527,13 @@ pub struct BlockStyle {
     pub ranges: Vec<RangeStyle>,
     /// Explicit page font resource or bundled document-font choice from the page font inventory.
     pub resource: Option<String>,
-    /// A standard font family, bold, italic.
+    /// A standard font family, bold, italic. With `bold` or `italic` as well, only for text whose own family has no such
+    /// face: see [`RangeStyle::bold`].
     pub family: Option<(crate::added::Family, bool, bool)>,
     /// Override weight without choosing a different family (`None` keeps the source weight).
     pub bold: Option<bool>,
+    /// The slant wanted with `family`, in the text's own family.
+    pub italic: Option<bool>,
     /// Font size in points (user space).
     pub size: Option<f64>,
     /// Fill colour (RGB 0–1).
@@ -597,6 +600,10 @@ pub struct RangeStyle {
     /// one or an alias of it; a range that would have to be set in another family is refused.
     /// So is a weight or slant the range's or paragraph's `resource` lacks, or one the fallback
     /// glyphs of a character can't draw.
+    ///
+    /// With `family`, and nothing else asked for: the weight or slant in the text's own family. The face is looked for as
+    /// a missing letter is, in the document, on this computer and among the bundled twins ([`crate::font_check`]), and the
+    /// text stays where it stands. `family` is for text that can't be edited in place, or is in a standard font.
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub resource: Option<String>,

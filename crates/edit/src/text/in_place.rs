@@ -7,7 +7,7 @@
 //! [`write`] changes the operators. What can't be edited this way is left to the older rewrites
 //! ([`super::rewrite`]): changes of formatting, hidden text, text right to left.
 
-use super::blocks::{BlockStyle, TextBlock, row_break};
+use super::blocks::{BlockStyle, RangeStyle, TextBlock, row_break};
 use super::interp::{Carry, TextState, interpret, to_frame};
 use super::letters::{FontLetters, Letter, Place, RunFont};
 use super::lines::{ContentStream, content_streams, joined, page_dict, rewritten_contents};
@@ -90,13 +90,61 @@ pub(super) struct Reading {
 /// Writes `draft` as the text of the paragraph. `None`: nothing was changed, and the paragraph has to be edited the
 /// other way.
 pub(super) fn edit(doc: &mut Document, page: usize, of: Source<'_>, draft: &str, style: &BlockStyle) -> Result<Option<LineEdit>, EditError> {
-    if !(BlockStyle { sources: Vec::new(), ..style.clone() }).is_plain() {
-        return Ok(None);
-    }
+    let Some(weights) = weights(draft, style) else { return Ok(None) };
     match Reading::open(doc, page, of)? {
-        Some(reading) => reading.write(doc, of, draft, style),
+        Some(reading) => reading.write(doc, of, draft, (style, &weights)),
         None => Ok(None),
     }
+}
+
+/// The weight and slant a character is wanted in; `None` leaves what it has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Weight {
+    bold: Option<bool>,
+    italic: Option<bool>,
+}
+
+impl Weight {
+    /// `font` if it looks so, else the face of its family that does.
+    fn of(self, font: RunFont) -> RunFont {
+        let (bold, italic) = (self.bold.unwrap_or(font.bold), self.italic.unwrap_or(font.italic));
+        if (bold, italic) == (font.bold, font.italic) { font } else { font.styled(bold, italic) }
+    }
+}
+
+/// The weight and slant each character of `draft` is wanted in; none when they all stay as they are. `None` when `style`
+/// asks for more than that.
+fn weights(draft: &str, style: &BlockStyle) -> Option<Vec<Weight>> {
+    let of = |family: bool, bold: Option<bool>, italic: Option<bool>| match (family, bold.is_some() || italic.is_some()) {
+        (true, true) => Some(Some(Weight { bold, italic })),
+        (false, false) => Some(None),
+        _ => None,
+    };
+    let whole = of(style.family.is_some(), style.bold, style.italic)?;
+    let rest = BlockStyle { sources: Vec::new(), ranges: Vec::new(), family: None, bold: None, italic: None, ..style.clone() };
+    let only_weight = |r: &RangeStyle| {
+        r.resource.is_none()
+            && r.size.is_none()
+            && r.color.is_none()
+            && r.underline.is_none()
+            && r.char_spacing.is_none()
+            && r.scale.is_none()
+            && r.rise.is_none()
+    };
+    let parts: Vec<(Range<usize>, Weight)> = style
+        .ranges
+        .iter()
+        .map(|r| Some((r.range.clone(), of(r.family.is_some(), r.bold, r.italic)??)).filter(|_| only_weight(r)))
+        .collect::<Option<_>>()?;
+    // The ranges count bytes of the draft as it was given.
+    if !rest.is_plain() || (!parts.is_empty() && draft.contains('\r')) {
+        return None;
+    }
+    if whole.is_none() && parts.is_empty() {
+        return Some(Vec::new());
+    }
+    let at = |i: usize| parts.iter().find(|(range, _)| range.contains(&i)).map(|(_, weight)| *weight).or(whole).unwrap_or_default();
+    Some(characters(draft).iter().zip(draft.char_indices()).map(|(_, (i, _))| at(i)).collect())
 }
 
 impl Reading {
@@ -155,26 +203,32 @@ impl Reading {
     }
 
     /// `draft` in pieces, and where each goes.
-    fn set(&self, lines: &[TextLine], draft: &[char], style: &BlockStyle) -> Result<Option<(Draft, Layout)>, EditError> {
-        let builder = Builder { par: &self.par, lines, letters: &self.letters, setting: &self.setting, draft, style };
+    fn set(&self, lines: &[TextLine], draft: &[char], (style, weights): (&BlockStyle, &[Weight])) -> Result<Option<(Draft, Layout)>, EditError> {
+        let builder = Builder { par: &self.par, lines, letters: &self.letters, setting: &self.setting, draft, style, weights };
         let Some(text) = builder.build()? else { return Ok(None) };
         let layout = flow::set(&self.par, &text.items, &self.setting);
         Ok(Some((text, layout)))
     }
 
-    fn write(&self, doc: &mut Document, of: Source<'_>, draft: &str, style: &BlockStyle) -> Result<Option<LineEdit>, EditError> {
+    fn write(
+        &self,
+        doc: &mut Document,
+        of: Source<'_>,
+        draft: &str,
+        (style, weights): (&BlockStyle, &[Weight]),
+    ) -> Result<Option<LineEdit>, EditError> {
         let Some(b) = of.blocks.get(of.block) else { return Ok(None) };
         if !style.sources.is_empty() {
             draft_sources(b, draft, style)?;
         }
         let draft = characters(draft);
-        if draft == self.par.text {
+        if draft == self.par.text && weights.is_empty() {
             return Ok(Some(LineEdit::default()));
         }
         if self.covered {
             return Ok(None);
         }
-        let Some((text, layout)) = self.set(of.lines, &draft, style)? else { return Ok(None) };
+        let Some((text, layout)) = self.set(of.lines, &draft, (style, weights))? else { return Ok(None) };
         if !style.allow_substitute {
             text.missing.iter().try_for_each(|(font, ch)| self.letters.check_reduced(font, *ch))?;
         }
@@ -193,7 +247,7 @@ impl Reading {
     /// Writes the page as it is beneath `draft`: without the paragraph's text, and with all that follows the text, or
     /// makes way for it, where it goes. `false`: the draft would be written the other way.
     pub(super) fn write_beneath(&self, doc: &mut Document, of: Source<'_>, draft: &str) -> Result<bool, EditError> {
-        let Some((text, layout)) = self.set(of.lines, &characters(draft), &BlockStyle::default())? else { return Ok(false) };
+        let Some((text, layout)) = self.set(of.lines, &characters(draft), (&BlockStyle::default(), &[]))? else { return Ok(false) };
         let mut changes = Changes::default();
         changes.redrawn.extend(self.par.shows.iter().map(|show| (show.op, Vec::new())));
         let Some(notes) = self.make_way(doc, of, (&text.items, &layout), &mut changes)? else { return Ok(false) };
@@ -295,6 +349,8 @@ struct Builder<'a> {
     setting: &'a Setting,
     draft: &'a [char],
     style: &'a BlockStyle,
+    /// The weight and slant of each character of the draft, when some are to change.
+    weights: &'a [Weight],
 }
 
 impl Builder<'_> {
@@ -337,18 +393,29 @@ impl Builder<'_> {
             }
             // A cluster stays when all its characters are there.
             let whole = source.and_then(|p| starts.get(p).copied().flatten()).and_then(|c| Some((c, par.clusters.get(c)?.text.clone())));
-            if let Some((c, text)) = whole.filter(|(_, text)| (0..text.len()).all(|k| from.get(i + k).copied().flatten() == Some(text.start + k))) {
-                self.join_rows(c, &spaces, i, &mut out);
+            let whole = whole.filter(|(_, text)| (0..text.len()).all(|k| from.get(i + k).copied().flatten() == Some(text.start + k)));
+            if let Some((c, _)) = &whole {
+                self.join_rows(*c, &spaces, i, &mut out);
+            }
+            let own = whole.as_ref().and_then(|(c, _)| par.show_of(par.clusters.get(*c)?));
+            if let Some((c, text)) = whole
+                && own.is_none_or(|show| self.looks_right(show, i..i + text.len()))
+            {
                 out.push(Item::Kept(c), i..i + text.len());
                 i += text.len();
                 continue;
             }
-            let (show, face) = self.host(i, &from, &out.items);
+            // A letter of the page in another weight is drawn anew, by the operator that drew it.
+            let (show, face) = own.map_or_else(|| self.host(i, &from, &out.items), |show| (show, show));
+            let weight = self.weight(i);
+            if weight != Weight::default() && self.font(face).is_some_and(|font| self.letters.is_standard(&font)) {
+                return Ok(None);
+            }
             let rest = self.draft.get(i..).unwrap_or_default();
             let len = rest.iter().position(|c| c.is_whitespace()).unwrap_or(rest.len());
             let word = rest.get(..len).unwrap_or_default();
             if word.iter().any(|c| read::joins(*c)) {
-                let Some(typed) = self.word(&word.iter().collect::<String>(), (show, face), &mut out) else { return Ok(None) };
+                let Some(typed) = self.word(&word.iter().collect::<String>(), (show, face), weight, &mut out) else { return Ok(None) };
                 out.push(Item::Typed(typed), i..i + len);
                 i += len;
                 continue;
@@ -357,10 +424,19 @@ impl Builder<'_> {
             if ch.is_control() && !ch.is_whitespace() {
                 continue;
             }
-            let Some(typed) = self.letter(*ch, (show, face), &spaces, &mut out) else { return Ok(None) };
+            let Some(typed) = self.letter(*ch, (show, face), weight, &spaces, &mut out) else { return Ok(None) };
             out.push(Item::Typed(typed), i - 1..i);
         }
         Ok(self.spaces_read(&out.items).then_some(out))
+    }
+
+    fn weight(&self, i: usize) -> Weight {
+        self.weights.get(i).copied().unwrap_or_default()
+    }
+
+    /// Whether text drawn in `show` has the weight and slant wanted for the characters `at` of the draft.
+    fn looks_right(&self, show: usize, mut at: Range<usize>) -> bool {
+        self.weights.is_empty() || self.font(show).is_none_or(|font| at.all(|i| self.weight(i).of(font.clone()) == font))
     }
 
     /// Whether the spaces typed read back as they were. Where the font has none, a gap or another font's space reads
@@ -396,7 +472,7 @@ impl Builder<'_> {
         let last = before.and_then(|c| par.text.get(c.text.end.checked_sub(1)?)).copied().unwrap_or(' ');
         let apart = self.soft_gap(row).map_or(!glued(last), |gap| gap > 0) && !last.is_whitespace();
         let show = before.and_then(|c| par.show_of(c)).unwrap_or(0);
-        Item::Soft { row, space: if apart { Some(self.space(show, spaces)) } else { None } }
+        Item::Soft { row, space: if apart { Some(self.space(show, Weight::default(), spaces)) } else { None } }
     }
 
     /// The spaces a wrap an earlier edit made took away.
@@ -488,9 +564,9 @@ impl Builder<'_> {
         out.matches = out.matches.max(letter.matches);
     }
 
-    fn space(&self, show: usize, spaces: &Spaces) -> Typed {
+    fn space(&self, show: usize, weight: Weight, spaces: &Spaces) -> Typed {
         let (em, spacing) = self.scale(show);
-        let space_of = |show: usize| self.font(show).and_then(|font| self.letters.letter(&font, ' '));
+        let space_of = |show: usize| self.font(show).and_then(|font| self.letters.letter(&weight.of(font), ' '));
         // Where its font has none, as the paragraph draws its other spaces, if it draws them.
         let drawn = || self.par.clusters.iter().filter(|c| c.blank).find_map(|c| self.par.show_of(c)).and_then(space_of);
         let found = space_of(show).or_else(drawn);
@@ -504,11 +580,11 @@ impl Builder<'_> {
         Typed { text: " ".into(), show, face: show, glyphs, advance, width: advance, blank: true }
     }
 
-    fn letter(&self, ch: char, (show, face): (usize, usize), spaces: &Spaces, out: &mut Draft) -> Option<Typed> {
+    fn letter(&self, ch: char, (show, face): (usize, usize), weight: Weight, spaces: &Spaces, out: &mut Draft) -> Option<Typed> {
         if ch.is_whitespace() {
-            return Some(Typed { text: ch.to_string(), face, ..self.space(show, spaces) });
+            return Some(Typed { text: ch.to_string(), face, ..self.space(show, weight, spaces) });
         }
-        let font = self.font(face)?;
+        let font = weight.of(self.font(face)?);
         let letter = self.letters.letter(&font, ch).filter(|l| l.place != Place::Outlines)?;
         self.note(&letter, out);
         if letter.matches != FontMatch::Exact {
@@ -529,8 +605,8 @@ impl Builder<'_> {
     }
 
     /// A word whose letters depend on their neighbours, shaped as a whole.
-    fn word(&self, text: &str, (show, face): (usize, usize), out: &mut Draft) -> Option<Typed> {
-        let shaper = self.letters.shaper(&self.font(face)?, text)?;
+    fn word(&self, text: &str, (show, face): (usize, usize), weight: Weight, out: &mut Draft) -> Option<Typed> {
+        let shaper = self.letters.shaper(&weight.of(self.font(face)?), text)?;
         let run = pdfcraft_fonts::source_shaping::shape(shaper.bytes, text).ok()?;
         let (em, _) = self.scale(show);
         let glyphs = run.glyphs.iter().map(|g| {
