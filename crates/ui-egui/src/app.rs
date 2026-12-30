@@ -309,7 +309,6 @@ impl PdfCraftApp {
             hotbar: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
-            suite: craft::theme_store::SuiteClient::memory(),
             reading_colors: Default::default(),
             custom_reading_colors: None,
             show_page_edge_shadows: true,

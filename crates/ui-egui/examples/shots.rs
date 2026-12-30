@@ -73,6 +73,12 @@ const SCENES: &[Scene] = &[
         s.option("mode", "comment");
         s.option("panel", "comments");
     }),
+    scene("comment-some", "word-calibri.pdf", |s| {
+        s.option("mode", "comment");
+        s.option("panel", "comments");
+        s.comment("Can we say \u{201c}the north region\u{201d} here as well?");
+        s.comment("Agreed, the numbers are final.");
+    }),
     scene("pages", "word-calibri.pdf", |s| {
         s.command("page.duplicate");
         s.option("mode", "pages");
@@ -103,6 +109,14 @@ const SCENES: &[Scene] = &[
     scene("dialog-watermark", "word-calibri.pdf", |s| s.command("edit.watermark")),
     scene("dialog-properties", "word-calibri.pdf", |s| s.command("file.properties")),
     scene("dialog-preferences", "word-calibri.pdf", |s| s.command("app.preferences")),
+    scene("dialog-appearance", "word-calibri.pdf", |s| {
+        s.command("app.preferences");
+        s.click("Appearance");
+    }),
+    scene("dialog-documents", "word-calibri.pdf", |s| {
+        s.command("app.preferences");
+        s.click("Documents and view");
+    }),
     scene("dialog-shortcuts", "word-calibri.pdf", |s| s.command("help.shortcuts")),
     scene("dialog-about", "word-calibri.pdf", |s| s.command("help.about")),
     scene("dialog-close", "word-calibri.pdf", |s| {
@@ -193,6 +207,14 @@ impl Stage {
             self.h.hover_at(point);
             self.h.run_steps(12);
         }
+    }
+
+    /// Writes a comment in the panel's field.
+    fn comment(&mut self, text: &str) {
+        self.click("Add a comment");
+        self.write(text);
+        self.h.key_press(egui::Key::Enter);
+        self.h.run_steps(6);
     }
 
     fn write(&mut self, text: &str) {

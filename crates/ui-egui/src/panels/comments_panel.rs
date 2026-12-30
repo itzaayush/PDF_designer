@@ -307,6 +307,8 @@ pub(crate) fn show(
     }
     // The panel ends an edit at or after a deleted reply. Below, the editor of a later reply follows that reply up.
     let edited_before = view.session.comments.panel.editing.clone();
+    let nothing = list.is_empty().then(|| crate::kit::Painted::from_here(ui));
+    let field = ui.cursor().top() + craft::ui::runtime::env::Env::of(ui).tokens.size.control.md;
     let output = CommentsPanel::new(tl!("Comments"), &list, &mut view.session.comments.panel)
         .header(CommentsHeader::Hosted)
         .page_order(PageOrder::Document)
@@ -317,6 +319,9 @@ pub(crate) fn show(
         .page_label(|page| info.pages.get(page).map_or("?", |p| p.label.as_str()).to_owned())
         .card_rows(|thread, index| card_rows(doc, &map, thread, index))
         .show(ui);
+    if let Some(painted) = nothing {
+        painted.lower(ui.ctx(), field + 1.0, craft::ui::runtime::env::Env::of(ui).tokens.space.gap.section * 2.0);
+    }
     // Picking a card in the panel (even one already selected on the page) acts on the card's
     // comment, forgetting any group subordinate a page click remembered (#4358).
     if output.response.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {

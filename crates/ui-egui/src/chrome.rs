@@ -6,7 +6,7 @@ use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::shell::{AppShell, Slot};
 use egui::Shape;
 
-use crate::kit::{Painted, soften_bar};
+use crate::kit::{Painted, soften_bar, square_check};
 use crate::{PdfCraftApp, side_panels};
 
 mod deck;
@@ -56,6 +56,7 @@ fn finish(ui: &egui::Ui, painted: Painted, window: egui::Rect) {
     let across = |rect: egui::Rect| rect.width() >= window.width() - 1.0 && rect.height() <= 1.5 && rect.top() > window.top() + 1.0;
     painted.each(ui.ctx(), |shape| {
         soften_bar(shape, &tokens);
+        square_check(shape, &tokens);
         let bounds = match shape {
             Shape::Rect(rect) => rect.rect,
             Shape::LineSegment { points, .. } => egui::Rect::from_two_pos(points[0], points[1]),

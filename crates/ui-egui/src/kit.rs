@@ -431,6 +431,24 @@ impl Painted {
 }
 
 impl Painted {
+    /// Moves what is painted below `top` further down by `by`: an empty list says so right under the field before it.
+    pub fn lower(self, ctx: &Context, top: f32, by: f32) {
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(self.layer) else { return };
+            for at in self.from..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, shape| {
+                        let bounds = shape.visual_bounding_rect();
+                        if bounds.is_positive() && bounds.top() >= top {
+                            shape.translate(vec2(0.0, by));
+                            clip.max.y += by;
+                        }
+                    });
+                });
+            }
+        });
+    }
+
     /// Lets what was cut at the sides of `room` show `by` points past them. The framework cuts a grid of pages at its own
     /// edges, through the insert buttons that stand on the edges of the outer pages.
     pub fn past_sides(self, ctx: &Context, room: Rect, by: f32) {
@@ -488,11 +506,36 @@ pub(crate) fn soften_bar(shape: &mut Shape, t: &Tokens) {
     bar.corner_radius = UiTokens::corner(bar.rect.size().min_elem() / 2.0);
 }
 
-/// The row of a menu under the pointer or the keyboard is lit with square corners in a round popup: they become round.
+/// A check box takes the corners of a field, which makes a circle of one so small, like a radio button: its corners become
+/// those of a small box.
+pub(crate) fn square_check(shape: &mut Shape, t: &Tokens) {
+    if let Shape::Rect(check) = shape
+        && check.corner_radius == UiTokens::corner(t.shape.radius.control)
+        && (check.rect.width() - check.rect.height()).abs() < 0.5
+        && check.rect.width() <= t.shape.radius.control * 2.0 + 0.5
+    {
+        check.corner_radius = UiTokens::corner(check.rect.width() * 0.28);
+    }
+}
+
+/// The fields of a dialog stand in columns: their edge is a quiet one. A check box keeps its strong edge, which is all
+/// that shows it.
+fn quiet_field(shape: &mut Shape, t: &Tokens) {
+    if let Shape::Rect(field) = shape
+        && field.stroke.color == ink(t.color.line.control_edge)
+        && field.rect.width() > field.rect.height() * 1.5
+    {
+        field.stroke.color = ink(t.color.line.button_edge);
+    }
+}
+
+/// The chosen row of a list, or the row of a menu under the pointer or the keyboard, is lit with square corners in a round
+/// popup or dialog: they become round.
 fn round_lit_row(shape: &mut Shape, t: &Tokens) {
+    let state = &t.color.state;
     if let Shape::Rect(row) = shape
         && row.corner_radius == egui::CornerRadius::ZERO
-        && [t.color.state.hover, t.color.state.pressed].into_iter().any(|lit| row.fill == ink(lit))
+        && [state.hover, state.pressed, state.selected, state.selected_hover].into_iter().any(|lit| row.fill == ink(lit))
         && (t.typography.label.line_height..=t.size.control.md * 2.0).contains(&row.rect.height())
     {
         row.corner_radius = UiTokens::corner(t.shape.radius.control - t.space.gap.tight / 2.0);
@@ -518,6 +561,14 @@ pub(crate) fn finish_layers(ctx: &Context, t: &Tokens) {
                     walk_clipped(clipped, &mut |clip, shape| {
                         soften_bar(shape, t);
                         round_lit_row(shape, t);
+                        square_check(shape, t);
+                        quiet_field(shape, t);
+                        // A shadow is cut by the layer of what casts it, where that is no larger: it shows in the corners only.
+                        if let Shape::Rect(shadow) = shape
+                            && shadow.blur_width > 0.0
+                        {
+                            *clip = clip.expand(shadow.blur_width);
+                        }
                         match shape {
                             Shape::Rect(rect) if is_strip(rect, strip) => under = Some(rect.rect),
                             Shape::Text(title) if under.is_some_and(|strip| strip.contains(title.visual_bounding_rect().center())) => {
