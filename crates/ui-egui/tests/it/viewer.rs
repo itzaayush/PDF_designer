@@ -421,10 +421,14 @@ fn the_document_scroll_bar_shows_at_rest_and_is_dragged_by_its_thumb() {
     h.state_mut().active = Some(0);
     h.run_steps(5);
     let bar = h.get_by_role_and_label(egui::accesskit::Role::ScrollBar, "Vertical scroll bar").rect();
-    // At the top of the document the thumb starts at the bar's top.
-    let start = egui::pos2(bar.center().x, bar.top() + 20.0);
-    let thumb = egui::Rect::from_center_size(start, egui::vec2(bar.width(), 20.0));
-    assert!(crate::support::painted_in(&h, thumb), "the thumb shows without the pointer over it");
+    // At the top of the document the thumb is at the bar's top; the rest of the bar is empty.
+    let start = egui::pos2(bar.center().x, bar.top() + 12.0);
+    let shot = {
+        let _gpu = crate::gpu();
+        h.render().unwrap()
+    };
+    let color = |y: f32| shot.get_pixel(start.x as u32, y as u32).0;
+    assert_ne!(color(start.y), color(bar.bottom() - 12.0), "the thumb shows without the pointer over it");
     let before = h.state().views[0].page_screen_rect(0).expect("first page visible").top();
     h.hover_at(start);
     h.run_steps(2);
@@ -2524,6 +2528,9 @@ fn thumbnail_in_view(h: &Harness<'static, PdfCraftApp>, n: usize) -> bool {
 #[test]
 fn pages_panel_thumbnail_size_controls_show_more_pages_and_keep_the_selection() {
     let mut h = pages_panel_harness(&[(200, 300); 30]);
+    // High enough for a third smaller page: the list ends on a whole one.
+    h.set_size(egui::vec2(1400.0, 1000.0));
+    h.run_steps(4);
     h.state_mut().views[0].select_pages(&[0, 1]);
     h.run_steps(2);
     let usual = thumbnail_rect(&h, 1).width();

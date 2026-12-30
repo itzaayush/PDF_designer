@@ -37,8 +37,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
     let lower = !app.rail_controls_top;
     let position = position(app, index);
     let brush = Brush::new(ui);
-    let font = brush.font(TypeRole::Label, Weight::Regular);
-    let sizes = Sizes::of(ui, brush.width(&position, font));
+    // The page box holds the page's label, and the last page's number, so that it stays as it is from page to page.
+    let label = doc.info.pages.get(view.current()).map_or("", |page| page.label.as_str());
+    let last = doc.info.pages.len().to_string();
+    let width = |text: &str| brush.width(text, brush.font(TypeRole::Body, Weight::Regular));
+    let label = width(label).max(width(&last));
+    let sizes = Sizes::of(ui, label, brush.width(&position, brush.font(TypeRole::Label, Weight::Regular)));
     if area.width() < sizes.whole.x {
         return;
     }
@@ -64,11 +68,13 @@ struct Sizes {
 }
 
 impl Sizes {
-    fn of(ui: &mut Ui, count: f32) -> Self {
+    fn of(ui: &mut Ui, label: f32, count: f32) -> Self {
         let t = Env::of(ui).tokens.clone();
         let button = IconButton::command(IconId::new("zoom_in"), "view.zoom.in").measure_in(ui, Proposal::Ideal);
         let (gap, rule) = (t.space.gap.tight * 0.5, t.space.gap.item * 2.0 + 1.0);
-        let (page, zoom) = (t.size.control.md * 1.375, t.size.control.md * 2.0);
+        // A longer label than this scrolls in the box, as anything typed there does.
+        let page = (label.ceil() + t.space.pad.control * 2.0 + 2.0).clamp(t.size.control.md * 1.375, t.size.control.md * 3.0);
+        let zoom = t.size.control.md * 2.0;
         let count = count.ceil() + t.space.gap.inline * 2.0;
         let width = button.x * 6.0 + page + count + zoom + gap * 7.0 + rule * 2.0;
         Self { button: button.x, page, count, zoom, gap, rule, whole: vec2(width, button.y.max(t.size.control.md)) }
