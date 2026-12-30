@@ -125,10 +125,11 @@ impl Around<'_> {
                 text.chain(inner.map(|i| i[0])).fold(page_left, f64::max).min(own_left)
             }
         };
+        let spare = cell.map_or(0.0, |[a, b]| if align == Align::Right { left - a } else { b - right } - size * 0.12).max(0.0);
         let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, right)).collect();
         let body = self.body(&hard, size);
         let apart = size / 2.0;
-        Setting { align, left, right, bound, body, wall, lead: self.lead(&hard, size), apart, hard, one_line: false }
+        Setting { align, left, right, bound, spare, body, wall, lead: self.lead(&hard, size), apart, hard, one_line: false }
     }
 
     /// What the text says of the break before row `r`: whether it only wrapped, as an earlier edit marked it.

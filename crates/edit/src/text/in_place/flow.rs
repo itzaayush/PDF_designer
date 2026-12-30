@@ -27,6 +27,8 @@ pub(super) struct Setting {
     /// The farthest the right edge can be, for all the breaks of the paragraph say: a row up to there needs no other
     /// break than it had.
     pub(super) bound: f64,
+    /// How far past the edges, into the padding of its cell, a single row or a long word may go before it breaks.
+    pub(super) spare: f64,
     /// Where a row starts that continues the one above.
     pub(super) body: f64,
     /// Nothing may be printed past it: a column beside this one, a rule, the edge of the page.
@@ -339,10 +341,11 @@ impl Flow<'_> {
                 return (next, End::Wrap, true);
             }
         }
-        if self.setting.one_line {
+        let spare = if self.setting.align == Align::Center { self.setting.spare * 2.0 } else { self.setting.spare };
+        if self.setting.one_line || (self.par.rows.len() == 1 && self.width(i..stop) <= room + spare) {
             return (stop, last, true);
         }
-        match self.fill(i..stop, room) {
+        match self.fill(i..stop, room, spare) {
             Some(next) => (next, End::Wrap, same.is_some_and(|(_, b)| b == next)),
             None => (stop, last, false),
         }
@@ -355,17 +358,21 @@ impl Flow<'_> {
         !kept && word.is_some_and(|word| self.width(i..next) + self.spaces.typical + self.width(word) <= room - CLOSE)
     }
 
-    /// The first item of `items` that `room` does not take, at a place where a row may start.
-    fn fill(&self, items: Range<usize>, room: f64) -> Option<usize> {
+    /// The first item of `items` that `room` does not take, at a place where a row may start. A word may need `spare` too.
+    fn fill(&self, items: Range<usize>, room: f64, spare: f64) -> Option<usize> {
         let (mut x, mut last, mut ink) = (0.0, None, 0_usize);
         for i in items.clone() {
             if !self.blank(i) {
                 if ink > 0 && self.breaks.get(i).copied().unwrap_or(false) {
                     last = Some(i);
                 }
+                let reach = x + self.ink_width(i);
+                if last.is_some() && reach > room + CLOSE {
+                    return last;
+                }
                 // A word wider than the room breaks where it must.
-                if ink > 0 && x + self.ink_width(i) > room + CLOSE {
-                    return last.or(Some(i));
+                if ink > 0 && reach > room + spare + CLOSE {
+                    return Some(i);
                 }
                 ink += 1;
             }
