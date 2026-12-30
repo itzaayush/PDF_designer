@@ -152,13 +152,9 @@ fn card_says(h: &Harness<'static, PdfCraftApp>, text: &str) -> bool {
     h.query_by_label_contains(text).is_some()
 }
 
-/// Click the calculation notice's Undo link even when the main toolbar also offers Undo.
+/// Click the calculation notice's Undo, a link: the deck's own is a button.
 fn undo_calculation_card(h: &Harness<'static, PdfCraftApp>) {
-    let toolbar = h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-    let mut buttons = h.query_all_by_role_and_label(Role::Link, "Undo").filter(|button| !toolbar.contains_rect(button.rect()));
-    let button = buttons.next().expect("the calculation notice offers Undo");
-    assert!(buttons.next().is_none(), "only one calculation notice offers Undo");
-    button.click();
+    h.get_by_role_and_label(Role::Link, "Undo").click();
 }
 
 fn text_center_near(h: &Harness<'static, PdfCraftApp>, label: &str, expected: Pos2) -> Option<Pos2> {
@@ -2065,7 +2061,9 @@ fn fields_sharing_a_name_each_show_their_own_formula() {
     // The two dup rows, first and third in the order: rows say their field's name and value, the
     // number is the row's lead.
     for (row, formula) in [(0, "= sum(src)"), (1, "= sum(x)")] {
-        h.query_all_by(|node| node.label().is_some_and(|label| label == "dup" || label.starts_with("dup: "))).nth(row).expect("a dup row").hover();
+        // The Fields panel beside it lists them too.
+        let order = h.get_by_role_and_label(Role::List, "Calculation order");
+        order.query_all_by(|node| node.label().is_some_and(|label| label == "dup" || label.starts_with("dup: "))).nth(row).expect("a dup row").hover();
         h.run_steps(30);
         assert!(
             h.query_by(|node| node.role() == Role::Tooltip && node.label().is_some_and(|label| label.contains(formula))).is_some(),

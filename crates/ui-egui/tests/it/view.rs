@@ -90,6 +90,13 @@ fn pick_in_documents_preferences(h: &mut Harness<'static, PdfCraftApp>, row: &st
     h.run_steps(3);
 }
 
+/// The middle of what shows of page `p`, clear of the bar that floats at the document's foot.
+fn in_sight(h: &Harness<'static, PdfCraftApp>, p: usize) -> egui::Pos2 {
+    let mut shown = rect(h, p).expect("the page is on screen").intersect(h.state().views[0].viewport_rect());
+    shown.max.y -= 60.0;
+    shown.center()
+}
+
 fn sidebar_key(h: &mut Harness<'static, PdfCraftApp>, key: Key, modifiers: Modifiers) {
     h.event(egui::Event::ModifiersChanged(modifiers));
     for pressed in [true, false] {
@@ -104,12 +111,11 @@ fn sidebar_key(h: &mut Harness<'static, PdfCraftApp>, key: Key, modifiers: Modif
 fn pages_sidebar_select_all_keeps_current_page_and_keyboard_scope() {
     use egui_kittest::kittest::Queryable;
     let mut h = harness(&[("panel", "pages")]);
-    let _ = h.get_by_role_and_label(egui::accesskit::Role::Group, "Pages");
     h.get_by_label("Page 2").click();
     h.run_steps(3);
     assert_eq!(h.state().views[0].current(), 1);
     // Moving the pointer is not a keyboard-focus change.
-    h.hover_at(rect(&h, 1).unwrap().center());
+    h.hover_at(in_sight(&h, 1));
     h.run_steps(1);
     for _ in 0..2 {
         sidebar_key(&mut h, Key::A, Modifiers::COMMAND);
@@ -120,7 +126,7 @@ fn pages_sidebar_select_all_keeps_current_page_and_keyboard_scope() {
     assert!(h.state().views[0].selected.items.is_empty());
 
     // A click on the viewer returns Ctrl+A to text selection, even with Pages open.
-    let pos = rect(&h, 1).unwrap().center();
+    let pos = in_sight(&h, 1);
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
     }
@@ -638,7 +644,7 @@ fn the_rail_zoom_field_sets_a_typed_zoom() {
     h.state_mut().views[0].view.zoom = 2.0;
     h.run_steps(2);
     // The number field's accessible value reads the percent unit it paints after the number.
-    assert_eq!(h.get_by_role_and_label(Role::SpinButton, "Zoom").value().as_deref(), Some("200 %"));
+    assert_eq!(h.get_by_role_and_label(Role::SpinButton, "Zoom").value().as_deref(), Some("200%"));
 }
 
 /// A long document whose first twelve pages are numbered i, ii, …: the rail shows a label and a "page/count" position.
@@ -671,12 +677,20 @@ fn the_rail_page_box_and_position_fit_a_long_document() {
     h.run_steps(8);
     let page_box = h.get_by_role_and_label(Role::TextInput, "Current page");
     assert_eq!(page_box.value().as_deref(), Some("1488"));
-    // The box has the room of the zoom field under it, which holds "233" and its percent sign, so four digits fit.
-    let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
-    assert!(page_box.rect().width() >= zoom.width() - 0.5, "page box {:?} narrower than zoom {zoom:?}", page_box.rect());
-    // The position under it ("1500/1500") stays inside the window rather than running past the rail.
+    // The four digits fit in the box: what is seen of its text is all of it.
+    let boxed = page_box.rect();
+    let painted = h.output().shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == "1488" => {
+            let digits = text.visual_bounding_rect();
+            boxed.contains(digits.center()).then_some((digits, shape.clip_rect))
+        }
+        _ => None,
+    });
+    let (digits, shown) = painted.expect("the page's number is in its box");
+    assert!(shown.expand(0.5).contains_rect(digits), "{digits:?} cut off by {shown:?}");
+    // The position beside it ("1500 of 1500") stays inside the window.
     let window = h.ctx.content_rect();
-    let position = h.get_by_label_contains("1500/").rect();
+    let position = h.get_by_label_contains("of 1500").rect();
     assert!(window.contains_rect(position), "{position:?} outside {window:?}");
 }
 
@@ -1103,7 +1117,7 @@ fn bookmark_destinations_scroll_to_their_position() {
     use pdfcraft_ui_egui::canvas::Fit;
     let mut h = dests_harness();
     // Leave enough room to scroll the destination to the start edge at 300%.
-    h.set_size(egui::vec2(1300.0, 900.0));
+    h.set_size(egui::vec2(1200.0, 900.0));
     h.run_steps(6);
     // Fit width: the pages are taller than the window, so any point of them can reach its top.
     h.get_by_label("Section 1.1 Shapes").click();
@@ -1116,7 +1130,7 @@ fn bookmark_destinations_scroll_to_their_position() {
 
     // /XYZ left top zoom: 300%, with (125, 300), a quarter across and half way down, at the
     // window's top-left (the page is now wider than the window): its left is the edge of the
-    // gutter that keeps pages clear of the quick-action bar.
+    // gutter beside the pages.
     h.get_by_label("Zoomed in").click();
     h.run_steps(6);
     let v = &h.state().views[0];
@@ -1224,20 +1238,17 @@ fn form_harness() -> Harness<'static, PdfCraftApp> {
 }
 
 #[test]
-fn form_fields_rail_marker_follows_the_active_document() {
+fn the_strip_offers_the_form_fields_of_the_active_document() {
     let mut h = harness(&[]);
-    let marked = |h: &Harness<'static, PdfCraftApp>| {
-        let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Form fields").rect();
-        h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill.a() > 0 && button.contains(c.center)))
-    };
-    assert!(!marked(&h), "no form fields on the first tab");
+    let offered = |h: &Harness<'static, PdfCraftApp>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Fields").is_some();
+    assert!(!offered(&h), "no form fields on the first tab");
     let ctx = h.ctx.clone();
     h.state_mut().open_bytes(&ctx, "form.pdf", None, FORM.to_vec()).unwrap();
     h.run_steps(4);
-    assert!(marked(&h), "the form tab marks the closed Fields panel");
-    h.set_option("panel", "fields").unwrap();
+    assert!(offered(&h), "the form tab offers the closed Fields panel");
+    h.state_mut().active = Some(0);
     h.run_steps(4);
-    assert!(!marked(&h), "the open panel already shows its content");
+    assert!(!offered(&h), "the first tab still has none");
 }
 
 #[test]
@@ -2236,9 +2247,9 @@ fn switching_modes_keeps_the_current_page_at_fixed_zoom() {
     h.state_mut().views[0].go_to_page(5);
     h.run_steps(8);
     assert_eq!(h.state().views[0].current(), 5);
-    h.get_by_label("All tools").click();
+    crate::support::mode_tab(&h, "Comment").click();
     h.run_steps(8);
-    assert_eq!(h.state().views[0].current(), 5, "switching to All tools should keep the current page");
+    assert_eq!(h.state().views[0].current(), 5, "switching to Comment should keep the current page");
     let ctx_h = h.ctx.clone();
     h.state_mut().open_bytes(&ctx_h, "other.pdf", None, other).unwrap();
     h.set_option("zoom", "100").unwrap();
@@ -2318,8 +2329,7 @@ fn full_screen_shows_one_fitted_page_and_clicks_turn_it() {
     let r = rect(&h, 0).unwrap();
     let vp = h.state().views[0].viewport_rect();
     assert!(r.height() <= vp.height() + 1.0 && r.width() <= vp.width() + 1.0, "the page fits: {r:?} in {vp:?}");
-    // The Select tool's button is named by its command; V is its shortcut, not part of its name.
-    assert!(h.query_all_by_label("Select").next().is_none(), "no quick tools in full screen");
+    assert!(h.query_by_label("Highlight text").is_none(), "no tools in full screen");
     click_with(&mut h, r.center(), Modifiers::NONE);
     assert_eq!(h.state().views[0].current(), 1, "a click goes forward a page");
     h.key_press(Key::ArrowRight);
@@ -2343,7 +2353,7 @@ fn full_screen_shows_one_fitted_page_and_clicks_turn_it() {
     assert!((v.zoom() - 0.5).abs() < 1e-3, "zoom back to 50%: {}", v.zoom());
     assert_eq!(v.current(), 1, "at the page reached in full screen");
     h.run_steps(2);
-    assert!(h.query_all_by_label("Select").next().is_some(), "the quick tools are back");
+    assert!(h.query_by_label("Highlight text").is_some(), "the tools are back");
 }
 
 /// #2070 review: full screen survives the file being reloaded (Esc still brings the display from
@@ -2413,9 +2423,9 @@ fn the_pages_panel_tools_act_on_the_selected_pages() {
     let mut h = harness(&[("panel", "pages")]);
     let id = h.state().views[0].id;
     let rotations = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().info.pages.iter().map(|p| p.rotation).collect::<Vec<_>>();
-    // The panel's Page tools menu, on the right-hand side of the window: its rows are the page commands.
+    // The panel's Page tools menu: its rows are the page commands.
     let tool = |h: &mut Harness<'static, PdfCraftApp>, command: &str| {
-        h.get_all_by_label("Panel Menu").find(|n| n.rect().left() > 1000.0).expect("Panel Menu in the Pages panel").click();
+        h.get_by_label("Panel Menu").click();
         h.run_steps(2);
         h.get_by_label(pdfcraft_engine::commands::command(command).expect("a page command").label).click();
         h.run_steps(3);
@@ -2473,7 +2483,7 @@ fn the_pages_panel_tools_insert_from_a_file_and_extract() {
     let id = h.state().views[0].id;
     let count = |h: &Harness<'static, PdfCraftApp>| h.state().session.get(id).unwrap().info.pages.len();
     let tool = |h: &mut Harness<'static, PdfCraftApp>, command: &str| {
-        h.get_all_by_label("Panel Menu").find(|n| n.rect().left() > 1000.0).expect("Panel Menu in the Pages panel").click();
+        h.get_by_label("Panel Menu").click();
         h.run_steps(2);
         h.get_by_label(pdfcraft_engine::commands::command(command).expect("a page command").label).click();
         h.run_steps(3);
@@ -2518,8 +2528,8 @@ fn the_pages_panel_tools_are_off_without_page_editing_permission() {
     let i = h.state().active.unwrap();
     let id = h.state().views[i].id;
     assert!(!h.state().session.get(id).unwrap().allows_assembly());
-    // The panel's menu also holds the dock's rows, so it opens; its page tools are greyed out.
-    h.get_all_by_label("Panel Menu").find(|n| n.rect().left() > 1000.0).expect("Panel Menu in the Pages panel").click();
+    // The panel's menu opens; its page tools are greyed out.
+    h.get_by_label("Panel Menu").click();
     h.run_steps(3);
     let label = |command: &str| pdfcraft_engine::commands::command(command).expect("a page command").label;
     for command in ["page.insert_blank", "page.insert", "page.rotate_ccw", "page.rotate", "page.delete"] {
@@ -2537,7 +2547,7 @@ fn a_document_press_releases_pages_keyboard_focus_without_escape() {
     h.run_steps(3);
     let focused = h.ctx.memory(|m| m.focused());
     assert!(focused.is_some(), "the thumbnail owns keyboard input");
-    let pos = rect(&h, 1).unwrap().center();
+    let pos = in_sight(&h, 1);
     h.event(egui::Event::PointerMoved(pos));
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });

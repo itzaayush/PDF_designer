@@ -13,7 +13,7 @@ fn choosing_and_placing_stamps() {
             let mut app = crate::control::new_app();
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-            app.set_option(&egui::Context::default(), "zoom", "150").unwrap();
+            app.set_option(&egui::Context::default(), "zoom", "125").unwrap();
             app
         }
     });
@@ -96,7 +96,7 @@ fn creating_placing_and_keeping_custom_stamps() {
             let mut app = crate::control::new_app();
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-            app.set_option(&egui::Context::default(), "zoom", "150").unwrap();
+            app.set_option(&egui::Context::default(), "zoom", "125").unwrap();
             app
         }
     });
@@ -208,7 +208,7 @@ fn a_dynamic_custom_stamp_keeps_its_line_and_fills_it_in_when_placed() {
             let mut app = crate::control::new_app();
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-            app.set_option(&egui::Context::default(), "zoom", "150").unwrap();
+            app.set_option(&egui::Context::default(), "zoom", "125").unwrap();
             app.set_option(&egui::Context::default(), "author", "Ada").unwrap();
             app
         }

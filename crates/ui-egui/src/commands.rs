@@ -1084,10 +1084,7 @@ impl PdfCraftApp {
                 // the user finished that typing. A refusal is said once and dropped, so the old editor does not reopen
                 // and the view does not move while the user places a field.
                 self.settle_for_field_tool(active);
-                self.notify_fmt(
-                    "Click on the page to add a {tool}, or drag to set its size",
-                    &[("tool", &crate::i18n::in_sentence(tl!(tool.label())))],
-                );
+                self.notify(tool.hint());
             }
             "sign.fill.signature.remove" => self.signature = None,
             "sign.fill.initials.remove" => self.initials = None,

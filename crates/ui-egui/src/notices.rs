@@ -15,7 +15,6 @@ use craft::ui::display::Spinner;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::notices::{NoticeEnd, PostedNotice};
 use craft::ui::runtime::toast::ToastId;
-#[cfg(test)]
 use craft::ui::runtime::{env::WindowKey, toast};
 
 use crate::PdfCraftApp;
@@ -120,6 +119,15 @@ pub fn progress(app: &PdfCraftApp, ctx: &egui::Context, key: ProgressKey) -> Opt
 #[cfg(test)]
 pub fn posted(ctx: &egui::Context) -> Vec<toast::Card> {
     toast::cards(ctx, &WindowKey::main())
+}
+
+/// Takes the notice that says `text` away: what it asked for is done.
+pub(crate) fn withdraw(ctx: &egui::Context, text: &str) {
+    for card in toast::cards(ctx, &WindowKey::main()) {
+        if card.toast.title.iter().chain([&card.toast.message]).any(|said| said.as_str() == text) {
+            toast::dismiss(ctx, card.id);
+        }
+    }
 }
 
 /// Posts the notices and applies the progress requests queued since the last pass, in the order they were made.

@@ -207,6 +207,8 @@ mod picture_tests {
                 let mut app = PdfCraftApp::with_host(Arc::new(host), services);
                 app.set_option(&cc.egui_ctx, "language", "en").unwrap();
                 app.open_bytes(ctx, "marks.pdf", None, page_with_a_comment_and_a_link()).unwrap();
+                // The whole page is in the window.
+                app.set_option(&cc.egui_ctx, "zoom", "150").unwrap();
                 app
             }
         });

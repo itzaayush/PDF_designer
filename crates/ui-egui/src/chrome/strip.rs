@@ -291,11 +291,11 @@ fn grip_places(ui: &Ui) -> egui::Id {
     ui.scope_id().with("panel-grips")
 }
 
-/// A place to drag at the inner edge of a panel at `rect`, on its `end` or its start: reports the width the panel gets.
-/// A double click gives it its first width back.
+/// A place to drag on the inner edge of a panel at `rect`, on its `end` or its start: reports the width the panel gets.
+/// A double click gives it its first width back. It lies on the edge itself: the document's scroll bar is right beside it.
 pub(super) fn grip(ui: &mut Ui, key: &'static str, rect: Rect, end: bool, first: f32) -> Option<f32> {
     let x = if end { rect.right() } else { rect.left() };
-    let zone = Rect::from_center_size(pos2(x + if end { 4.0 } else { -4.0 }, rect.center().y), vec2(8.0, rect.height() - 24.0));
+    let zone = Rect::from_center_size(pos2(x, rect.center().y), vec2(8.0, rect.height() - 24.0));
     let (id, places) = (ui.scope_id().with(("panel-grip", key)), grip_places(ui));
     ui.data_mut(|data| data.get_temp_mut_or_default::<Vec<(egui::Id, Rect)>>(places).push((id, zone)));
     let grip = ui.ctx().read_response(id)?;
@@ -303,7 +303,7 @@ pub(super) fn grip(ui: &mut Ui, key: &'static str, rect: Rect, end: bool, first:
         return Some(first);
     }
     let pointer = grip.interact_pointer_pos().filter(|_| grip.dragged())?;
-    Some(if end { pointer.x - 4.0 - rect.left() } else { rect.right() - pointer.x - 4.0 })
+    Some(if end { pointer.x - rect.left() } else { rect.right() - pointer.x })
 }
 
 /// The places [`grip`] asked for, over the document they lie on, which would take the pointer from them.

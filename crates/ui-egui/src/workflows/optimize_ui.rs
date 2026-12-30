@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft::host::queue::{JobQueue, Priority};
-use craft::ui::contract::{Bind, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft::ui::contract::{Bind, ColumnSpec, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::dialog::{DialogResult, dialog_id};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Stack;
@@ -381,7 +381,7 @@ fn mono_rows(defaults: &MonoSettings) -> Vec<Param> {
         Param::section(tl!("Monochrome Images")),
         bool_row(key(MONO, DOWNSAMPLE), "Downsample to", defaults.downsample).beside_next(),
         ppi_row(MONO, TARGET_PPI, "Resolution (ppi)", defaults.target_ppi),
-        ppi_row(MONO, ABOVE_PPI, "For images above (ppi)", defaults.above_ppi),
+        ppi_row(MONO, ABOVE_PPI, "For images above (ppi)", defaults.above_ppi).beside_next(),
         Param::new(
             key(MONO, COMPRESSION),
             tl!("Compression"),
@@ -447,6 +447,10 @@ fn build_optimizer(fields: &mut DialogFields) -> ParamDialog<'_> {
     ParamDialog::new(OPTIMIZE_KEY, tl!("PDF Optimizer"), shared)
         .shaped(|dialog| dialog.roomy(true).resizable(true).overlay(|overlay| overlay.size(egui::vec2(880.0, 710.0))))
         .tabs(tabs)
+        // The three groups of pictures fit a window of 800 points. In a lower one the rows scroll above the buttons
+        // instead of running under them.
+        .row_gap(Gap::Tight)
+        .collection_body(false)
         .shared_rows(SharedRows::Above)
         .extra_buttons(vec![(AUDIT_ACTION.to_string(), FooterButton::new(tl!("Audit space usage…"), DialogRole::Other))])
         .values(Bind::bound(fields))

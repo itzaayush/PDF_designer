@@ -112,6 +112,14 @@ fn value(h: &Harness<'static, PdfCraftApp>, name: &str) -> Vec<String> {
     s.session.get(s.views[0].id).unwrap().form.iter().find(|f| f.name == name).unwrap().value.clone()
 }
 
+/// [`harness`] with the whole page in the window, its foot clear of the bar that floats there.
+fn whole_page_harness() -> Harness<'static, PdfCraftApp> {
+    let mut h = harness();
+    h.set_option("zoom", "125").unwrap();
+    h.run_steps(4);
+    h
+}
+
 /// Click the centre of a field's widget.
 fn click_field(h: &mut Harness<'static, PdfCraftApp>, name: &str, widget: usize) {
     let p = {
@@ -774,6 +782,7 @@ fn the_page_scrolls_past_a_focused_check_box_or_radio_button() {
     for (name, key) in [("agree", egui::Key::Space), ("pick", egui::Key::ArrowRight)] {
         for by_key in [false, true] {
             let mut h = check_box_harness();
+            h.set_size(egui::vec2(1400.0, 1000.0));
             // Page 1 is taller than the window, so it is still in view with the field scrolled out of it.
             let ctx = h.ctx.clone();
             h.state_mut().set_option(&ctx, "zoom", "300").unwrap();
@@ -887,7 +896,7 @@ fn dragging_over_another_fields_text_focuses_it_and_selects_from_the_press() {
 #[test]
 fn date_fields_offer_a_calendar() {
     use egui_kittest::kittest::Queryable;
-    let mut h = harness();
+    let mut h = whole_page_harness();
     let ctx_h = h.ctx.clone();
     h.state_mut().apply_edit(
         &ctx_h,
@@ -912,7 +921,7 @@ fn date_fields_offer_a_calendar() {
 #[test]
 fn the_calendar_follows_a_complete_date_typed_while_it_is_open() {
     use egui_kittest::kittest::Queryable;
-    let mut h = harness();
+    let mut h = whole_page_harness();
     let ctx_h = h.ctx.clone();
     h.state_mut().apply_edit(
         &ctx_h,
@@ -944,7 +953,7 @@ fn the_calendar_follows_a_complete_date_typed_while_it_is_open() {
 #[test]
 fn an_undelimited_date_field_takes_a_typed_date_and_its_calendar_opens_on_it() {
     use egui_kittest::kittest::Queryable;
-    let mut h = harness();
+    let mut h = whole_page_harness();
     let ctx_h = h.ctx.clone();
     h.state_mut().apply_edit(
         &ctx_h,
@@ -979,7 +988,7 @@ fn an_undelimited_date_field_takes_a_typed_date_and_its_calendar_opens_on_it() {
 #[test]
 fn the_calendar_picks_today_in_the_fields_format_from_any_month() {
     use egui_kittest::kittest::Queryable;
-    let mut h = harness();
+    let mut h = whole_page_harness();
     // 2023-11-14 on the injected clock.
     let s = h.state_mut();
     s.session = std::mem::take(&mut s.session).with_clock(|| 1_700_000_000);

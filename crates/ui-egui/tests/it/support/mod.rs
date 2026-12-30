@@ -295,6 +295,30 @@ pub fn outside_menus<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &str) -> e
     h.get_by(move |n| n.role() != egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(label.as_str()))
 }
 
+/// Brings the option `name` of the open drop-down into view: a long list lays out only the rows near its view.
+pub fn reveal_option(h: &mut Harness<'static, PdfCraftApp>, name: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    for _ in 0..40 {
+        if let Some(option) = h.query_by_role_and_label(Role::ListBoxOption, name) {
+            option.scroll_to_me();
+            break;
+        }
+        // The open list is the last one: the page strip is a list as well.
+        let list = h.query_all_by_role(Role::ListBox).last().expect("an open list").rect();
+        h.event(egui::Event::PointerMoved(list.center()));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -60.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        h.run_steps(3);
+    }
+    h.run_steps(3);
+}
+
 /// How many things of the page in front are selected together in Edit. The inspector says so from two on.
 pub fn objects_selected(h: &Harness<'static, PdfCraftApp>) -> usize {
     use egui_kittest::kittest::{NodeT, Queryable};

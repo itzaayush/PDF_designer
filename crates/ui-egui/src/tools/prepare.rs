@@ -57,6 +57,12 @@ pub const FIELD_TOOLS: [FieldTool; 10] = [
 ];
 
 impl FieldTool {
+    /// What the user is told once the tool is in hand.
+    pub(crate) fn hint(self) -> String {
+        let template = "Click on the page to add a {tool}, or drag to set its size";
+        crate::i18n::fmt(tl!(template), &[("tool", &crate::i18n::in_sentence(tl!(self.label())))])
+    }
+
     pub fn command(self) -> &'static str {
         match self {
             FieldTool::Text => "form.add.text",

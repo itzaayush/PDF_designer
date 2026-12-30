@@ -12,7 +12,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Overrides, with_env};
 use craft::ui::runtime::{focus, measure};
 use craft::ui::text::{FieldLook, NumberLook, TextField, ZoomField, ZoomScale};
-use egui::{Align, Align2, Layout, Rect, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Align, Align2, Layout, Rect, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, vec2};
 
 use crate::PdfCraftApp;
 use crate::kit::{Brush, Float, Weight};
@@ -37,8 +37,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
     let lower = !app.rail_controls_top;
     let position = position(app, index);
     let brush = Brush::new(ui);
-    let font = brush.font(TypeRole::Label, Weight::Regular);
-    let sizes = Sizes::of(ui, brush.width(&position, font));
+    // The page box holds the page's label, and the last page's number, so that it stays as it is from page to page.
+    let label = doc.info.pages.get(view.current()).map_or("", |page| page.label.as_str());
+    let last = doc.info.pages.len().to_string();
+    let width = |text: &str| brush.width(text, brush.font(TypeRole::Body, Weight::Regular));
+    let label = width(label).max(width(&last));
+    let sizes = Sizes::of(ui, label, brush.width(&position, brush.font(TypeRole::Label, Weight::Regular)));
     if area.width() < sizes.whole.x {
         return;
     }
@@ -64,11 +68,13 @@ struct Sizes {
 }
 
 impl Sizes {
-    fn of(ui: &mut Ui, count: f32) -> Self {
+    fn of(ui: &mut Ui, label: f32, count: f32) -> Self {
         let t = Env::of(ui).tokens.clone();
         let button = IconButton::command(IconId::new("zoom_in"), "view.zoom.in").measure_in(ui, Proposal::Ideal);
         let (gap, rule) = (t.space.gap.tight * 0.5, t.space.gap.item * 2.0 + 1.0);
-        let (page, zoom) = (t.size.control.md * 1.375, t.size.control.md * 2.0);
+        // A longer label than this scrolls in the box, as anything typed there does.
+        let page = (label.ceil() + t.space.pad.control * 2.0 + 2.0).clamp(t.size.control.md * 1.375, t.size.control.md * 3.0);
+        let zoom = t.size.control.md * 2.0;
         let count = count.ceil() + t.space.gap.inline * 2.0;
         let width = button.x * 6.0 + page + count + zoom + gap * 7.0 + rule * 2.0;
         Self { button: button.x, page, count, zoom, gap, rule, whole: vec2(width, button.y.max(t.size.control.md)) }
@@ -100,7 +106,9 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, index: usize, rect: Rect, sizes:
     let brush = Brush::new(ui);
     let free = !crate::menus::gated(app);
     let color = if free { brush.tokens().color.text.muted } else { brush.tokens().color.text.disabled };
-    brush.text(count.center(), Align2::CENTER_CENTER, position, brush.font(TypeRole::Label, Weight::Regular), color, sizes.count);
+    let said = brush.text(count.center(), Align2::CENTER_CENTER, position, brush.font(TypeRole::Label, Weight::Regular), color, sizes.count);
+    // A screen reader says it too.
+    ui.interact(said, ui.scope_id().with("page-count"), Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, position));
     button(ui, "chevron_down", "view.next_page");
     rule(ui, sizes, height);
     button(ui, "zoom_out", "view.zoom.out");

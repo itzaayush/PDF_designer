@@ -51,7 +51,7 @@ fn a_dragged_width_is_remembered_across_restarts() {
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "bookmarks").unwrap());
     let before = side(&h);
     assert!(before.right() < WIDTH / 2.0, "the side panel stands on the left: {before:?}");
-    let edge = before.right_center() + egui::vec2(4.0, 0.0);
+    let edge = before.right_center();
     h.hover_at(edge);
     h.run_steps(2);
     assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal, "the edge says it can be dragged");
