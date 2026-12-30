@@ -19,7 +19,7 @@ use crate::{PdfCraftApp, RightPanel};
 /// The strip's width.
 pub(super) const WIDTH: f32 = 84.0;
 
-/// The panels the switcher always shows; the others are under its last button.
+/// The panels the switcher shows where it has the room; the others are under its last button.
 const SHOWN: [RightPanel; 6] =
     [RightPanel::Pages, RightPanel::Bookmarks, RightPanel::Comments, RightPanel::Layers, RightPanel::Attachments, RightPanel::Fields];
 const OTHERS: [RightPanel; 6] =
@@ -200,22 +200,31 @@ pub(super) fn panel(app: &mut PdfCraftApp, ui: &mut Ui, rect: Rect, open: RightP
     });
 }
 
+/// How many of the first panels the switcher shows in `places` places, and whether the open one takes the last place
+/// because it is not among them.
+fn shown(places: usize, open: RightPanel) -> (usize, bool) {
+    let count = places.clamp(1, SHOWN.len());
+    if SHOWN[..count].contains(&open) { (count, false) } else { (count.min(places.saturating_sub(1)), true) }
+}
+
 /// The panels by icon, a highlight on the open one, and at the end what closes the panel.
 fn switcher(app: &mut PdfCraftApp, ui: &mut Ui, bar: Rect, open: RightPanel) {
+    // More and Close have a place each.
+    let places = (bar.width() / Brush::new(ui).tokens().size.control.md) as usize;
+    let (count, last) = shown(places.saturating_sub(2), open);
     let mut row = ui.new_child(UiBuilder::new().id_salt("switcher").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
     row.spacing_mut().item_spacing.x = 0.0;
-    for panel in SHOWN {
-        IconButton::command(IconId::new(side_panels::side_icon(panel)), side_panels::command_of(panel)).selected(panel == open).show(&mut row);
+    for panel in &SHOWN[..count] {
+        IconButton::command(IconId::new(side_panels::side_icon(*panel)), side_panels::command_of(*panel)).selected(*panel == open).show(&mut row);
     }
-    // One of the others takes the last place while it is open.
-    if !SHOWN.contains(&open) {
+    if last {
         let name = side_panels::side_label(open);
         IconButton::new(IconId::new(side_panels::side_icon(open))).label(name).selected(true).show(&mut row);
     }
     let more = IconButton::new(IconId::new("more")).label(tl!("More panels")).popup(PopupKind::Menu).show(&mut row).response;
     let report = side_panels::has_report(app);
     Menu::new(tl!("More panels")).opened_by(&more, Trigger::Press).show(&mut row, |ui, _| {
-        for panel in OTHERS {
+        for panel in SHOWN[count..].iter().chain(&OTHERS).copied() {
             // The checker's results, a search and a comparison have nothing to show until they were run.
             let empty = match panel {
                 RightPanel::Accessibility => !report,
@@ -274,24 +283,38 @@ fn body_of(app: &mut PdfCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>, rect: Rect, 
     side_panels::side_body(app, &mut body, cx, open);
 }
 
+/// The places to drag asked for in this pass: [`grips`] puts them over the document.
+fn grip_places(ui: &Ui) -> egui::Id {
+    ui.scope_id().with("panel-grips")
+}
+
 /// A place to drag at the inner edge of a panel at `rect`, on its `end` or its start: reports the width the panel gets.
 /// A double click gives it its first width back.
 pub(super) fn grip(ui: &mut Ui, key: &'static str, rect: Rect, end: bool, first: f32) -> Option<f32> {
     let x = if end { rect.right() } else { rect.left() };
     let zone = Rect::from_center_size(pos2(x + if end { 4.0 } else { -4.0 }, rect.center().y), vec2(8.0, rect.height() - 24.0));
-    let id = ui.scope_id().with(("panel-grip", key));
-    let grip = ui.interact(zone, id, Sense::click_and_drag());
-    if grip.hovered() || grip.dragged() {
-        crate::kit::resize_cursor(ui);
-        let brush = Brush::new(ui);
-        let lit = if grip.dragged() { brush.tokens().color.accent.indicator } else { brush.tokens().color.line.button_edge };
-        brush.fill(Rect::from_center_size(zone.center(), vec2(3.0, 44.0)), 1.5, lit);
-    }
+    let (id, places) = (ui.scope_id().with(("panel-grip", key)), grip_places(ui));
+    ui.data_mut(|data| data.get_temp_mut_or_default::<Vec<(egui::Id, Rect)>>(places).push((id, zone)));
+    let grip = ui.ctx().read_response(id)?;
     if grip.double_clicked() {
         return Some(first);
     }
     let pointer = grip.interact_pointer_pos().filter(|_| grip.dragged())?;
     Some(if end { pointer.x - 4.0 - rect.left() } else { rect.right() - pointer.x - 4.0 })
+}
+
+/// The places [`grip`] asked for, over the document they lie on, which would take the pointer from them.
+pub(super) fn grips(ui: &mut Ui) {
+    let places = grip_places(ui);
+    for (id, zone) in ui.data_mut(|data| data.remove_temp::<Vec<(egui::Id, Rect)>>(places)).unwrap_or_default() {
+        let grip = ui.interact(zone, id, Sense::click_and_drag());
+        if grip.hovered() || grip.dragged() {
+            crate::kit::resize_cursor(ui);
+            let brush = Brush::new(ui);
+            let lit = if grip.dragged() { brush.tokens().color.accent.indicator } else { brush.tokens().color.line.button_edge };
+            brush.fill(Rect::from_center_size(zone.center(), vec2(3.0, 44.0)), 1.5, lit);
+        }
+    }
 }
 
 /// The button that shows or hides an island, as a quiet one.
@@ -303,4 +326,24 @@ pub(super) fn close_button(ui: &mut Ui, label: &str) -> bool {
 pub(crate) fn page_on_its_way(brush: &Brush, page: Rect) {
     let c = brush.tokens().color.clone();
     lines(brush, page, ink(c.line.divider));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHOWN, shown};
+    use crate::RightPanel;
+
+    #[test]
+    fn the_switcher_keeps_the_open_panel_in_sight_in_any_room() {
+        for places in 1..=8 {
+            for open in [RightPanel::Pages, RightPanel::Fields, RightPanel::Signatures] {
+                let (count, last) = shown(places, open);
+                assert!(count + usize::from(last) <= places, "{open:?} in {places} places");
+                assert!(last != SHOWN[..count].contains(&open), "{open:?} once in {places} places");
+            }
+        }
+        assert_eq!(shown(6, RightPanel::Fields), (6, false));
+        assert_eq!(shown(6, RightPanel::Signatures), (5, true));
+        assert_eq!(shown(0, RightPanel::Bookmarks), (0, true));
+    }
 }

@@ -55,6 +55,7 @@ impl PdfCraftApp {
     pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
         // The tool's panel shows, not the page of all tools over it.
         self.all_tools_full = false;
+        self.tool_awaits_document = self.active.is_none();
         if let Some(mode) = Mode::of_group(id) {
             self.leave_read_mode(mode);
             self.mode = mode;
@@ -228,9 +229,6 @@ impl PdfCraftApp {
     pub fn choose_right_panel(&mut self, panel: Option<RightPanel>) {
         self.right_panel_chosen(self.right(), panel);
         self.set_right(panel);
-        if let Some(panel) = panel {
-            self.last_right = panel;
-        }
     }
 
     /// What the user's choice of the right panel, from `before` to `panel`, is remembered as: here

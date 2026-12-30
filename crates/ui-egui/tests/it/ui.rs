@@ -35,38 +35,6 @@ fn harness(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, P
     h
 }
 
-/// The floating toolbar's own fill must follow the frame's rounded lower edge (#10267).
-#[test]
-fn floating_toolbar_keeps_its_rounded_lower_corners() {
-    fn surfaces(shape: &egui::Shape, bar: egui::Rect, radii: &mut Vec<egui::CornerRadius>) {
-        match shape {
-            egui::Shape::Vec(shapes) => {
-                for child in shapes {
-                    surfaces(child, bar, radii);
-                }
-            }
-            egui::Shape::Rect(r) if r.rect == bar && r.fill.a() == 255 => radii.push(r.corner_radius),
-            _ => {}
-        }
-    }
-
-    let mut h = harness(|app| {
-        app.open_bytes(&egui::Context::default(), "toolbar.pdf", None, FIXTURE.to_vec()).unwrap();
-        app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-    });
-    for tool in ["view.select_tool", "comment.highlight"] {
-        assert!(h.execute(tool), "{tool}");
-        h.run_steps(4);
-        let bar = h.get_by_role_and_label(egui::accesskit::Role::Toolbar, "Toolbar").rect();
-        let mut radii = Vec::new();
-        for shape in &h.output().shapes {
-            surfaces(&shape.shape, bar, &mut radii);
-        }
-        assert!(!radii.is_empty(), "no toolbar fill at {bar:?} for {tool}");
-        assert!(radii.iter().all(|r| r.sw > 0 && r.se > 0), "square lower corners for {tool}: {radii:?}");
-    }
-}
-
 /// Undo and Redo on the toolbar use the same history and enabled states as the edit commands.
 #[test]
 fn toolbar_undo_redo_follow_document_history() {
@@ -103,98 +71,9 @@ fn toolbar_undo_redo_follow_document_history() {
     // Existing custom tool lists can already contain either action; neither should appear twice.
     h.set_option("hotbar-tools", "edit.redo,edit.undo").unwrap();
     h.run_steps(3);
-    let toolbar = h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
     for label in ["Undo", "Redo"] {
-        assert_eq!(h.query_all_by_role_and_label(Role::Button, label).filter(|n| toolbar.contains_rect(n.rect())).count(), 1);
+        assert_eq!(h.query_all_by_role_and_label(Role::Button, label).count(), 1);
     }
-}
-
-/// A toolbar restored from a narrow pixel-width layout still paints a whole button.
-#[test]
-fn quick_toolbar_restored_from_pixel_width_fits_its_controls() {
-    use craft::behavior::Axis;
-    use craft::behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize, Workspace};
-    use egui::accesskit::Role;
-    use pdfcraft_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let h = harness(|app| {
-        app.open_bytes(&egui::Context::default(), "toolbar.pdf", None, FIXTURE.to_vec()).expect("the test PDF opens");
-        let tools = Column::new(vec![Group::new(vec![PanelId::Tools], 0)]).with_width(53.0);
-        let toolbar = Column::new(vec![Group::new(vec![PanelId::Toolbar], 0)]).with_width(34.0);
-        let root =
-            Node::split(Axis::X, SplitSize::Ratio(0.2), Node::dock(DockEdge::Start, vec![tools, toolbar]), Node::tabs(vec![PanelId::Document], 0));
-        let saved = serde_json::to_string(&Workspace::new(Layout::new(Some(root), Vec::new()))).expect("save the dock");
-        app.dock = Arc::new(serde_json::from_str(&saved).expect("restore the old dock"));
-    });
-    let select = h.get_by_role_and_label(Role::Button, "Select").rect();
-    // The plate is painted inside recorded shape groups (a paint chunk keeps its own clips), so look through them,
-    // under the clip each level adds.
-    fn plates(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(egui::epaint::RectShape, egui::Rect)>) {
-        match shape {
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| plates(shape, clip, out)),
-            egui::Shape::PaintChunk(chunk) => chunk.iter().for_each(|inner| plates(&inner.shape, clip.intersect(inner.clip_rect), out)),
-            egui::Shape::Rect(shape) => out.push((shape.clone(), clip)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    for clipped in &h.output().shapes {
-        plates(&clipped.shape, clipped.clip_rect, &mut found);
-    }
-    let plate = found
-        .iter()
-        .find(|(shape, _)| shape.fill.a() == 255 && (shape.rect.min - select.min).length() < 1.0 && (shape.rect.max - select.max).length() < 1.0);
-    let (_, plate_clip) = plate.expect("the selected tool is painted");
-    assert!(plate_clip.expand(0.75).contains_rect(select), "the restored toolbar clips {select:?} to {plate_clip:?}");
-}
-
-/// A wide saved toolbar fits its rows, then fits a full column when narrowed.
-#[test]
-fn floating_quick_toolbar_refits_when_its_orientation_changes() {
-    use craft::behavior::dock::{Action, Floating, Layout, Node, Permissions, Workspace};
-    use egui::accesskit::Role;
-    use pdfcraft_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let mut h = harness(|app| {
-        app.open_bytes(&egui::Context::default(), "toolbar.pdf", None, FIXTURE.to_vec()).expect("the test PDF opens");
-        let rect = egui::Rect::from_min_size(egui::pos2(320.0, 110.0), egui::vec2(264.0, 300.0));
-        let floating = Floating::single(1, vec![PanelId::Toolbar], 0, rect);
-        let layout = Layout::new(Some(Node::tabs(vec![PanelId::Document], 0)), vec![floating]);
-        app.dock = Arc::new(Workspace::new(layout));
-    });
-    let geometry = |h: &Harness<'static, PdfCraftApp>| {
-        let frame = h.get_by_role_and_label(Role::Group, "Toolbar").rect();
-        let select = h.get_by_role_and_label(Role::Button, "Select").rect();
-        let edit = h.get_by_role_and_label(Role::Button, "Edit toolbar").rect();
-        assert!(frame.contains_rect(select) && frame.contains_rect(edit), "the toolbar frame fits the first and last buttons");
-        assert!(frame.bottom() - edit.bottom() < edit.height(), "no empty space under the last button");
-        frame
-    };
-    let wide = geometry(&h);
-    assert!(wide.width() > wide.height(), "the saved toolbar fits a horizontal layout");
-    let resize = |h: &mut Harness<'static, PdfCraftApp>, steps| {
-        Arc::make_mut(&mut h.state_mut().dock)
-            .apply(Action::set_column_steps(PanelId::Toolbar, steps), false, |_| Permissions::ALL)
-            .expect("resize the toolbar");
-        h.run_steps(4);
-    };
-    resize(&mut h, 1);
-    let tall = geometry(&h);
-    assert!(tall.height() > wide.height() && tall.width() < wide.width(), "the toolbar fits a vertical layout");
-    let mut settings = pdfcraft_ui_egui::settings::PdfCraftSettings::default();
-    settings.hotbar.tools = Some(vec!["file.open".into(), "file.save".into()]);
-    h.state_mut().apply_settings(&settings);
-    h.run_steps(4);
-    let with_more_tools = geometry(&h);
-    assert!(with_more_tools.height() > tall.height(), "the panel grows to fit newly added tools");
-    resize(&mut h, u16::MAX);
-    let wide_again = geometry(&h);
-    assert!(
-        wide_again.width() > with_more_tools.width() && wide_again.height() < with_more_tools.height(),
-        "the toolbar fits its horizontal layout again"
-    );
 }
 
 #[test]
@@ -254,9 +133,9 @@ fn open_stays_next_to_the_last_document_tab_in_each_reading_direction() {
         let label = i18n::tr_id(lang, "file.open", "Open…");
         let label = label.strip_suffix('…').map_or(label, str::trim_end);
         let open = h.get_by_role_and_label(Role::Button, label).rect();
-        let discord = h.get_by_role_and_label(Role::Button, "Discord").rect();
-        assert!((open.height() - discord.height()).abs() <= 1.0, "{}: Open {open:?} vs Discord {discord:?}", lang.code());
-        assert!((open.center().y - discord.center().y).abs() <= 1.0, "{}: Open {open:?} vs Discord {discord:?}", lang.code());
+        let preferences = h.get_by_role_and_label(Role::Button, i18n::tr_id(lang, "app.preferences", "Preferences…")).rect();
+        assert!((open.height() - preferences.height()).abs() <= 1.0, "{}: Open {open:?} vs Preferences {preferences:?}", lang.code());
+        assert!((open.center().y - preferences.center().y).abs() <= 1.0, "{}: Open {open:?} vs Preferences {preferences:?}", lang.code());
         let gap = if lang.rtl() { last.left() - open.right() } else { open.left() - last.right() };
         assert!(gap >= 0.0 && gap < open.width(), "{}: Open {open:?} must follow the last tab {last:?}", lang.code());
     }
@@ -293,19 +172,24 @@ fn comments_edge(h: &Harness<'static, PdfCraftApp>) -> Option<craft::behavior::d
     None
 }
 
-#[test]
-fn page_controls_full_screen_button_enters_full_screen() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+/// Opens the menu of the page controls that says how the pages lie.
+fn open_page_display(h: &mut Harness<'static, PdfCraftApp>) {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Page display").click();
     h.run_steps(3);
-    let zoom_out = h.get_by_label("Zoom out").rect();
+}
+
+#[test]
+fn page_controls_full_screen_row_enters_full_screen() {
+    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    open_page_display(&mut h);
     let full_screen = h.get_by_label("Full screen mode");
-    assert!(full_screen.rect().top() >= zoom_out.bottom(), "the full-screen button sits below Zoom out");
-    // The icon toggle reports its unpressed state to the platform as off.
+    // The row reports its unpressed state to the platform as off.
     assert_eq!(full_screen.accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
     full_screen.click();
-    h.run_steps(2);
+    h.run_steps(3);
     assert!(h.state().full_screen());
-    // Full-screen reading shows the document body alone, so the rail is hidden while on.
+    // Full-screen reading shows the document body alone, so the page controls are hidden while on.
+    assert!(h.query_by_label("Page display").is_none());
     assert!(h.query_by_label("Full screen mode").is_none());
 }
 
@@ -594,7 +478,7 @@ fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
 }
 
 fn tools_dock_rect(h: &Harness<'static, PdfCraftApp>) -> egui::Rect {
-    let header = h.get_by_label("Close All tools").rect();
+    let header = h.get_by_label("Close the panel").rect();
     let first = tool_row(h, "Export a PDF").rect();
     h.output()
         .shapes
@@ -607,9 +491,9 @@ fn tools_dock_rect(h: &Harness<'static, PdfCraftApp>) -> egui::Rect {
         .expect("the Tools dock surface around its header and first row")
 }
 
-/// The framework paints scrollbar parts, so find the narrow, rounded vertical bar on the end of the dock.
+/// The framework paints scrollbar parts, so find the track, the wider of the narrow, rounded vertical bars on the end of the dock.
 fn tools_scrollbar(h: &Harness<'static, PdfCraftApp>, dock: egui::Rect) -> Option<egui::Rect> {
-    let header = h.get_by_label("Close All tools").rect();
+    let header = h.get_by_label("Close the panel").rect();
     h.output()
         .shapes
         .iter()
@@ -618,7 +502,7 @@ fn tools_scrollbar(h: &Harness<'static, PdfCraftApp>, dock: egui::Rect) -> Optio
                 if shape.corner_radius.ne > 0
                     && shape.rect.height() > shape.rect.width() * 5.0
                     && shape.rect.width() > 1.0
-                    && shape.rect.left() >= header.right()
+                    && shape.rect.left() >= header.left()
                     && shape.rect.top() >= header.bottom()
                     && dock.contains_rect(shape.rect) =>
             {
@@ -650,16 +534,17 @@ fn wheel_down_tools(h: &mut Harness<'static, PdfCraftApp>, over: egui::Pos2, dis
 fn short_tools_dock_wheel_reaches_view_more_and_the_last_tool() {
     let mut h = tools_dock(360.0);
     let dock = tools_dock_rect(&h);
-    let header = h.get_by_label("Close All tools").rect();
+    let header = h.get_by_label("Close the panel").rect();
     let row = tool_row(&h, "Export a PDF").rect();
     let over = row.center();
     assert!(h.get_by_label("View more").rect().height() < 1.0, "the collapsed list starts below the fold: View more is scrolled out of view");
     wheel_down_tools(&mut h, over, dock.height() * 2.0);
     let more = h.get_by_label("View more").rect();
     assert!(more.height() > 1.0 && dock.contains_rect(more), "the wheel reaches View more in the short dock {more:?}");
-    let collapsed_row = tool_row(&h, "Use a certificate").rect();
+    // A row's own button is at its end, under the bar's track.
+    let pin = |h: &Harness<'static, PdfCraftApp>, tool: &str| tool_row(h, tool).get_by_role(egui::accesskit::Role::Button).rect();
     let collapsed_bar = tools_scrollbar(&h, dock).expect("a scrollbar for the collapsed list's overflow");
-    assert!(collapsed_row.right() <= collapsed_bar.left(), "the collapsed row clears the scrollbar");
+    assert!(pin(&h, "Use a certificate").right() <= collapsed_bar.left(), "the collapsed row's pin clears the scrollbar");
 
     h.get_by_label("View more").click();
     h.run_steps(4);
@@ -669,8 +554,8 @@ fn short_tools_dock_wheel_reaches_view_more_and_the_last_tool() {
     let last = tool_row(&h, last_tool).rect();
     assert!(dock.contains_rect(last) && dock.contains_rect(h.get_by_label("View less").rect()), "the wheel reaches the end of the expanded list");
     let expanded_bar = tools_scrollbar(&h, dock).expect("a scrollbar for the expanded list's overflow");
-    assert!(last.right() <= expanded_bar.left(), "the last row clears the scrollbar");
-    assert_eq!(h.get_by_label("Close All tools").rect(), header, "the dock header stays fixed");
+    assert!(pin(&h, last_tool).right() <= expanded_bar.left(), "the last row's pin clears the scrollbar");
+    assert_eq!(h.get_by_label("Close the panel").rect(), header, "the dock header stays fixed");
 
     h.get_by_label("View less").click();
     h.run_steps(4);
@@ -839,15 +724,16 @@ fn escape_in_the_command_palette_over_the_expanded_all_tools_leaves_the_view_ope
     assert!(h.state().all_tools_full, "and only the palette");
 }
 
+/// Choosing a mode shows its tools: also the mode that is already on puts the page of all tools away.
 #[test]
-fn another_workspace_from_the_mode_option_puts_the_expanded_all_tools_away() {
+fn choosing_a_mode_puts_the_expanded_all_tools_away() {
     let mut app = crate::control::new_app();
-    app.set_option(&egui::Context::default(), "tools", "full").unwrap();
-    app.set_option(&egui::Context::default(), "mode", "all").unwrap();
-    assert!(app.all_tools_full, "All tools itself keeps the view");
-    app.set_option(&egui::Context::default(), "mode", "read").unwrap();
-    app.set_option(&egui::Context::default(), "mode", "all").unwrap();
-    assert!(!app.all_tools_full, "coming back shows the sidebar, as the mode bar does");
+    for mode in ["comment", "read"] {
+        app.set_option(&egui::Context::default(), "tools", "full").unwrap();
+        assert!(app.all_tools_full);
+        app.set_option(&egui::Context::default(), "mode", mode).unwrap();
+        assert!(!app.all_tools_full, "{mode}");
+    }
 }
 
 #[test]
@@ -910,8 +796,10 @@ fn going_home_with_no_document_puts_the_expanded_all_tools_away() {
     h.get_by_label_contains("Welcome to PDFount");
 }
 
+/// The page of all tools lies over the window and changes nothing under it: Read mode keeps its closed panel, and
+/// leaving the mode still brings that panel back.
 #[test]
-fn expanding_all_tools_from_read_mode_restores_the_right_panel() {
+fn expanding_all_tools_from_read_mode_keeps_the_mode_and_its_panel() {
     use pdfcraft_ui_egui::{Mode, RightPanel};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     h.set_option("panel", "bookmarks").unwrap();
@@ -921,12 +809,18 @@ fn expanding_all_tools_from_read_mode_restores_the_right_panel() {
     h.set_option("tools", "full").unwrap();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
+    h.get_by_label("Collapse all tools").click();
+    h.run_steps(3);
+    assert!(!h.state().all_tools_full);
+    assert_eq!((h.state().mode, right(h.state())), (Mode::Read, None), "back to what it covered");
+    h.execute("view.read_mode");
+    h.run_steps(3);
     assert_eq!((h.state().mode, right(h.state())), (Mode::Comment, Some(RightPanel::Bookmarks)));
 }
 
 #[test]
-fn expanding_all_tools_from_edit_puts_edit_text_down() {
-    use pdfcraft_ui_egui::{LeftPanel, Mode, QuickTool};
+fn expanding_all_tools_from_edit_goes_back_to_editing() {
+    use pdfcraft_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     support::outside_menus(&h, "Edit").click();
     h.run_steps(3);
@@ -934,8 +828,10 @@ fn expanding_all_tools_from_edit_puts_edit_text_down() {
     h.set_option("tools", "full").unwrap();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
-    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Comment, QuickTool::Select));
-    assert_eq!(h.state().left, LeftPanel::AllTools, "collapsing goes back to the All tools list");
+    h.get_by_label("Collapse all tools").click();
+    h.run_steps(3);
+    assert!(!h.state().all_tools_full);
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Edit, QuickTool::EditText));
 }
 
 #[test]
@@ -948,10 +844,11 @@ fn closing_a_moved_panel_leaves_it_available_from_the_menu_and_rail() {
         app.choose_right_panel(None);
     });
     for from_menu in [true, false] {
+        run_command(&mut h, "ui.dock.reset");
         let params = serde_json::json!({"action":{"Move":{"panel":"bookmarks","anchor":"document","placement":{"Edge":"Top"}}}});
         dock_method(h.state_mut(), "ui.dock.apply", &params).unwrap().unwrap();
         h.run_steps(4);
-        h.get_by_label("Close Bookmarks").click();
+        h.get_by_label("Close the side panel").click();
         h.run_steps(4);
         assert_eq!(right(h.state()), None, "the moved panel should close");
         if from_menu {
@@ -1064,18 +961,18 @@ fn closed_right_panel_stays_closed_for_a_document_asking_for_its_outline() {
 #[test]
 fn navigation_rail_toggles_between_right_and_left_and_persists() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(side(&mut h, "rail_side"), "right");
-    h.get_by_label("Dock navigation rail on Left").click();
-    h.run_steps(3);
+    let panel = |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(egui::accesskit::Role::Group, "Comments").rect().center().x;
     assert_eq!(side(&mut h, "rail_side"), "left");
+    assert!(panel(&h) < 700.0, "the open panel stands on the left");
+    h.get_by_label("More panels").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Dock navigation rail on Left").is_none(), "only the other side is offered");
+    h.get_by_label("Dock navigation rail on Right").click();
+    h.run_steps(3);
+    assert_eq!(side(&mut h, "rail_side"), "right");
+    assert!(panel(&h) > 700.0, "the open panel went along");
     let saved = h.state().settings_snapshot();
     let mut h2 = harness(move |app| app.apply_settings(&saved));
-    assert_eq!(side(&mut h2, "rail_side"), "left");
-    h2.set_option("dialog", "preferences").unwrap();
-    h2.run_steps(3);
-    pick_preference(&mut h2, None, "Navigation rail side", "Right");
-    h2.get_by_label("OK").click();
-    h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_side"), "right");
     h2.set_option("dialog", "preferences").unwrap();
     h2.run_steps(3);
@@ -1083,237 +980,36 @@ fn navigation_rail_toggles_between_right_and_left_and_persists() {
     h2.get_by_label("OK").click();
     h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_side"), "left");
+    h2.set_option("dialog", "preferences").unwrap();
+    h2.run_steps(3);
+    pick_preference(&mut h2, None, "Navigation rail side", "Right");
+    h2.get_by_label("OK").click();
+    h2.run_steps(3);
+    assert_eq!(side(&mut h2, "rail_side"), "right");
 }
 
-/// Preferences change the floating toolbar only through the rail's side: OK with another setting changed leaves it where
-/// it is, and the rail moving to the left keeps it floating in the page area's left margin, clear of the rail, the panel
-/// open beside it and the Tools pane, instead of docking it at the rail's edge (#9348).
-#[test]
-fn preferences_keep_the_floating_toolbar_in_the_page_margin() {
-    use egui::accesskit::Role;
-    fn apply(h: &mut Harness<'static, PdfCraftApp>, row: &str, option: &str) {
-        h.set_option("dialog", "preferences").unwrap();
-        h.run_steps(3);
-        pick_preference(h, None, row, option);
-        h.get_by_label("OK").click();
-        h.run_steps(4);
-    }
-    let toolbar = |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    let start = toolbar(&h);
-    apply(&mut h, "Animation effects", "Off");
-    assert_eq!(toolbar(&h), start, "applying another preference moved the floating toolbar");
-    apply(&mut h, "Navigation rail side", "Left");
-    let (rail, tools, moved) = (h.get_by_role_and_label(Role::Button, "Bookmarks").rect(), tools_dock_rect(&h), toolbar(&h));
-    assert!(rail.right() <= moved.left(), "the toolbar at {moved:?} covers the rail at {rail:?}");
-    assert!(tools.right() <= moved.left(), "the toolbar at {moved:?} covers the Tools pane at {tools:?}");
-    assert!(moved.left() - tools.right() < moved.width(), "the toolbar at {moved:?} left the margin beside the Tools pane at {tools:?}");
-    apply(&mut h, "Navigation rail side", "Right");
-    assert_eq!(toolbar(&h), start, "the toolbar did not come back with the rail");
-}
-
-/// The rail moved to the left in Preferences on Home, where neither the rail nor the toolbar shows, leaves the floating
-/// toolbar past the Tools pane once a document opens, not over it.
-#[test]
-fn a_rail_moved_on_home_keeps_the_toolbar_past_the_tools_pane_once_a_document_opens() {
-    use egui::accesskit::Role;
-    let mut h = harness(|_| {});
-    h.set_option("dialog", "preferences").unwrap();
-    h.run_steps(3);
-    pick_preference(&mut h, None, "Navigation rail side", "Left");
-    h.get_by_label("OK").click();
-    h.run_steps(4);
-    let ctx = h.ctx.clone();
-    h.state_mut().open_bytes(&ctx, "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-    h.run_steps(4);
-    let (tools, bar) = (tools_dock_rect(&h), h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect());
-    assert!(tools.right() <= bar.left(), "the toolbar at {bar:?} covers the Tools pane at {tools:?}");
-    assert!(bar.left() - tools.right() < bar.width(), "the toolbar at {bar:?} left the margin beside the Tools pane at {tools:?}");
-}
-
-/// Settings saved while Read mode, full screen or Home hides the floating toolbar, or in a session that never opened a
-/// document, bring the toolbar back past the Tools pane when the app restarts with a document, with the rail on either
-/// side. Hidden, the toolbar follows a page edge that the hidden or narrower Tools pane leaves, and that is the position
-/// the settings hold (#9348).
-#[test]
-fn a_toolbar_saved_while_hidden_comes_back_past_the_tools_pane() {
-    use egui::accesskit::Role;
-    fn open(app: &mut PdfCraftApp) {
-        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-    }
-    for side in ["right", "left"] {
-        // An empty command: the session stays on Home and never opens a document.
-        for hide in ["view.read_mode", "view.full_screen", "file.close", ""] {
-            let mut h = harness(move |app| {
-                if !hide.is_empty() {
-                    open(app);
-                }
-            });
-            pdfcraft_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({ "rail_side": side })).expect("the rail moves");
-            h.run_steps(4);
-            if !hide.is_empty() {
-                assert!(h.execute(hide), "{hide} ran");
-                h.run_steps(4);
-            }
-            let saved = h.state().settings_snapshot();
-            let mut h = harness(move |app| {
-                app.apply_settings(&saved);
-                open(app);
-            });
-            h.run_steps(4);
-            let (tools, bar) = (tools_dock_rect(&h), h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect());
-            assert!(tools.right() <= bar.left(), "rail {side}, saved after {hide:?}: the toolbar at {bar:?} covers the Tools pane at {tools:?}");
-            assert!(
-                bar.left() - tools.right() < bar.width(),
-                "rail {side}, saved after {hide:?}: the toolbar at {bar:?} left the margin beside {tools:?}"
-            );
-        }
-    }
-}
-
-/// One automation request that closes the Tools pane and moves the rail to the left leaves the floating toolbar just
-/// past the rail, not over it: the Tools pane's rule moves it by the pane's width and the rail's by the rest (#9348).
-#[test]
-fn closing_tools_and_moving_the_rail_at_once_keeps_the_toolbar_past_the_rail() {
-    use egui::accesskit::Role;
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    h.state_mut().choose_right_panel(None);
-    h.run_steps(3);
-    pdfcraft_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({ "panel": "tools", "open": false, "rail_side": "left" }))
-        .expect("the request applies");
-    h.run_steps(4);
-    let (rail, bar) = (h.get_by_role_and_label(Role::Button, "Bookmarks").rect(), h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect());
-    assert!(rail.right() <= bar.left(), "the toolbar at {bar:?} covers the rail at {rail:?}");
-    assert!(bar.left() - rail.right() < bar.width(), "the toolbar at {bar:?} left the margin beside the rail at {rail:?}");
-}
-
-/// Reset side panels with the navigation rail on the left puts the floating toolbar just past the Tools pane, which starts
-/// after the rail, instead of over the pane (#9386). The rail shows only beside a document, so a reset with none open
-/// places the toolbar once one opens.
-#[test]
-fn reset_side_panels_puts_the_toolbar_past_the_tools_pane_with_the_rail_on_the_left() {
-    use egui::accesskit::Role;
-    for document_open in [true, false] {
-        let mut h = harness(move |app| {
-            if document_open {
-                app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-            }
-        });
-        pdfcraft_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({ "rail_side": "left" })).expect("the rail moves");
-        h.run_steps(3);
-        run_command(&mut h, "ui.dock.reset");
-        h.run_steps(4);
-        if !document_open {
-            let ctx = h.ctx.clone();
-            h.state_mut().open_bytes(&ctx, "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-            h.run_steps(4);
-        }
-        let (tools, bar) = (tools_dock_rect(&h), h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect());
-        let case = if document_open { "reset beside a document" } else { "reset before a document opened" };
-        assert!(tools.right() <= bar.left(), "{case}: the toolbar at {bar:?} covers the Tools pane at {tools:?}");
-        assert!(bar.left() - tools.right() < bar.width(), "{case}: the toolbar at {bar:?} is not beside the Tools pane at {tools:?}");
-    }
-}
-
-/// The tiny PDF with the viewer preference that hides the window controls (`/HideWindowUI`), the rail on the left, and
-/// the side panels reset while the controls are hidden.
-fn reset_with_the_window_controls_hidden() -> Harness<'static, PdfCraftApp> {
-    let hidden = String::from_utf8(FIXTURE.to_vec())
-        .expect("the fixture is text")
-        .replace("/Outlines 6 0 R", "/Outlines 6 0 R /ViewerPreferences << /HideWindowUI true >>");
-    let mut h = harness(move |app| {
-        app.open_bytes(&egui::Context::default(), "hidden.pdf", None, hidden.into_bytes()).expect("fixture opens");
-    });
-    pdfcraft_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({ "rail_side": "left" })).expect("the rail moves");
-    h.run_steps(3);
-    run_command(&mut h, "ui.dock.reset");
-    h.run_steps(4);
-    h
-}
-
-/// A document that hides the window controls hides the Tools pane and the rail: a reset there places the floating
-/// toolbar once F8 brings them back, past the pane, not over it.
-#[test]
-fn a_reset_while_the_window_controls_are_hidden_places_the_toolbar_once_they_return() {
-    use egui::accesskit::Role;
-    let mut h = reset_with_the_window_controls_hidden();
-    run_command(&mut h, "view.toggle_interface");
-    h.run_steps(4);
-    let (tools, bar) = (tools_dock_rect(&h), h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect());
-    assert!(tools.right() <= bar.left(), "the toolbar at {bar:?} covers the Tools pane at {tools:?}");
-    assert!(bar.left() - tools.right() < bar.width(), "the toolbar at {bar:?} is not beside the Tools pane at {tools:?}");
-}
-
-/// A toolbar the user drags while a reset's placement waits for the window controls stays where they put it once F8
-/// brings the controls back.
-#[test]
-fn a_toolbar_dragged_while_the_window_controls_are_hidden_stays_where_it_was_put() {
-    use egui::accesskit::Role;
-    let mut h = reset_with_the_window_controls_hidden();
-    let toolbar = |h: &Harness<'static, PdfCraftApp>| h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-    let before = toolbar(&h);
-    let grip = h.get_by_label("Move panel window").rect().center();
-    let to = grip + egui::vec2(300.0, 150.0);
-    h.hover_at(grip);
-    h.run_steps(1);
-    h.event(egui::Event::PointerButton { pos: grip, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-    h.run_steps(1);
-    for step in 1..=6 {
-        h.hover_at(grip.lerp(to, step as f32 / 6.0));
-        h.run_steps(1);
-    }
-    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-    h.run_steps(4);
-    let dragged = toolbar(&h);
-    assert!(dragged.left() > before.right(), "the drag left the toolbar at {dragged:?}, from {before:?}");
-    run_command(&mut h, "view.toggle_interface");
-    h.run_steps(4);
-    let after = toolbar(&h);
-    assert!((after.left() - dragged.left()).abs() < 1.0, "the toolbar dragged to {dragged:?} moved to {after:?} once the controls came back");
-}
-
-/// In a short window the navigation controls must scroll independently of the document (#9685).
-#[test]
-fn navigation_rail_scrolls_to_both_ends_in_a_short_window() {
-    let mut h = tools_dock(360.0);
-    let dock = tools_dock_rect(&h);
-    let page = h.get_by_label("Current page").rect();
-    assert!(page.top() >= dock.top() && page.bottom() <= dock.bottom() && page.height() > 0.0, "page field {page:?} outside {dock:?}");
-    let over = egui::pos2(page.center().x, dock.center().y);
-    let last = "Show navigation controls at the Top";
-    let before = h.get_by_label(last).rect();
-    wheel_down_tools(&mut h, over, dock.height() * 2.0);
-    let after = h.get_by_label(last).rect();
-    assert!(after.top() >= dock.top() && after.bottom() <= dock.bottom() && after.height() > 0.0, "last button {after:?} outside {dock:?}");
-    assert!(before.height() < 1.0 || after.top() < before.top(), "wheel did not move the rail");
-    wheel_down_tools(&mut h, over, -dock.height() * 2.0);
-    let back = h.get_by_label("Current page").rect();
-    assert!(back.top() >= dock.top() && back.bottom() <= dock.bottom() && back.height() > 0.0, "cannot return to the page field: {back:?}");
-}
-
-/// The view controls (page number, page stepping, zoom) can sit in a bar above the document instead of the rail
-/// (#5240): the rail's button and Preferences move them, the choice persists, and the controls stay reachable in
-/// either place.
+/// The page and zoom controls float at the lower edge of the document or at its upper one (#5240): their own menu and
+/// Preferences move them, the choice persists, and the controls stay reachable in either place.
 #[test]
 fn view_controls_move_to_a_bar_at_the_top_and_persist() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    let middle = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Current page").rect().center().y;
     assert_eq!(side(&mut h, "rail_controls"), "rail");
-    // In the rail the dock-side buttons are there; the way back is not.
-    assert!(h.query_by_label("Dock navigation rail on Left").is_some());
-    assert!(h.query_by_label("Show navigation controls in the Rail").is_none());
+    assert!(middle(&h) > 450.0, "the page box is at the lower edge");
+    open_page_display(&mut h);
+    assert!(h.query_by_label("Show navigation controls in the Rail").is_none(), "only the other place is offered");
     h.get_by_label("Show navigation controls at the Top").click();
     h.run_steps(3);
     assert_eq!(side(&mut h, "rail_controls"), "top");
-    // In the bar the way back is there, the rail's side buttons are not, and the page controls are still on screen.
-    assert!(h.query_by_label("Show navigation controls in the Rail").is_some());
-    assert!(h.query_by_label("Dock navigation rail on Left").is_none());
-    assert!(h.query_by_label("Current page").is_some(), "the page box is reachable in the top bar");
+    assert!(middle(&h) < 450.0, "the page box is at the upper edge");
     let saved = h.state().settings_snapshot();
     let mut h2 = harness(move |app| {
         app.apply_settings(&saved);
         app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
     });
     assert_eq!(side(&mut h2, "rail_controls"), "top", "the placement came back after a restart");
+    open_page_display(&mut h2);
+    assert!(h2.query_by_label("Show navigation controls at the Top").is_none(), "only the other place is offered");
     h2.get_by_label("Show navigation controls in the Rail").click();
     h2.run_steps(3);
     assert_eq!(side(&mut h2, "rail_controls"), "rail");
@@ -1337,10 +1033,10 @@ fn external_rail_placement_survives_an_open_preferences_draft() {
     }
 }
 
-/// Read mode hides the tools, not the navigation panes: the rail's Bookmarks button opens the
-/// bookmarks when Read is the default workspace (#932), and the left tool pane stays hidden.
+/// Read mode has the panels too: the page strip's Bookmarks button opens the bookmarks when Read is the default mode
+/// (#932).
 #[test]
-fn read_mode_rail_buttons_open_their_panels() {
+fn read_mode_strip_buttons_open_their_panels() {
     use pdfcraft_ui_egui::{Mode, RightPanel};
     let mut h = harness(|app| {
         app.default_mode = Mode::Read;
@@ -1354,8 +1050,7 @@ fn read_mode_rail_buttons_open_their_panels() {
     assert_eq!(right(h.state()), Some(RightPanel::Bookmarks));
     h.get_by_label("Alpha section");
     h.get_by_label("Beta section");
-    // The same button closes them again (the open panel's title is also "Bookmarks").
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
+    h.get_by_label("Close the side panel").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
     assert!(h.query_by_label("Alpha section").is_none());
@@ -1420,34 +1115,36 @@ fn read_mode_closes_the_panes_and_leaving_it_brings_them_back() {
     // A pane opened in Read mode stays open on the way out.
     run_command(&mut h, "view.read_mode");
     h.run_steps(2);
-    h.get_by_label("Page thumbnails").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(2);
-    h.get_by_label("All tools").click();
+    support::mode_tab(&h, "Comment").click();
     h.run_steps(3);
-    assert_eq!(right(h.state()), Some(RightPanel::Pages));
+    assert_eq!(h.state().mode, Mode::Comment);
+    assert_eq!(right(h.state()), Some(RightPanel::Bookmarks));
 }
 
-/// Read mode hides the quick toolbar too, and puts down the tool that was in use (#2646).
+/// Read mode has its own few tools beside the switch, and puts down the tool that was in use (#2646).
 #[test]
-fn read_mode_hides_the_quick_toolbar() {
+fn read_mode_shows_its_own_tools_and_puts_the_tool_down() {
+    use egui::accesskit::Role;
     use pdfcraft_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    // The toolbar's slots are named by their commands (L-233).
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Hand").click();
+    h.get_by_role_and_label(Role::Button, "Underline text").click();
     h.run_steps(2);
-    assert_eq!(h.state().quick_tool, QuickTool::Hand);
+    assert_eq!(h.state().quick_tool, QuickTool::Comment(pdfcraft_ui_egui::comments::CommentTool::Underline));
     run_command(&mut h, "view.read_mode");
     h.run_steps(3);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Select").is_none(), "no quick toolbar in Read mode");
+    assert!(h.query_by_role_and_label(Role::Button, "Underline text").is_none(), "Comment's tools are away in Read mode");
+    h.get_by_role_and_label(Role::Button, "Take a snapshot");
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     run_command(&mut h, "view.read_mode");
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::Comment);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Select");
+    h.get_by_role_and_label(Role::Button, "Underline text");
 }
 
-/// All tools ▸ Edit a PDF turns on Edit text & images at once, as the Edit tab does, so the page
-/// is editable without clicking Edit again. Another tool from there puts editing down.
+/// All tools ▸ Edit a PDF goes to the Edit mode and turns on Edit text & images at once, as the Edit tab does, so the
+/// page is editable without clicking Edit again. A tool of another mode puts editing down.
 #[test]
 fn edit_a_pdf_from_all_tools_turns_on_editing() {
     use pdfcraft_ui_egui::{Mode, QuickTool};
@@ -1456,30 +1153,19 @@ fn edit_a_pdf_from_all_tools_turns_on_editing() {
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     h.get_by_label("Edit a PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().mode, Mode::Comment, "the workspace stays All tools, with its way back");
-    assert_eq!(h.query_all_by_label("Back to all tools").count(), 1);
-    assert_eq!(h.query_all_by_label("Close Edit a PDF").count(), 1);
-    assert!(h.query_by_label("Close panel").is_none(), "only the dock header offers Close");
+    assert_eq!(h.state().mode, Mode::Edit);
+    assert_eq!(support::mode_tab(&h, "Edit").accesskit_node().is_selected(), Some(true));
     assert_eq!(h.state().quick_tool, QuickTool::EditText, "Edit text & images is on at once");
     h.set_option("tool", "organize").unwrap();
     h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::Select, "another tool puts editing down");
-    // In the Edit workspace, another tool from its panel leaves editing on, as before.
-    h.set_option("mode", "edit").unwrap();
-    h.set_option("tool", "edit").unwrap();
-    h.run_steps(2);
-    assert_eq!(h.state().quick_tool, QuickTool::EditText);
-    h.set_option("tool", "organize").unwrap();
-    h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::EditText);
-    // Read mode hides the quick toolbar and keeps the tools down, so the control channel's
-    // `tool edit` there leaves editing off (review on #4605).
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Pages, QuickTool::Select), "a tool of another mode puts editing down");
+    // Chosen in Read mode, which keeps every tool down, the tool brings its own mode along.
     run_command(&mut h, "view.read_mode");
     h.run_steps(2);
-    assert_eq!(h.state().mode, Mode::Read);
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Read, QuickTool::Select));
     h.set_option("tool", "edit").unwrap();
     h.run_steps(2);
-    assert_eq!(h.state().quick_tool, QuickTool::Select, "no editing tool in Read mode");
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Edit, QuickTool::EditText));
 }
 
 /// Opening a document with Read as the default mode puts down the tool in use, as entering Read
@@ -1508,16 +1194,16 @@ fn a_pane_closed_in_read_mode_stays_closed_when_leaving_it() {
     run_command(&mut h, "view.read_mode");
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
-    // Open Comments from the rail, then close it again.
+    // Open Comments from the page strip, then close it again.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").click();
+    h.get_by_label("Close the side panel").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
     assert!(h.state().comments_panel_closed);
-    // Leave Read mode through the toolbar.
-    h.get_by_label("All tools").click();
+    // Leave Read mode through the mode switch.
+    support::mode_tab(&h, "Comment").click();
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(right(h.state()), None, "the pane closed in Read mode stays closed");
@@ -1592,40 +1278,41 @@ fn enabled(h: &Harness<'static, PdfCraftApp>, label: &str) -> Option<bool> {
 
 #[test]
 fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
-    // Five long names are wider than the strip: the tabs shrink instead of running under the
-    // buttons on the right, Open sits after them, and no arrows show.
+    // Four long names are wider than the strip: the tabs shrink instead of running under the
+    // search on the right, Open sits after them, and no arrows show.
     let name = |i: usize| format!("Statement {i} for the office records, scanned.pdf");
     let mut h = harness(move |app| {
-        for i in 0..5 {
+        app.full_menu_bar = false;
+        for i in 0..4 {
             app.open_bytes(&egui::Context::default(), &name(i), None, FIXTURE.to_vec()).unwrap();
         }
     });
+    let search = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Find tools and commands").rect();
     let open = h.get_by_label("Open").rect();
-    let discord = h.get_by_label("Discord").rect();
-    assert!(open.right() <= discord.left(), "Open {open:?} must not run under Discord {discord:?}");
+    assert!(open.right() <= search(&h).left(), "Open {open:?} must not run under the search {:?}", search(&h));
+    assert!(h.query_by_label("More tabs").is_none(), "every tab is in sight");
     let mut previous_right = f32::MIN;
-    for i in 0..5 {
+    for i in 0..4 {
         let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, &name(i)).rect();
         assert!(tab.left() >= previous_right - 0.5, "tabs must not overlap: {i} at {tab:?}");
         assert!(tab.right() <= open.left() + 0.5, "every tab fits before Open: {i} at {tab:?}, Open at {open:?}");
         previous_right = tab.right();
     }
-    // Seven and twenty tabs: Open stays in sight left of Discord.
-    for i in 5..7 {
+    // Seven and twenty tabs: Open stays in sight left of the search.
+    for i in 4..7 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &name(i), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(6);
-    let (open, discord) = (h.get_by_label("Open").rect(), h.get_by_label("Discord").rect());
-    assert!(open.right() <= discord.left(), "Open {open:?} stays left of Discord {discord:?} with seven tabs");
+    let open = h.get_by_label("Open").rect();
+    assert!(open.right() <= search(&h).left(), "Open {open:?} stays left of the search {:?} with seven tabs", search(&h));
     for i in 0..13 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &format!("more-{i:02}.pdf"), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(4);
     let open = h.get_by_label("Open").rect();
-    let discord = h.get_by_label("Discord").rect();
-    assert!(open.left() > 0.0 && open.right() <= discord.left(), "Open {open:?} stays in sight left of Discord {discord:?}");
+    assert!(open.left() > 0.0 && open.right() <= search(&h).left(), "Open {open:?} stays in sight left of the search {:?}", search(&h));
 }
 
 #[test]
@@ -2500,27 +2187,14 @@ fn opening_a_pdf_keeps_a_closed_left_panel_and_the_chosen_tool() {
     assert_eq!(app.left, LeftPanel::Tool("export"));
 }
 
+/// Three documents beside the one Menu a new install has, which leaves their tabs room.
 fn three_tab_harness() -> Harness<'static, PdfCraftApp> {
     harness(|app| {
+        app.full_menu_bar = false;
         for name in ["first.pdf", "middle.pdf", "last.pdf"] {
             app.open_bytes(&egui::Context::default(), name, None, FIXTURE.to_vec()).unwrap();
         }
     })
-}
-
-/// PdfCraft's theme colours in `mode`, as the app resolves them (its `[apps.pdfcraft]` pins, standard contrast,
-/// the comfortable density `root_env` installs).
-fn resolved_colors(mode: craft::theme::Mode) -> craft::theme::ColorTokens {
-    let theme = craft::theme::builtins().iter().find(|theme| theme.id.as_str() == "craft.graphite").expect("PDFount's theme");
-    let app = craft::theme::AppId::parse("pdfcraft").expect("PDFount's app id");
-    let appearance = craft::theme::Appearance {
-        mode,
-        contrast: craft::theme::Contrast::Standard,
-        size: craft::theme::Size::Comfortable,
-        text_size: Default::default(),
-        reduced_motion: false,
-    };
-    craft::theme::resolve(theme, appearance, Some(&app)).tokens.color
 }
 
 fn color32(rgba: craft::theme::Rgba) -> egui::Color32 {
@@ -2553,7 +2227,7 @@ fn the_active_tab_stands_out_from_the_title_bar() {
         });
         h.state_mut().active = Some(1);
         h.run_steps(3);
-        let colors = resolved_colors(mode);
+        let colors = support::theme_colors(mode);
         let (panel, bar) = (color32(colors.surface.panel), color32(colors.surface.background));
         let (first, first_selected) = tab_fill(&mut h, "first.pdf");
         let (middle, middle_selected) = tab_fill(&mut h, "middle.pdf");
@@ -2572,10 +2246,9 @@ fn the_active_tab_stands_out_from_the_title_bar() {
     }
 }
 
+/// Clicks the close button inside the tab `name`.
 fn close_named_tab(h: &mut Harness<'static, PdfCraftApp>, name: &str) {
-    // The close button has no separate accessible label. Its centre is defined by
-    // chrome::tab relative to the actual accessible tab rectangle, not a viewport guess.
-    let pos = h.get_by_role_and_label(egui::accesskit::Role::Tab, name).rect().right_center() - egui::vec2(16.0, 0.0);
+    let pos = h.get_by_role_and_label(egui::accesskit::Role::Tab, name).get_by_role(egui::accesskit::Role::Button).rect().center();
     h.event(egui::Event::PointerMoved(pos));
     h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
     h.run_steps(1);
@@ -2936,15 +2609,15 @@ fn the_edit_tab_turns_on_edit_text_and_images() {
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::Edit);
     assert_eq!(h.state().quick_tool, QuickTool::EditText);
-    h.get_by_label("All tools").click();
+    support::mode_tab(&h, "Comment").click();
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::Comment);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
-    // Another tool picked inside Edit is not taken away by leaving it.
+    // A tool every mode has, picked inside Edit, is not taken away by leaving it.
     support::outside_menus(&h, "Edit").click();
     h.run_steps(3);
     h.state_mut().quick_tool = QuickTool::Hand;
-    h.get_by_label("Convert").click();
+    support::mode_tab(&h, "Pages").click();
     h.run_steps(3);
     assert_eq!(h.state().quick_tool, QuickTool::Hand);
 }
@@ -3152,58 +2825,33 @@ fn page_size_hint_hides_under_a_covering_layer() {
     assert!(page_size_badge(&h).is_none(), "the foreground surface covers the hover zone");
 }
 
-/// #3282: in a short window the rail's panel buttons scroll above the page navigation instead of
-/// being drawn under the page number field.
+/// In a short window the page strip keeps its buttons in sight, and its pages scroll between them (#3282, #9685).
 #[test]
-fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
-    // The rail starts on the right; the dock button moves it to the left.
-    for on_left in [false, true] {
-        let (width, height) = (1000.0, 560.0);
-        let mut h = Harness::builder().with_size(egui::vec2(width, height)).build_eframe(move |cc| {
-            crate::support::install_runtime(&cc.egui_ctx);
-            {
-                let mut app = crate::control::new_app();
-                app.set_option(&egui::Context::default(), "language", "en").unwrap();
-                app.open_bytes(&egui::Context::default(), "short.pdf", None, FIXTURE.to_vec()).unwrap();
-                app
-            }
-        });
-        crate::support::settle(&mut h);
-        if on_left {
-            h.get_by_label("Dock navigation rail on Left").click();
-            crate::support::settle(&mut h);
-        }
-        // The comfortable-density rail is 50 points wide.
-        let rail_width = 50.0;
-        let in_rail = |r: egui::Rect| if on_left { r.right() <= rail_width } else { r.left() >= width - rail_width };
-        let rail = |h: &Harness<'static, PdfCraftApp>, label: &str| {
-            h.query_all_by_label(label).map(|n| n.rect()).find(|r| in_rail(*r)).unwrap_or_else(|| panic!("{label} in the rail"))
-        };
-        let page = h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect();
-        assert!(in_rail(page) && page.bottom() <= height, "page field {page:?} in the rail");
-        let dock_label = if on_left { "Dock navigation rail on Right" } else { "Dock navigation rail on Left" };
-        let dock = rail(&h, dock_label);
-        assert!(dock.top() >= page.bottom() && dock.bottom() <= height, "dock button {dock:?} stays below navigation and inside the window");
-        assert!(rail(&h, "Comments").bottom() <= page.top(), "the first button sits above the page field");
-        assert!(rail(&h, "Properties").top() >= page.top(), "the window is short enough that the buttons must scroll");
-        let first = rail(&h, "Comments");
-        let over = first.center();
-        h.event(egui::Event::PointerMoved(over));
-        for _ in 0..8 {
-            h.event(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: egui::Modifiers::NONE,
-                source: egui::MouseWheelSource::Unknown,
-            });
-            h.run_steps(4);
-        }
-        let tags = rail(&h, "Properties");
-        assert!(tags.top() >= first.top(), "Properties {tags:?} is fully visible in the scrolling area");
-        assert!(tags.bottom() <= page.top(), "Properties {tags:?} scrolls into view above the page field {page:?}");
-        assert_eq!(h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect(), page, "navigation stays put");
-    }
+fn a_short_windows_page_strip_scrolls_between_its_buttons() {
+    use egui::accesskit::Role;
+    let mut h = harness(|app| {
+        let ctx = egui::Context::default();
+        app.open_bytes(&ctx, "pages.pdf", None, pages_fixture(12)).unwrap();
+        assert!(app.apply_edit(&ctx, pdfcraft_engine::Edit::AddBookmark { parent: vec![], index: 0, title: "Start".into(), page: 0, left: None, top: None }));
+        app.choose_right_panel(None);
+    });
+    h.set_size(egui::vec2(1400.0, 360.0));
+    h.run_steps(4);
+    let buttons = |h: &Harness<'static, PdfCraftApp>| {
+        [h.get_by_label("Show or hide the side panel").rect(), h.get_by_role_and_label(Role::Button, "Bookmarks").rect()]
+    };
+    let [head, foot] = buttons(&h);
+    assert!(head.top() >= 0.0 && foot.bottom() <= 360.0, "the strip's buttons are in the window: {head:?} {foot:?}");
+    let first = h.get_by_label("Go to page 1").rect();
+    assert!(first.top() >= head.bottom(), "the pages start under the button: {first:?} {head:?}");
+    assert!(h.query_by_label("Go to page 12").is_none(), "the last page starts out of sight");
+    wheel_down_tools(&mut h, first.center(), 3000.0);
+    let last = h.get_by_label("Go to page 12").rect();
+    assert!(last.top() >= head.bottom() && last.bottom() <= foot.top(), "the last page scrolls into view between the buttons: {last:?}");
+    assert_eq!(buttons(&h), [head, foot], "the buttons stay put");
+    h.get_by_label("Go to page 12").click();
+    h.run_steps(3);
+    assert_eq!(h.state().views[0].current(), 11);
 }
 
 /// A PDF with `n` empty 200×300 pt pages.
@@ -3478,7 +3126,7 @@ fn unused_document_tab_space_moves_and_zooms_the_window(os: craft::window::polic
     });
     h.run_steps(6);
     if os == policy::Os::Windows {
-        for label in ["Home", "Open", "Discord", "Minimize", "Maximize", "Close"] {
+        for label in ["Home", "Open", "Preferences…", "Minimize", "Maximize", "Close"] {
             let title = h.get_by_role_and_label(egui::accesskit::Role::Group, "Title Bar");
             let button = title.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
             h.hover_at(button.center());

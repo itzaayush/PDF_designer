@@ -29,6 +29,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
         ui.shrink_clip_rect(free);
         side_panels::document_view(app, ui, free);
     });
+    strip::grips(ui);
     if !bare && !app.all_tools_full && !app.ocr_verify.open {
         view_island::show(app, ui);
         crate::hotbar::options(app, ui);
@@ -53,7 +54,7 @@ fn beside(app: &mut PdfCraftApp, ui: &mut Ui, band: Rect, room: Rect) -> Rect {
     if asked > spare {
         let share = (spare / asked.max(1.0)).max(0.0);
         for width in [&mut side, &mut tools].into_iter().flatten() {
-            *width = (*width * share).max(NARROWEST * 0.8);
+            *width = (*width * share).max(NARROWEST * 0.5);
         }
     }
 
