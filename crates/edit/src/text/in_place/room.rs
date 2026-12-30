@@ -25,6 +25,8 @@ pub(super) struct Shift {
     pub(super) shapes: BTreeSet<usize>,
     /// Shapes and clips whose points below this place go: they get taller.
     pub(super) taller: HashMap<usize, f64>,
+    /// Operators that show glyphs nobody can read, beside text that moves.
+    pub(super) unread: BTreeSet<usize>,
     /// White nobody sees that would hide what comes to stand there: it is no longer painted.
     pub(super) bared: BTreeSet<usize>,
 }
@@ -78,6 +80,8 @@ enum Thing {
 
 pub(super) struct Room<'a> {
     pub(super) around: &'a Around<'a>,
+    /// Where each operator of the page that shows text stands.
+    pub(super) stands: &'a HashMap<usize, super::write::Stand>,
     pub(super) layout: &'a Layout,
     pub(super) notes: &'a [Note],
     /// Shapes that belong to the paragraph's own text: its underlines and highlights.
@@ -152,6 +156,7 @@ impl Room<'_> {
                 }
             }
             self.clips(&unseen, &mut shift);
+            shift.unread = self.unread_beside(&shift.blocks);
             shift
         })
     }
@@ -376,6 +381,21 @@ impl Room<'_> {
         let mut units: Vec<Unit> = order.into_iter().map(|(_, unit)| unit).collect();
         self.foot(&mut units);
         units
+    }
+
+    /// The operators whose glyphs read as nothing, and which are in no paragraph for that, where the text nearest to them in
+    /// their row is of one of `blocks`: icons, and symbols of fonts that don't say what they show.
+    fn unread_beside(&self, blocks: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let read: HashSet<usize> = self.around.lines.iter().flat_map(|l| l.ops.iter().copied()).collect();
+        let dir = self.around.par.dir;
+        let beside = |(op, stand): (&usize, &super::write::Stand)| {
+            let (along, across) = to_frame(dir, stand.tm.then(&stand.ctm).apply(0.0, 0.0));
+            let away = |r: &super::setting::TextRow| (r.start - along).max(along - r.end).max(0.0);
+            let near = self.around.rows.iter().filter(|r| r.along && (r.across - across).abs() < r.size * 0.8 && away(r) < r.size * 5.0);
+            let row = near.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+            blocks.contains(&row.block).then_some(*op)
+        };
+        self.stands.iter().filter(|(op, _)| !read.contains(op)).filter_map(beside).collect()
     }
 
     /// The numbers and bullets that stand by themselves, each with the text it belongs to: what starts in its row, right
@@ -655,6 +675,7 @@ pub(super) fn apply(shift: &Shift, by: Move, around: &Around, ops: &[Op], change
             changes.moved.insert(op, by);
         }
     }
+    changes.moved.extend(shift.unread.iter().filter(|op| shows(op)).map(|op| (*op, by)));
     let dir = around.par.dir;
     let taller = shift.taller.iter().map(|(s, below)| (*s, *below));
     for (s, below) in shift.shapes.iter().map(|s| (*s, f64::INFINITY)).chain(taller) {

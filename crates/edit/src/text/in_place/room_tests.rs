@@ -196,3 +196,75 @@ fn lists_in_columns_beside_each_other_do_not_move_for_each_other() {
     assert_eq!(others(&after), before);
     assert!(baseline(&after, "The item 3") < 612.0, "the items below make way: {}", baseline(&after, "The item 3"));
 }
+
+/// A page with a font, `/F9`, whose one glyph nobody can read: it has a name no list knows.
+fn with_unread_glyph(content: &str) -> Document {
+    let mut doc = text_page(content);
+    let page = pdfcraft_model::pages(&doc)[0].obj;
+    let mut encoding = pdfcraft_cos::Dict::new();
+    encoding.set(b"Differences".to_vec(), pdfcraft_cos::Object::Array(vec![pdfcraft_cos::Object::Int(2), pdfcraft_cos::Object::name("oddname")]));
+    let mut font = pdfcraft_cos::Dict::new();
+    font.set(b"Type".to_vec(), pdfcraft_cos::Object::name("Font"));
+    font.set(b"Subtype".to_vec(), pdfcraft_cos::Object::name("Type1"));
+    font.set(b"BaseFont".to_vec(), pdfcraft_cos::Object::name("Symbols"));
+    font.set(b"FirstChar".to_vec(), pdfcraft_cos::Object::Int(2));
+    font.set(b"Widths".to_vec(), pdfcraft_cos::Object::Array(vec![pdfcraft_cos::Object::Int(600)]));
+    font.set(b"Encoding".to_vec(), pdfcraft_cos::Object::Dict(encoding));
+    doc.update_dict(page, |page| {
+        let mut resources = page.get(b"Resources").and_then(pdfcraft_cos::Object::as_dict).cloned().unwrap();
+        let mut fonts = resources.get(b"Font").and_then(pdfcraft_cos::Object::as_dict).cloned().unwrap();
+        fonts.set(b"F9".to_vec(), pdfcraft_cos::Object::Dict(font));
+        resources.set(b"Font".to_vec(), pdfcraft_cos::Object::Dict(fonts));
+        page.set(b"Resources".to_vec(), pdfcraft_cos::Object::Dict(resources));
+    })
+    .unwrap();
+    doc
+}
+
+/// Where the glyphs of `/F9` stand on the page.
+fn unread(doc: &Document) -> Vec<(f64, f64)> {
+    let page = page_dict(doc, 0).unwrap();
+    let resources = page.dict.get(b"Resources").and_then(|r| doc.dict(r)).unwrap();
+    let ops = joined(&content_streams(doc, &page.dict).unwrap()).parse().ops;
+    let shown =
+        crate::text::interp::interpret(doc, &ops, &resources, &mut Default::default(), &mut crate::text::interp::Carry::new(), None, None).unwrap();
+    shown.iter().filter(|s| s.font == b"F9" && s.glyph_count > 0).map(|s| (s.start_x, s.baseline)).collect()
+}
+
+/// A symbol nobody can read is part of its row: it moves with the letters around it, and no edit takes it away.
+#[test]
+fn a_glyph_nobody_can_read_stays_in_its_row() {
+    let content = "BT /F1 12 Tf 72 700 Td (Every part U) Tj /F9 12 Tf 70 0 Td (\\002) Tj /F1 12 Tf 12 0 Td (X of it) Tj ET";
+    let mut doc = with_unread_glyph(content);
+    assert_eq!(unread(&doc), [(142.0, 700.0)]);
+    // The X is the third word from the end.
+    let at = |doc: &Document| text_lines(doc, 0).unwrap().iter().flat_map(|l| l.ink.clone()).rev().nth(2).unwrap()[0];
+    let before = at(&doc);
+    let draft = text_blocks(&doc, 0).unwrap()[0].editor_text.replace("part", "small part");
+    rewrite_block(&mut doc, 0, 0, Some(&draft), &BlockStyle::default()).unwrap();
+    let after = reopen(&doc);
+    let step = at(&after) - before;
+    assert!(step > 20.0, "{step}");
+    let glyphs = unread(&after);
+    assert!(glyphs.len() == 1 && (glyphs[0].0 - 142.0 - step).abs() < 0.01 && glyphs[0].1 == 700.0, "{glyphs:?} {step}");
+}
+
+/// An icon in front of a text goes down with it, though it reads as nothing.
+#[test]
+fn a_glyph_nobody_can_read_goes_where_the_text_beside_it_goes() {
+    let icon = |y: f64| format!("BT /F9 12 Tf 60 {y} Td (\\002) Tj ET\n");
+    let contents = [
+        row(80.0, 700.0, "The first row of this paragraph is as wide as its column, and it"),
+        row(80.0, 685.6, "goes on here."),
+        icon(660.0),
+        row(80.0, 660.0, "Somewhere 12, a city"),
+        icon(640.0),
+        row(80.0, 640.0, "A telephone number"),
+        icon(300.0),
+        row(80.0, 300.0, "Far away"),
+    ];
+    let after = grown(with_unread_glyph(&contents.concat()));
+    assert_eq!(baseline(&after, "Somewhere"), 660.0 - 14.4);
+    let heights: Vec<i64> = unread(&after).iter().map(|(_, y)| (y * 10.0).round() as i64).collect();
+    assert_eq!(heights, [6456, 6256, 3000]);
+}

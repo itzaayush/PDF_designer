@@ -303,7 +303,8 @@ impl Reading {
             return Some(None);
         }
         let own = self.own.iter().map(|(s, _)| *s).collect();
-        let room = room::Room { around, layout, notes: &self.notes, own: &own, lead: self.setting.lead, right: self.setting.right };
+        let room =
+            room::Room { around, stands: &self.stands, layout, notes: &self.notes, own: &own, lead: self.setting.lead, right: self.setting.right };
         room.find(grown).map(Some)
     }
 

@@ -261,12 +261,20 @@ impl Reader<'_> {
             }
             found.push(cluster);
         }
-        // A glyph without text goes with the one before it.
+        // A glyph without text goes with the one before it, or behind a gap with the one after it.
         let ends: Vec<usize> = found.iter().skip(1).map(|c| c.glyphs.start).chain([par.glyphs.len()]).collect();
         for (cluster, end) in found.iter_mut().zip(ends) {
             if !cluster.glyphs.is_empty() {
                 cluster.glyphs.end = cluster.glyphs.end.max(end);
             }
+        }
+        let mut next = found.first().map_or(par.glyphs.len(), |c| c.glyphs.start);
+        for cluster in found.iter_mut().filter(|c| !c.glyphs.is_empty()) {
+            cluster.glyphs.start = cluster.glyphs.start.min(next);
+            next = cluster.glyphs.end;
+        }
+        if let Some(last) = found.iter_mut().rfind(|c| !c.glyphs.is_empty()) {
+            last.glyphs.end = par.glyphs.len();
         }
         for cluster in &mut found {
             cluster.blank = par.text.get(cluster.text.clone())?.iter().all(|c| c.is_whitespace());

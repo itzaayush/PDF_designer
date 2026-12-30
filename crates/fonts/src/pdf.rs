@@ -2227,6 +2227,14 @@ fn unicode_map(doc: &Document, font: &Dict, composite: bool, reads: &mut Reads<'
             out.encoding.extend(symbolic_glyph_texts(doc, font, reads));
             out.encoding.extend(symbolic_mac_roman_texts(doc, font, reads));
         }
+        // Without a base encoding a code draws the glyph the program's own encoding gives it (Table 112): TeX's symbol fonts
+        // have no other, and no ToUnicode either.
+        if base_name.is_none()
+            && !font.contains(b"ToUnicode")
+            && let Some(texts) = named::Named::of(doc, font, reads).and_then(|program| program.texts())
+        {
+            out.encoding = texts;
+        }
         if let Some(Object::Dict(d)) = enc.as_deref()
             && let Some(diffs) = d.get(b"Differences").map(|x| doc.resolve(x)).and_then(|x| x.as_array().cloned())
         {

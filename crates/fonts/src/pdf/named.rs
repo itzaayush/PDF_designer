@@ -7,29 +7,50 @@ use pdfcraft_cos::{Dict, Document, Object};
 use skrifa::GlyphId;
 use skrifa::raw::ps::{cff::CffFontRef, type1::Type1Font};
 
-use super::{glyph_unicode, named_base_table};
+use super::{MAX_SFNT, Reads, glyph_unicode, named_base_table};
 
 /// What a program can draw: its glyphs by name, and the codes its own encoding gives them.
 pub(super) struct Named {
     names: HashSet<String>,
-    /// `None` when the program has no encoding.
-    own: Option<HashSet<u32>>,
+    /// The name its own encoding gives each code it has a glyph for. `None` when the program has no encoding.
+    own: Option<HashMap<u32, String>>,
 }
 
 impl Named {
     pub(super) fn type1(program: &[u8]) -> Option<Self> {
         let font = Type1Font::new(program).ok()?;
         let names = font.glyph_names().map(|(_, name)| name.to_owned()).collect();
-        let own = font.encoding().map(|own| encoded(|code| own.map(code)));
+        let own = font.encoding().map(|own| encoded(|code| Some((own.map(code)?, own.glyph_name(code)?.to_owned()))));
         Some(Self { names, own })
     }
 
     pub(super) fn cff(program: &[u8]) -> Option<Self> {
         let font = CffFontRef::new_cff(program, 0, None).ok().filter(|font| !font.is_cid())?;
         let name = |sid| font.string(sid).map(|name| String::from_utf8_lossy(name).into_owned());
-        let names = font.charset()?.iter().filter_map(|(_, sid)| name(sid)).collect();
-        let own = font.encoding().map(|own| encoded(|code| own.map(code)));
+        let charset = font.charset()?;
+        let names = charset.iter().filter_map(|(_, sid)| name(sid)).collect();
+        let named = |glyph: GlyphId| Some((glyph, charset.string_id(glyph).ok().and_then(name)?));
+        let own = font.encoding().map(|own| encoded(|code| named(own.map(code)?)));
         Some(Self { names, own })
+    }
+
+    /// The program of simple font `font`, when it is one that names its glyphs.
+    pub(super) fn of(doc: &Document, font: &Dict, reads: &mut Reads<'_>) -> Option<Self> {
+        let descriptor = doc.dict(font.get(b"FontDescriptor")?)?;
+        let mut program = |key: &[u8]| {
+            let object = doc.resolve(descriptor.get(key)?);
+            let Object::Stream(stream) = object.as_ref() else { return None };
+            reads.decode(stream, MAX_SFNT)
+        };
+        program(b"FontFile").and_then(|bytes| Self::type1(&bytes)).or_else(|| Self::cff(&program(b"FontFile3")?))
+    }
+
+    /// What the codes of the program's own encoding show, by the names of their glyphs. `None` where few names are known:
+    /// then the names only number the glyphs.
+    pub(super) fn texts(&self) -> Option<HashMap<u32, String>> {
+        let own = self.own.as_ref()?;
+        let texts: HashMap<u32, String> = own.iter().filter_map(|(code, name)| Some((*code, text_of(name)?))).collect();
+        (texts.len() * 2 > own.len()).then_some(texts)
     }
 
     /// The codes of simple font `font` this program has a glyph for. A code draws the glyph `/Differences` names, else
@@ -53,7 +74,7 @@ impl Named {
         let table = named.unwrap_or(&crate::encodings::STANDARD);
         let drawn = |code: u32| match (differences.get(&code), &self.own) {
             (Some(name), _) => self.names.contains(name),
-            (None, Some(own)) if named.is_none() => own.contains(&code),
+            (None, Some(own)) if named.is_none() => own.contains_key(&code),
             (None, _) => {
                 let character = table.get(code as usize).copied().filter(|c| *c != 0).and_then(char::from_u32);
                 character.is_some_and(|c| characters.contains(&plain(c)))
@@ -69,9 +90,17 @@ impl Named {
     }
 }
 
-/// The codes `glyph` has a glyph for.
-fn encoded(glyph: impl Fn(u8) -> Option<GlyphId>) -> HashSet<u32> {
-    (0..=255u8).filter(|code| glyph(*code).is_some_and(|g| g != GlyphId::NOTDEF)).map(u32::from).collect()
+/// The codes `glyph` has a glyph for, each with its name.
+fn encoded(glyph: impl Fn(u8) -> Option<(GlyphId, String)>) -> HashMap<u32, String> {
+    let known =
+        |code: u8| glyph(code).filter(|(glyph, name)| *glyph != GlyphId::NOTDEF && name != ".notdef").map(|(_, name)| (u32::from(code), name));
+    (0..=255u8).filter_map(known).collect()
+}
+
+/// What the glyph called `name` shows: by the names of Latin letters, else by the Adobe Glyph List.
+fn text_of(name: &str) -> Option<String> {
+    let listed = || Some(read_fonts::ps::agl::name_to_chars(name).collect::<String>()).filter(|text| !text.is_empty());
+    super::glyph_text(name).or_else(listed)
 }
 
 /// The glyph names `/Differences` gives codes.
@@ -191,7 +220,7 @@ mod tests {
             assert_eq!(m.encode("ab").as_deref(), Some(&b"ab"[..]), "{encoding:?}");
             assert_eq!(m.encode("c"), None, "{encoding:?}: it has a width and a code, but no glyph");
             assert_eq!(m.encode(" "), None, "{encoding:?}: a space it has no glyph for is a gap");
-            assert_eq!(m.text_of(99).as_deref(), Some("c"), "what is there still reads as it did");
+            assert_eq!(m.text_of(99).as_deref(), encoding.is_some().then_some("c"), "{encoding:?}: the encoding says what a code means");
         }
     }
 
@@ -202,6 +231,20 @@ mod tests {
         let m = metrics("FontFile", &type1(&["a", "b"], own), None);
         let has = |code: u32| m.glyph_codes.is_some_and(|bits| bits[code as usize / 64] >> (code % 64) & 1 == 1);
         assert_eq!([97, 98, 99].map(has), [true, true, false]);
+    }
+
+    /// TeX's symbol fonts come without a table of what their codes mean. Their glyphs have names all the same.
+    #[test]
+    fn a_program_names_what_its_codes_show() {
+        let own = "/Encoding 256 array\n0 1 255 {1 index exch /.notdef put} for\ndup 18 /reflexsubset put\ndup 50 /element put\ndup 51 /oddname put\nreadonly def";
+        let program = type1(&["reflexsubset", "element", "oddname"], own);
+        let m = metrics("FontFile", &program, None);
+        let read = |m: &Metrics, code: u32| m.text_of(code).map(|text| text.into_owned());
+        assert_eq!([18, 50, 51, 65].map(|code| read(&m, code)), [Some("\u{2286}".into()), Some("\u{2208}".into()), None, None]);
+        assert_eq!(m.encode("\u{2208}").as_deref(), Some(&[50][..]));
+        // An encoding the document gives says more.
+        assert_eq!(read(&metrics("FontFile", &program, Some(Object::name("WinAnsiEncoding"))), 50), Some("2".into()));
+        assert_eq!(read(&metrics("FontFile3", &cff(), None), 97), Some("a".into()));
     }
 
     #[test]
