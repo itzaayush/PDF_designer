@@ -497,6 +497,7 @@ impl Automation {
         if !plan.refusals.is_empty() {
             out["refusals"] = json!(plan.refusals);
         }
+        crate::content::report_font(&mut out, plan.font_match, plan.stand_in.as_deref(), &plan.missing);
         Ok(out)
     }
 

@@ -26,7 +26,8 @@ mod regions;
 #[path = "text_session.rs"]
 mod session;
 pub use fallback::strip_subset_tag;
-use regions::{alignment_frame, existing_gap, group_blocks, is_centred, rewrite_changed_words, rewrite_styled_block, row_sources, source_row_step};
+pub(crate) use regions::group_blocks;
+use regions::{alignment_frame, existing_gap, is_centred, rewrite_changed_words, rewrite_styled_block, row_sources, source_row_step};
 pub use session::TextSession;
 
 #[path = "text_containers.rs"]
@@ -39,8 +40,13 @@ mod editor;
 mod fallback;
 pub mod forms;
 mod interp;
+mod letters;
 mod lines;
 mod rewrite;
+#[cfg(test)]
+pub(crate) mod test_pages;
+#[cfg(test)]
+pub(crate) use test_pages::subset_page;
 
 #[cfg(test)]
 use blocks::wrap;
@@ -63,6 +69,7 @@ use fallback::{add_type3_font, is_type3_fallback};
 pub(crate) use fallback::{glyph_path, type3_font_dict, unique_font_name};
 #[cfg(test)]
 pub(crate) use interp::METRICS_BUILT;
+pub(crate) use letters::{FontLetters, RunFont};
 use interp::{Origin, Paint, union};
 #[cfg(test)]
 pub(crate) use lines::dropped_advances_within;

@@ -574,6 +574,17 @@ pub struct BlockStyle {
     /// How far across [`BlockStyle::cover`] may reach, whatever its padding: the edges of the words
     /// on either side that stay (user space).
     pub cover_between: Option<[f64; 2]>,
+    /// The person agreed to letters drawn in a font that only resembles the paragraph's
+    /// ([crate::FontMatch::Substitute]). Without it such an edit is refused, naming the letters and
+    /// the font to install; ask with what [crate::font_check] says, then set this.
+    pub allow_substitute: bool,
+}
+
+impl BlockStyle {
+    /// Whether it asks for no change of formatting, width or place.
+    pub fn is_plain(&self) -> bool {
+        BlockStyle { allow_substitute: false, ..self.clone() } == BlockStyle::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
