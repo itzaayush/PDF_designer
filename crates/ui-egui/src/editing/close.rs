@@ -84,23 +84,27 @@ impl PdfCraftApp {
         self.views.iter().position(|v| self.ocr_verify.holds_reading_of(v.id))
     }
 
+    /// Discards uncommitted typing in every view of document `id`, whose content was just replaced. The focus goes
+    /// without an exit script, which could change the new content.
+    pub(crate) fn drop_typing(&mut self, id: DocId) {
+        for view in self.views.iter_mut().filter(|view| view.id == id) {
+            view.session.forms.focus = None;
+            view.session.forms.focused = None;
+            view.session.forms.committed = None;
+            view.session.forms.unbaked.clear();
+            view.session.pending_edit = None;
+            view.session.fill_signature = None;
+            view.session.forms.scroll_commit = None;
+            view.session.forms.refused_off_screen = None;
+        }
+    }
+
     /// The reversion itself, once the user confirmed it through the close guard's Revert question.
     pub fn revert_active(&mut self, ctx: &egui::Context) {
         let Some((_, id)) = self.active_ids() else { return };
         match self.session.revert(id) {
             Ok(()) => {
-                // Revert discards uncommitted typing in every view of the reverted document.
-                // Clear focus without an exit script, which could change the just-reverted document.
-                for view in self.views.iter_mut().filter(|view| view.id == id) {
-                    view.session.forms.focus = None;
-                    view.session.forms.focused = None;
-                    view.session.forms.committed = None;
-                    view.session.forms.unbaked.clear();
-                    view.session.pending_edit = None;
-                    view.session.fill_signature = None;
-                    view.session.forms.scroll_commit = None;
-                    view.session.forms.refused_off_screen = None;
-                }
+                self.drop_typing(id);
                 if let Some(i) = self.active
                     && let Some(d) = self.session.get(id)
                 {
@@ -394,7 +398,7 @@ mod tests {
         let clipboard = craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::SystemClipboard::new());
         let (intake, _) = craft::platform::open::FileIntake::new(wake.clone());
         let watch = craft::platform::watch::FileWatch::new(wake.clone());
-        PdfCraftApp::with_host(Arc::new(host), crate::AppServices::new(wake, clipboard, None, None, intake, watch))
+        PdfCraftApp::with_host(Arc::new(host), crate::AppServices::new(wake, clipboard, None, intake, watch))
     }
 
     /// The window's close is held, and the quit question asked, while a document has unsaved

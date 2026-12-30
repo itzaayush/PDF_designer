@@ -2,7 +2,7 @@ use super::state::{DocumentCopyJob, LeftPanel, LinkOrigin, Mode, PasswordPrompt,
 #[cfg(not(target_arch = "wasm32"))]
 use super::state::{OpenOutcome, OpenRequest, PendingRemoteLink};
 #[cfg(not(target_arch = "wasm32"))]
-use super::{APP_INFO, PendingDestination, PendingOpen, UPDATE_APP, open_worker, recovery};
+use super::{APP_INFO, PendingDestination, PendingOpen, open_worker, recovery};
 use super::{
     CommentClip, DocId, DocView, PdfCraftApp, PrintDraft, PropsTab, RedactPrefs, RedactSearchDraft, Session, a11y_ui, actions_ui, canvas, chrome,
     combine_ui, comments, content_ui, dialogs, edit_text_ui, export_ui, fill_sign, i18n, measure_ui, object_ui, ocr_ui, ocr_verify, panes, persist,
@@ -49,18 +49,12 @@ pub(crate) use control::AgentInput;
 pub(crate) use files::same_file;
 pub(crate) use prefs::{MAX_AUTHOR_CHARS, date_text_for_pdf};
 
-/// Where the update check asks for the newest release, in place of GitHub (tests).
-#[cfg(not(target_arch = "wasm32"))]
-pub type UpdateSource = craft::update::updater::CheckSource;
-
 /// The services [`PdfCraftApp::with_host`] builds the app over: the real ones from
 /// [`AppServices::system`], or a test's (`Wake::none()`, an inline watch).
 pub struct AppServices {
     wake: Wake,
     clipboard: Clipboard,
     recovery_dir: Option<PathBuf>,
-    #[cfg(not(target_arch = "wasm32"))]
-    updater: craft::update::updater::Updater,
     intake: FileIntake,
     #[cfg(not(target_arch = "wasm32"))]
     watch: craft::platform::watch::FileWatch<DocId>,
@@ -68,42 +62,22 @@ pub struct AppServices {
 
 impl AppServices {
     /// `wake` asks for a frame; `recovery_dir` is where autosaves go (`None`: autosave off);
-    /// `update_source` answers the update check in place of GitHub (`None`: GitHub); `intake`
-    /// holds the files to open; `watch` reports changes to open documents' files.
+    /// `intake` holds the files to open; `watch` reports changes to open documents' files.
     pub fn new(
         wake: Wake,
         clipboard: Clipboard,
         recovery_dir: Option<PathBuf>,
-        #[cfg(not(target_arch = "wasm32"))] update_source: Option<UpdateSource>,
         intake: FileIntake,
         #[cfg(not(target_arch = "wasm32"))] watch: craft::platform::watch::FileWatch<DocId>,
     ) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        let updater = {
-            let updater = craft::update::updater::Updater::new(&UPDATE_APP, pdfcraft_engine::build_info::version().to_string());
-            match update_source {
-                Some(source) => updater.with_source(source),
-                None => updater,
-            }
-        };
         Self {
             wake,
             clipboard,
             recovery_dir,
-            #[cfg(not(target_arch = "wasm32"))]
-            updater,
             intake,
             #[cfg(not(target_arch = "wasm32"))]
             watch: reload::document_watch(watch),
         }
-    }
-
-    /// These services with `updater` in place of the one over the update source: an updater
-    /// whose update has already installed (craft-update's `Updater::ready_for_tests`).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn with_updater(mut self, updater: craft::update::updater::Updater) -> Self {
-        self.updater = updater;
-        self
     }
 
     /// The desktop's or the browser's own services, waking `ctx`, reading the files to open from
@@ -114,7 +88,7 @@ impl AppServices {
         {
             let clipboard = Clipboard::new(craft::platform::clipboard::SystemClipboard::new());
             let watch = craft::platform::watch::FileWatch::new(wake.clone());
-            Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), None, intake, watch)
+            Self::new(wake, clipboard, recovery::prepare_platform_recovery_dir(), intake, watch)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -189,7 +163,7 @@ impl PdfCraftApp {
     }
 
     /// The app unit tests start from: the default host (threads run its jobs, pickers answer Cancelled), no
-    /// wake-ups, no autosave folder, the GitHub update source, a fresh intake and an inline watch.
+    /// wake-ups, no autosave folder, a fresh intake and an inline watch.
     #[cfg(test)]
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_unit_tests() -> Self {
@@ -203,7 +177,6 @@ impl PdfCraftApp {
         let services = AppServices::new(
             Wake::none(),
             Clipboard::new(craft::platform::clipboard::SystemClipboard::new()),
-            None,
             None,
             FileIntake::new(Wake::none()).0,
             craft::platform::watch::FileWatch::new(Wake::none()).inline(),
@@ -227,15 +200,14 @@ impl PdfCraftApp {
             wake,
             clipboard,
             recovery_dir,
-            #[cfg(not(target_arch = "wasm32"))]
-            updater,
             intake,
             #[cfg(not(target_arch = "wasm32"))]
             watch,
         } = services;
+        let originals = recovery_dir.as_ref().map(|dir| persist::originals::Originals::in_folder(dir.with_file_name("Originals")));
         #[cfg(not(target_arch = "wasm32"))]
         let store = recovery_dir.and_then(|dir| match RecoveryStore::open(dir) {
-            Ok(store) => Some(Arc::new(store)),
+            Ok(store) => Some(Arc::new(recovery::Copies::new(store))),
             Err(e) => {
                 log::warn!("autosave is off: the recovery folder can't be used: {e}");
                 None
@@ -260,6 +232,7 @@ impl PdfCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             pending_destinations: Vec::new(),
             pinned_jobs: queue(&host, &wake, "pdfcraft-pinned-folders"),
+            recovery_writes: queue(&host, &wake, "pdfcraft-recovery"),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "pdfcraft-recent-check")),
             text_copies: queue(&host, &wake, "pdfcraft-copy-text"),
             text_copies_inline: cfg!(target_arch = "wasm32"),
@@ -287,11 +260,9 @@ impl PdfCraftApp {
             preferences: None,
             shortcuts: None,
             panes: Default::default(),
-            dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::End)),
-            dock_specs: Default::default(),
-            dock_shown: Default::default(),
+            dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::Start)),
             command_states: Default::default(),
-            rail_side: craft::behavior::DockSide::End,
+            rail_side: craft::behavior::DockSide::Start,
             rail_controls_top: false,
             session: Session::new(),
             status_captions_lang: None,
@@ -307,8 +278,8 @@ impl PdfCraftApp {
             active: None,
             last_frame_active: None,
             typing_refused: false,
-            mode: Mode::AllTools,
-            default_mode: Mode::AllTools,
+            mode: Mode::Read,
+            default_mode: Mode::Read,
             view_defaults: Default::default(),
             show_form_field_reminder: true,
             highlight_fields: true,
@@ -318,13 +289,11 @@ impl PdfCraftApp {
             mode_override: None,
             left: LeftPanel::AllTools,
             last_right: RightPanel::Comments,
-            notice_inset: 0.0,
-            toolbar_tools_open: true,
-            toolbar_tools_at_start: true,
-            toolbar_margin: None,
-            toolbar_restored: true,
-            place_toolbar: false,
-            default_tools_width: crate::panels::side_panels::TOOLS_WIDTH,
+            inspector_width: None,
+            tools_revealed: false,
+            mode_before_read: Mode::Comment,
+            full_menu_bar: false,
+            changes: Default::default(),
             right_before_read: None,
             comments_panel_closed: false,
             right_panel_closed: false,
@@ -347,6 +316,7 @@ impl PdfCraftApp {
             show_rulers: false,
             scroll_speed: scroll_speed::ScrollSpeed::default(),
             invert_middle_drag: false,
+            accent: String::new(),
             animation_effects: craft::theme::MotionChoice::System,
             full_screen_escape_exits: true,
             full_screen_fill: true,
@@ -367,9 +337,6 @@ impl PdfCraftApp {
             fill_text_border_color: None,
             fill_text_border_shape: pdfcraft_engine::BorderShape::Rectangle,
             fill_text_default: fill_sign::TextBorder::NONE,
-            #[cfg(not(target_arch = "wasm32"))]
-            updater,
-            startup_check: false,
             printer_source: None,
             options_source: None,
             default_paper_source: None,
@@ -392,8 +359,6 @@ impl PdfCraftApp {
             last_session: Default::default(),
             session_keeper: Default::default(),
             reload_changed_files: true,
-            update_check_at_start: true,
-            last_update_prompt_day: None,
             at_exit: None,
             #[cfg(target_os = "windows")]
             save_window_placement: None,
@@ -524,6 +489,9 @@ impl PdfCraftApp {
             recovered,
             autosave,
             recovered_paths: Default::default(),
+            originals,
+            original_known: Default::default(),
+            taken_out: Default::default(),
             attachment_zones: Default::default(),
             attachment_tabs: Default::default(),
             native_menu: None,
@@ -613,32 +581,13 @@ impl PdfCraftApp {
 
     /// Opens or closes the Tools panel in the dock, the one record of it (L-136).
     pub fn set_left_open(&mut self, open: bool) {
+        self.tools_revealed = false;
         side_panels::set_panel_visible(self, side_panels::PanelId::Tools, open);
     }
 
     /// The app's root values for this frame: appearance mode, motion, interface scale and the
     /// interface language's direction. The one place the app's `RootEnv` is built.
     pub(crate) fn root_env(&self, ctx: &egui::Context) -> RootEnv {
-        static SIZES: std::sync::OnceLock<Arc<craft::theme::AppSizes>> = std::sync::OnceLock::new();
-        let sizes = SIZES.get_or_init(|| {
-            let mut sizes = craft::theme::AppSizes::default();
-            // PdfCraft's shapes and sizes from before the framework port (v0.22.0's `theme.rs`), over the
-            // framework's Comfortable set: buttons with 6-point corners rather than pills, windows with 10-point
-            // corners, 13-point button labels, 11-point small text and 8 points between neighbouring controls.
-            // They go in the Comfortable section only, so Compact keeps the framework's own tighter set.
-            for (path, value) in [
-                ("typography.display.size", 24.0),
-                ("typography.display.line_height", 29.0),
-                ("radius.button", 6.0),
-                ("radius.window", 10.0),
-                ("typography.label.size", 13.0),
-                ("typography.caption.size", 11.0),
-                ("space.gap.item", 8.0),
-            ] {
-                sizes.comfortable.insert(path.into(), craft::theme::SizeValue::Number(value));
-            }
-            Arc::new(sizes)
-        });
         // Open Preferences previews its language pick, reading direction included.
         let lang = self.drawn_language();
         let direction = if lang.rtl() { craft_i18n::Direction::Rtl } else { craft_i18n::Direction::Ltr };
@@ -651,24 +600,17 @@ impl PdfCraftApp {
             .scale(Scale::new(crate::ui_scale::zoom(self.ui_scale, system, native)))
             // Wheel notches scale through the canvas's wheel line; touchpad points through this gain (#1904).
             .wheel_speed(WheelSpeed::new(1.0, self.scroll_speed.touchpad_gain()));
-        if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
-            root.set_theme(theme);
+        if let Some(theme) = crate::look::theme(&self.accent) {
+            root.set_library_theme(theme);
         }
-        root.sizes = Arc::clone(sizes);
+        root.sizes = crate::look::sizes();
+        root.canvas_pattern = false;
         // Windows caption buttons and the free title band keep the normal arrow while remaining draggable.
         #[cfg(windows)]
         root.values.set(craft::ui::contract::MoveBandCursor::Arrow);
         // Every parameter dialog lays out as a document dialog: inline captions, shaded groups, buttons across the foot.
         root.values.set(craft::ui::patterns::form_dialogs::DialogLayout(craft::ui::patterns::form_dialogs::ParamLayout::Document));
-        // PdfCraft's looks, opt-in over the framework's defaults: the filled dropdown triangle, shrinking document
-        // tabs with the modified dot, quiet (ghost) Cancel and Don't Save, the theme's page insets and the note
-        // pop-up's flat Reply button.
-        root.values
-            .set(craft::ui::controls::disclosure::DropdownArrow::Triangle)
-            .set(craft::ui::tabs::DocumentTabLook::Shrinking)
-            .set(craft::ui::sections::DialogButtonLook::Quiet)
-            .set(craft::pages::ui::PageInsets::Theme)
-            .set(craft::review::ui::thread::NoteReplyLook::Flat);
+        crate::look::parts(&mut root.values);
         root.motion = self.animation_effects;
         // Today is the session's day, the one its date formats and Fill & Sign's Date tool use: the calendars ring it
         // and pick it.
@@ -677,11 +619,6 @@ impl PdfCraftApp {
             Some(today) => root.today(today),
             None => root,
         }
-    }
-
-    /// Read mode and full screen hide the hotbar (the quick tools), and its tools window with it.
-    pub(crate) fn hotbar_hidden(&self) -> bool {
-        self.mode == crate::Mode::Read || self.screen_mode.body_only()
     }
 
     /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or
@@ -819,26 +756,20 @@ impl eframe::App for PdfCraftApp {
         self.save_settings();
     }
 
-    /// Starts an update that waits for the exit. On macOS the process ends before the app is dropped.
+    /// On macOS the process ends before the app is dropped.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if !crate::settings::is_nightly() {
-            self.updater.start_pending_update();
-        }
         if let Some(at_exit) = self.at_exit.take() {
             at_exit();
         }
     }
 
-    /// Each frame's work before drawing: the update check, opens, control-channel requests, the
+    /// Each frame's work before drawing: opens, control-channel requests, the
     /// background jobs' results, and last the close path (the "save changes?" questions).
     ///
     /// Last-resort guard (app-agents.md rule 13, #3914): a panic in a frame is reported and the app, with
     /// every open tab, keeps running; see `frame_guard`.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.begin_logic();
-        #[cfg(not(target_arch = "wasm32"))]
-        self.update_logic(ctx);
         let scope = self.agent_scope();
         crate::agent_scope::confine(scope.as_ref(), || self.guarded_frame(ctx, |app| app.logic_unguarded(ctx)));
         self.run_close_path(ctx);

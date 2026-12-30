@@ -10,7 +10,7 @@ use craft::behavior::{EditEvent, Flow, IconId, SelectionChange, keyed};
 use craft::host::target::WindowState;
 use craft::keymap::mnemonic::literal;
 use craft::platform::open::CAN_REVEAL;
-use craft::ui::buttons::Button;
+use craft::ui::buttons::IconButton;
 use craft::ui::contract::overlay::Dismiss;
 use craft::ui::contract::{
     Bind, CollectionEvent, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderRule, RowPreview, Show as _, ShowCollection as _,
@@ -25,6 +25,7 @@ use craft::ui::tabs::{Tab, TabStrip, TabStripOutput};
 use craft::window::policy::Frame;
 
 use crate::PdfCraftApp;
+use crate::kit::{Brush, Painted, ink};
 use crate::panes::Place;
 use crate::tab_context::Action;
 use crate::tab_group::TabGroupId;
@@ -100,13 +101,42 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
+    let painted = Painted::from_here(ui);
     let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
     let Ok(output) = shown else { return };
+    as_pills(ui, painted, &output.tab_rects, selected.as_ref());
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
     handle_strip_output(app, ui, place, &entries, output);
     show_group_editor(app, ui, place, &seen_groups, &group_rects);
     show_tab_context_menu(app, ui, place, &response);
+}
+
+/// Makes the tabs quiet pills: the one in front on a panel's surface with a hairline, the others bare until the pointer
+/// is over them, no line between them, and a coral dot on what is not saved.
+fn as_pills(ui: &egui::Ui, painted: Painted, tabs: &[(StripTab, egui::Rect)], front: Option<&StripTab>) {
+    let brush = Brush::new(ui);
+    let t = brush.tokens();
+    let radius = egui::CornerRadius::from(t.shape.radius.button);
+    let (hairline, dot) = (egui::Stroke::new(1.0, ink(t.color.line.border)), ink(t.color.overlay.caret));
+    painted.each(ui.ctx(), |shape| match shape {
+        egui::Shape::Rect(rect) => {
+            if let Some((tab, _)) = tabs.iter().find(|(_, tab)| (tab.min - rect.rect.min).length() < 1.5 && (tab.max - rect.rect.max).length() < 1.5) {
+                rect.rect = rect.rect.shrink2(egui::vec2(0.0, 1.0));
+                rect.corner_radius = radius;
+                rect.stroke = if front == Some(tab) { hairline } else { egui::Stroke::NONE };
+                rect.stroke_kind = egui::StrokeKind::Inside;
+            } else if rect.rect.width() < 2.0 && rect.rect.height() > 12.0 {
+                *shape = egui::Shape::Noop;
+            }
+        }
+        egui::Shape::LineSegment { points: [a, b], .. } if (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() > 12.0 => *shape = egui::Shape::Noop,
+        egui::Shape::Circle(circle) if circle.radius < 5.0 => {
+            circle.fill = dot;
+            circle.stroke = egui::Stroke::NONE;
+        }
+        _ => {}
+    });
 }
 
 fn build_strip_entries(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place) -> (Vec<StripEntry>, HashSet<TabGroupId>, bool) {
@@ -232,13 +262,7 @@ fn show_strip_row<'a>(
         let shown_open = ui.scope_builder(builder, |ui| {
             // The row clips to the tab line. Taller labels need the title bar's vertical clip.
             ui.set_clip_rect(egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), bar_clip.y_range()));
-            Button::command("file.open")
-                .label(open_button_label())
-                .variant(craft::theme::Variant::GHOST)
-                .icon(IconId::new("plus"))
-                .show(ui)
-                .response
-                .rect
+            IconButton::command(IconId::new("plus"), "file.open").label(open_button_label()).show(ui).rect
         });
         let drawn = shown_open.response.rect.width();
         let open = shown_open.inner;

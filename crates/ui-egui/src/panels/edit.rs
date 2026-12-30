@@ -25,6 +25,13 @@ const EDIT_CONTENT_SHOWN: usize = 5;
 /// Other options: the tools Acrobat's Edit panel links to.
 const EDIT_OTHER_TOOLS: [&str; 3] = ["combine", "redact", "form"];
 
+/// What the inspector shows in Edit mode.
+pub(crate) fn inspector(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    if let Some(group) = catalog::group("edit") {
+        edit_panel(app, ui, group);
+    }
+}
+
 /// Edit a PDF, laid out as Acrobat's Edit panel under the dock's header (its title, Back and Close): Format text
 /// while text is being edited or added; Modify page as a row of icon buttons and Organize pages;
 /// Add content with the rarer items under More; and Other options, the neighbouring tools.

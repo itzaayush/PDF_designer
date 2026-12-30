@@ -39,8 +39,6 @@ craft-font-catalog = { version = "0.1.0", git = "https://github.com/storytold/cr
 # The craft-fonts manifest parser and `EmbeddedFace`, the face table the interface font stack takes; already in the
 # tree through craft-ui.
 craft-fonts-build = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
-# craft-update: app-specific pretend versions apply to startup and manual checks.
-craft-update = { git = "https://github.com/storytold/craft-libs", version = "=0.1.0", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", features = ["ui"] }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df", features = ["cos", "crypt", "filters", "fonts"] }
 # The writers the Word and RTF exports map onto (storytold/craft-libs#793), at storytold/craft-libs#1467:
 # its font and colour lookups take constant time, as PdfCraft's own writer did. craft-rtf, craft-wordmodel and
@@ -130,7 +128,6 @@ proptest = "1"
 
 # ui
 egui = "0.37"
-egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 eframe = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 rfd = "0.17"
@@ -175,9 +172,8 @@ opt-level = 1
 opt-level = 1
 
 [profile.release]
-lto = "thin"
-# Give LLVM room to compile in parallel without dropping ThinLTO.
-codegen-units = 4
+lto = false
+codegen-units = 16
 
 # Release speed for trying and measuring, without the slow whole-program step
 # (`cargo build --profile perf`).
@@ -204,7 +200,6 @@ egui = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c
 egui-winit = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 egui_glow = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
-egui_extras = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }

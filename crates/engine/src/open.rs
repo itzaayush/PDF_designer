@@ -340,6 +340,7 @@ impl Session {
                         font_check: crate::history::FontCheckCache::default(),
                         as_opened,
                         loaded_fonts: Vec::new(),
+                        set_aside: Vec::new(),
                     }),
                     None,
                 )

@@ -15,7 +15,6 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Entry, Props as _, SelectMode, Show as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::primitives::{IconSpec, SubmitKey};
-use craft::ui::runtime::env::Env;
 use pdfcraft_engine::{Edit, NoteIcon, ReviewState, Shape};
 use pdfcraft_render::{Annotation, AttachmentSource, DocInfo, ReviewStates};
 
@@ -436,13 +435,6 @@ pub(crate) fn header(
     enabled: impl Fn(&str) -> bool,
 ) -> Option<&'static str> {
     let (list, _) = threads(doc, prefs);
-    let env = Env::of(ui);
-    // The dock supplies the small Close button immediately after these three actions.
-    let action_width = 4.0 * env.tokens.size.control.sm + 3.0 * env.tokens.space.gap.item;
-    let room = ui.available_width();
-    if room.is_finite() && !ui.is_sizing_pass() && room > action_width {
-        ui.add_space(room - action_width);
-    }
     let state = &mut view.session.comments.panel;
     let search = IconButton::new(IconSpec::svg(IconId::new("search")))
         .label(tl!("Search comments").to_string())

@@ -9,17 +9,6 @@
 // The settings object in `persist` is one `json!` literal past the default limit of 128.
 #![recursion_limit = "256"]
 
-/// PdfCraft as craft-update knows it, with its 128 px icon and accent colour: the update
-/// prompt shows both, and an AppImage's menu entry gets the icon.
-#[cfg(not(target_arch = "wasm32"))]
-pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/pdfount-128.png")),
-    accent: Some([0x0b, 0x7d, 0x70]),
-    developer: "Ayush Sharma",
-    bundle_id_override: Some("io.github.itzaayush.pdfount"),
-    ..craft::update::app::App::new("pdfount", "PDFount", "Edit PDFs in their own fonts", "itzaayush/PDF_designer")
-};
-
 /// PdfCraft as the framework's services know it (the host, About, recovery).
 pub const APP_INFO: craft::host::AppInfo = craft::host::AppInfo { id: "pdfount", name: "PDFount", version: env!("CARGO_PKG_VERSION") };
 
@@ -57,7 +46,9 @@ mod shown_boxes;
 pub use edit_text_ui::{CropMode, ImageSelection};
 mod editing;
 mod home;
+mod changes;
 mod hotbar;
+mod modes;
 mod panels;
 pub mod panes;
 pub mod tab_group;
@@ -74,8 +65,6 @@ pub mod viewer_prefs;
 use pdfcraft_engine::{DocId, Session};
 
 pub use app::AppServices;
-#[cfg(not(target_arch = "wasm32"))]
-pub use app::UpdateSource;
 pub use canvas::DocView;
 
 /// Smallest window the shell is laid out for, in egui points (logical pixels, so the OS scale
@@ -100,11 +89,12 @@ mod app;
 pub(crate) mod brand;
 pub(crate) mod colour_picker;
 pub mod confined_files;
-pub(crate) mod credits_data;
 pub mod fonts;
 mod frame_guard;
 mod hooks;
 pub(crate) mod icons;
+pub(crate) mod kit;
+pub(crate) mod look;
 pub(crate) mod notices;
 mod persist;
 mod platform;
@@ -265,10 +255,6 @@ pub struct PdfCraftApp {
     pub dock: std::sync::Arc<craft::behavior::dock::Workspace<side_panels::PanelId>>,
     /// The app-scope command states the runtime reads, written each frame only when a command's state changed.
     pub(crate) command_states: craft::ui::contract::Tracked<craft::ui::runtime::commands::CommandStates>,
-    /// What the dock reads of the panels' specs, refreshed before each dock pass.
-    pub(crate) dock_specs: craft::ui::contract::Tracked<side_panels::DockSpecs>,
-    /// The dock panels shown this pass (the rest hidden), moved only when the set changes.
-    pub(crate) dock_shown: craft::ui::contract::Tracked<std::collections::BTreeSet<craft::ui::docking::PanelKey>>,
     /// The side the rail of panel buttons sits on.
     pub rail_side: craft::behavior::DockSide,
     /// Whether the rail's view controls sit in a bar above the document instead of in the rail (#5240).
@@ -320,27 +306,16 @@ pub struct PdfCraftApp {
     pub left: LeftPanel,
     /// The side panel F4 reopens: the one open last.
     pub(crate) last_right: RightPanel,
-    /// The height of the notice bars over the document, as the last pass drew them: the dock keeps the floating
-    /// toolbar below them.
-    pub(crate) notice_inset: f32,
-    /// Whether the Tools pane was in the dock when the floating toolbar was last placed: the toolbar follows the page area's
-    /// left edge as the pane closes and opens.
-    pub(crate) toolbar_tools_open: bool,
-    /// Whether the Tools pane was at the start edge the last time it was open: closing it moves the page area's left edge,
-    /// and so the toolbar, only then.
-    pub(crate) toolbar_tools_at_start: bool,
-    /// The page area's left edge and the floating toolbar's left edge as the last pass that showed the toolbar placed
-    /// them: the toolbar follows that edge as the rail and its panel move it. `None` until the toolbar has shown floating.
-    pub(crate) toolbar_margin: Option<(f32, f32)>,
-    /// The layout is the one the app started with or the settings restored, and no pass has measured the page edge a
-    /// document's panels set since: that pass puts a floating toolbar the layout left over those panels beside the edge
-    /// (`settle_a_restored_toolbar`).
-    pub(crate) toolbar_restored: bool,
-    /// The dock was reset and the floating toolbar still waits for its place beside the page area, which the dock knows
-    /// only once it has placed its columns with the toolbar shown.
-    pub(crate) place_toolbar: bool,
-    /// The last automatic Tools width, for preserving a user-resized dock.
-    pub(crate) default_tools_width: f32,
+    /// The width the user gave the inspector.
+    pub(crate) inspector_width: Option<f32>,
+    /// The tools panel was opened by a tool, not by the user: it goes when another mode is chosen.
+    pub(crate) tools_revealed: bool,
+    /// The mode Read mode was entered from, which its command goes back to.
+    pub(crate) mode_before_read: Mode,
+    /// Whether the title bar shows every menu in a row instead of one Menu that holds them.
+    pub full_menu_bar: bool,
+    /// What was changed in the open documents, for the list under Changes.
+    pub(crate) changes: changes::Changes,
     /// The right panel that was open when the user switched to Read mode, which starts with the
     /// panes closed; leaving Read mode brings it back unless the user opened or closed a pane in
     /// Read mode meanwhile.
@@ -392,6 +367,8 @@ pub struct PdfCraftApp {
     /// Preferences ▸ Invert middle-button drag: the middle button's pan or auto-scroll moves the
     /// view the other way. Off by default.
     pub invert_middle_drag: bool,
+    /// Preferences ▸ Accent colour: the name of one of `look::accents`.
+    pub(crate) accent: String,
     /// Preferences ▸ Animation effects: on, off, or as the system's animation setting says.
     pub animation_effects: craft::theme::MotionChoice,
     /// Preferences ▸ Esc leaves full screen (on by default). Off, only ⌘L / Ctrl+L leaves it, as
@@ -441,11 +418,6 @@ pub struct PdfCraftApp {
     /// The border new Fill & Sign text starts each launch with, kept across launches: what Make
     /// Current Properties Default last took from typed text (none at first).
     pub fill_text_default: fill_sign::TextBorder,
-    /// The update check, its prompt and the self-update.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) updater: craft::update::updater::Updater,
-    /// The desktop app asks for a newer release once it has started (Preferences permitting).
-    pub(crate) startup_check: bool,
     /// Lists the Print dialog's printers in the background (the desktop app sets it; see
     /// [`PrinterSource`]).
     pub printer_source: Option<PrinterSource>,
@@ -494,11 +466,6 @@ pub struct PdfCraftApp {
     session_keeper: craft::platform::session::SessionKeeper,
     /// Preferences: reload a document when its file changes on disk (#431).
     pub reload_changed_files: bool,
-    /// Preferences: ask for a newer release when the desktop app starts (#5737). Off, the app
-    /// asks only from Help ▸ Check for updates.
-    pub update_check_at_start: bool,
-    /// Local calendar day on which an available update was last shown.
-    pub(crate) last_update_prompt_day: Option<(i64, u32, u32)>,
     /// Optional host cleanup invoked once in `eframe::App::on_exit` (e.g. Nightly session record).
     pub at_exit: Option<Box<dyn FnOnce()>>,
     /// Preserve the normal Win32 placement if eframe saved a minimized window.
@@ -769,7 +736,15 @@ pub struct PdfCraftApp {
     pub form_preview: bool,
     /// Where autosaves go (`None`: autosave off, e.g. on the web and in tests).
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) recovery: Option<std::sync::Arc<craft::platform::autosave::RecoveryStore>>,
+    pub(crate) recovery: Option<std::sync::Arc<recovery::Copies>>,
+    /// The recovery copies being written: by document, the revision and how it went.
+    pub(crate) recovery_writes: craft::host::queue::JobQueue<u64, (u64, Result<(), String>)>,
+    /// The first versions of the files saved over (`None` where recovery is off).
+    pub(crate) originals: Option<persist::originals::Originals>,
+    /// Whether the document whose file is at this address has an earlier version, once it was looked up.
+    pub(crate) original_known: std::cell::Cell<Option<((DocId, usize), bool)>>,
+    /// Documents something was taken out of for good, by redacting or sanitizing: no earlier version is kept of them.
+    pub(crate) taken_out: std::collections::HashSet<DocId>,
     /// Copies an earlier run left, offered for recovery (none on the web, which keeps no recovery folder).
     pub(crate) recovered: Vec<craft::platform::autosave::RecoveryEntry>,
     /// When each document is due for its next autosave.

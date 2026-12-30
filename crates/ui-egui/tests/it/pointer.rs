@@ -170,7 +170,7 @@ fn services() -> AppServices {
     let recovery = std::env::temp_dir().join(format!("pdfcraft-pointer-{}", std::process::id()));
     let (intake, _sender) = craft::platform::open::FileIntake::new(Wake::none());
     let watch = craft::platform::watch::FileWatch::new(Wake::none()).inline();
-    AppServices::new(Wake::none(), clipboard, Some(recovery), None, intake, watch)
+    AppServices::new(Wake::none(), clipboard, Some(recovery), intake, watch)
 }
 
 /// The app with `pdf` open at `zoom` percent and its first frames run. The left panel stays
@@ -180,7 +180,7 @@ fn open(pdf: Vec<u8>, zoom: &'static str, left_open: bool) -> Harness<'static, P
         crate::support::install_runtime(&cc.egui_ctx);
         {
             let host = Host::builder(AppInfo { id: "pdfcraft", name: "PDFount", version: "test" }).build();
-            let mut app = PdfCraftApp::with_host(Arc::new(host), services());
+            let mut app = crate::support::app_over(Arc::new(host), services());
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "test.pdf", None, pdf).unwrap();
             if !left_open {

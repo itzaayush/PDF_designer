@@ -13,6 +13,7 @@ use craft::ui::runtime::commands::Fired;
 use pdfcraft_engine::Edit;
 use pdfcraft_engine::commands::{self, CommandSpec, Shortcut};
 
+use crate::tools::arrange::Arrange;
 use crate::{Mode, PdfCraftApp, PropsTab, RightPanel, SaveTarget};
 
 /// Chords of the catalog's view commands, for the View menu, tooltips and Help ▸ Keyboard
@@ -288,7 +289,6 @@ impl PdfCraftApp {
                     v.organize = false;
                 }
                 self.left = crate::LeftPanel::AllTools;
-                self.enter_mode(ctx, Mode::AllTools);
             }
             "bookmark.paste" => self.bookmark_action(ctx, crate::panels::BmAction::Paste { parent: Vec::new(), index: usize::MAX }),
             "bookmark.expand_all" | "bookmark.collapse_all" | "bookmark.expand_level" => {
@@ -327,7 +327,7 @@ impl PdfCraftApp {
                     self.select_tool(ctx, g.id);
                 }
             }
-            // The palette's tool rows (`chrome::mode_bar`) name the group in a parameter.
+            // The palette's tool rows (`chrome::palette`) name the group in a parameter.
             "tool.group" => {
                 let group = fired.command.params.get("group").and_then(serde_json::Value::as_str).and_then(pdfcraft_engine::catalog::group);
                 if let Some(g) = group {
@@ -373,6 +373,11 @@ impl PdfCraftApp {
             && match spec.id {
                 "comment.copy" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.session.comments.primary().is_some()),
                 "comment.paste" => self.comment_clipboard.is_some(),
+                "file.restore_original" => self.can_restore_original(),
+                id if Arrange::of_command(id).is_some() => {
+                    let selected = self.active.and_then(|i| self.views.get(i)).map_or(0, |v| v.session.objects.count());
+                    Arrange::of_command(id).is_some_and(|how| selected >= how.least())
+                }
                 "view.previous_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.back.is_empty()),
                 "view.next_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.forward.is_empty()),
                 _ => true,
@@ -396,12 +401,27 @@ impl PdfCraftApp {
             }
         };
         crate::dialogs::discard_inactive_password_drafts(self);
+        if done {
+            self.follow_tool(id);
+        }
         done
+    }
+
+    /// Edit mode with the text tool in hand, and its panel where one is open.
+    fn enter_edit(&mut self, ctx: &egui::Context) {
+        if self.mode != Mode::Edit {
+            self.switch_mode(ctx, Mode::Edit, true);
+        }
+        self.quick_tool = crate::QuickTool::EditText;
+        self.left = crate::LeftPanel::Tool("edit");
     }
 
     /// Why the command can't run right now, for the user.
     pub(crate) fn disabled_reason(&self, spec: &CommandSpec) -> String {
         match spec.needs {
+            _ if spec.id == "file.restore_original" => tl!("There is no earlier version of this document to go back to").to_string(),
+            _ if Arrange::of_command(spec.id).is_some_and(|how| how.least() > 2) => tl!("Select three or more items on the page first").to_string(),
+            _ if Arrange::of_command(spec.id).is_some() => tl!("Select two or more items on the page first").to_string(),
             commands::Needs::Undo => tl!("Nothing to undo").to_string(),
             commands::Needs::Redo => tl!("Nothing to redo").to_string(),
             commands::Needs::FillForms | commands::Needs::ImportFields if self.active.is_some() => {
@@ -542,6 +562,15 @@ impl PdfCraftApp {
             "file.close_all" => self.close_all(ctx),
             // PLAN: assumed the dialog openers are `PdfCraftApp` methods named as the sheet gives them (dialogs A-3..A-10), taking no argument unless the sheet names one.
             "file.revert" => self.ask_revert(),
+            "file.restore_original" => self.restore_original(ctx),
+            arrange if Arrange::of_command(arrange).is_some() => {
+                if let (Some(how), Some(view)) = (Arrange::of_command(arrange), active.and_then(|i| self.views.get_mut(i)))
+                    && let Some(doc) = self.session.get(view.id)
+                    && let Some(edit) = crate::object_ui::arrange(view, doc, how)
+                {
+                    self.apply_edit(ctx, edit);
+                }
+            }
             "file.properties" => self.open_properties(ctx, PropsTab::Description),
             "file.word_count" => self.open_word_count(),
             "protect.properties" => self.open_properties(ctx, PropsTab::Security),
@@ -582,7 +611,7 @@ impl PdfCraftApp {
             "create.clipboard" => self.create_from_clipboard(),
             "optimize.reduce" => self.reduce_file_size(ctx),
             "help.shortcuts" => self.open_shortcuts(ctx),
-            "help.about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
+            "help.about" => self.open_about(),
             _ => return None,
         }
         Some(true)
@@ -601,9 +630,7 @@ impl PdfCraftApp {
             // does): the command turns the mode on, and the find bar shows its Replace row there.
             "edit.replace" => {
                 if let Some(i) = active {
-                    self.quick_tool = crate::QuickTool::EditText;
-                    self.left = crate::LeftPanel::Tool("edit");
-                    self.reveal_tools();
+                    self.enter_edit(ctx);
                     self.views[i].open_replace();
                 }
             }
@@ -699,7 +726,7 @@ impl PdfCraftApp {
                 self.set_full_screen(on);
             }
             "view.full_screen_with_menu_bar" => self.toggle_full_screen_with_menu_bar(),
-            "view.read_mode" => self.switch_mode(ctx, if self.mode == Mode::Read { Mode::AllTools } else { Mode::Read }, false),
+            "view.read_mode" => self.switch_mode(ctx, if self.mode == Mode::Read { self.mode_before_read } else { Mode::Read }, false),
             "view.rulers" => self.show_rulers = !self.show_rulers,
             "view.split" => self.toggle_split(ctx),
             crate::viewer_prefs::TOGGLE => self.toggle_interface(),
@@ -828,10 +855,6 @@ impl PdfCraftApp {
                 let Some(tool) = crate::comments::CommentTool::from_command(tool) else { return Some(false) };
                 self.comment_prefs.group_tool[tool.group()] = tool;
                 self.quick_tool = crate::QuickTool::Comment(tool);
-                // A right click on the toolbar's button opens the flyout: the selected text waits for the tool chosen there.
-                if self.hotbar.context_pick.take().as_deref() == Some(id) {
-                    return Some(true);
-                }
                 // Acrobat opens the Comments panel with the commenting tools, unless the user closed it.
                 if self.right().is_none() && !self.comments_panel_closed {
                     self.choose_right_panel(Some(RightPanel::Comments));
@@ -907,10 +930,7 @@ impl PdfCraftApp {
             "ocr.recognize_batch" => self.ocr_files_dialog(),
             "ocr.correct" => self.ocr_verify.open = true,
             "edit.edit_text" => {
-                self.quick_tool = crate::QuickTool::EditText;
-                self.left = crate::LeftPanel::Tool("edit");
-                self.reveal_tools();
-                self.notify_tr("Click text or an image to edit it");
+                self.enter_edit(ctx);
             }
             "edit.advanced_search" => {
                 if let Some(i) = self.active {
@@ -922,9 +942,8 @@ impl PdfCraftApp {
             }
             "export.all_images" => crate::export_ui::open(self, ctx, crate::export_ui::ExportKind::AllImages),
             "edit.text" => {
+                self.enter_edit(ctx);
                 self.quick_tool = crate::QuickTool::AddText;
-                self.left = crate::LeftPanel::Tool("edit");
-                self.reveal_tools();
             }
             "edit.image" => self.add_image_dialog(),
             "edit.link" => {
@@ -1081,10 +1100,6 @@ impl PdfCraftApp {
                 self.fill_tool = tool;
                 self.quick_tool = crate::QuickTool::Fill(tool);
                 let initials = tool == crate::fill_sign::FillTool::Initials;
-                // A right click on the toolbar's button opens the flyout, which the pad would cover.
-                if self.hotbar.context_pick.take().as_deref() == Some(fill) {
-                    return Some(true);
-                }
                 if (tool == crate::fill_sign::FillTool::Signature && self.signature.is_none()) || (initials && self.initials.is_none()) {
                     crate::dialogs::signature::open(self, initials, false);
                 }

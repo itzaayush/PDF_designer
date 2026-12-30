@@ -109,21 +109,15 @@ fn rig_with_file_service(docs: &[usize], files: Arc<ScriptedFiles>, file_service
     let host = Arc::new(Host::builder(AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).jobs(jobs.clone()).files(file_service).build());
 
     let (intake, sender) = FileIntake::new(Wake::none());
-    let services = AppServices::new(
-        Wake::none(),
-        Clipboard::new(EventClipboard::new(|| 0, |_| Ok(0))),
-        None,
-        None,
-        intake,
-        FileWatch::new(Wake::none()).inline(),
-    );
+    let services =
+        AppServices::new(Wake::none(), Clipboard::new(EventClipboard::new(|| 0, |_| Ok(0))), None, intake, FileWatch::new(Wake::none()).inline());
 
     let docs = docs.to_vec();
     let run = jobs.clone();
     let h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         {
-            let mut app = PdfCraftApp::with_host(host, services);
+            let mut app = crate::support::app_over(host, services);
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             for (i, n) in docs.iter().enumerate() {
                 app.open_bytes(&egui::Context::default(), &format!("doc{i}.pdf"), None, fixture(*n)).unwrap();

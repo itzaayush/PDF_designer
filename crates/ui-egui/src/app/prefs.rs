@@ -147,8 +147,6 @@ impl PdfCraftApp {
             last_views: json_text(&self.last_views_to_save()),
             system_title_bar: Some(self.title_bar_choice == TitleBarPref::System),
             reload_changed_files: Some(self.reload_changed_files),
-            update_check_at_start: Some(self.update_check_at_start),
-            last_update_prompt_day: self.last_update_prompt_day,
             show_secured_notice: Some(self.show_secured_notice),
             show_signature_badges: Some(self.show_signature_badges),
             text_links: Some(self.text_links),
@@ -157,6 +155,8 @@ impl PdfCraftApp {
             pinned_folders_collapsed: json_text(&self.pinned.collapsed),
             pinned_tools: Some(self.pinned_tools.clone()),
             theme: Some(self.theme_preference),
+            accent: Some(self.accent.clone()),
+            full_menu_bar: Some(self.full_menu_bar),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             animation_effects: Some(self.animation_effects),
@@ -262,8 +262,12 @@ impl PdfCraftApp {
             javascript: Some(self.session.javascript()),
         };
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
-        let dock =
-            settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side), rail_controls_top: Some(self.rail_controls_top) };
+        let dock = settings::Dock {
+            dock: json_text(&*self.dock),
+            rail_side: name_of(&self.rail_side),
+            rail_controls_top: Some(self.rail_controls_top),
+            inspector_width: self.inspector_width.map(f64::from),
+        };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
@@ -310,13 +314,11 @@ impl PdfCraftApp {
             let dock = std::sync::Arc::make_mut(&mut self.dock);
             dock.replace(workspace);
             crate::side_panels::fit_restored(dock, self.rail_side);
-            // Restoring an existing layout is not an open/close action that should translate its saved toolbar.
-            self.toolbar_tools_open = dock.layout().contains(&crate::side_panels::PanelId::Tools);
-            self.toolbar_restored = true;
         }
         if let Some(top) = s.rail_controls_top {
             self.rail_controls_top = top;
         }
+        self.inspector_width = s.inspector_width.filter(|width| width.is_finite() && *width > 0.0).map(|width| width as f32);
     }
 
     /// The recent files, how Home lists them and how many are kept.
@@ -371,10 +373,6 @@ impl PdfCraftApp {
         if let Some(on) = s.reload_changed_files {
             self.reload_changed_files = on;
         }
-        self.last_update_prompt_day = s.last_update_prompt_day;
-        if let Some(on) = s.update_check_at_start {
-            self.update_check_at_start = on;
-        }
         if let Some(on) = s.show_secured_notice {
             self.show_secured_notice = on;
         }
@@ -400,6 +398,12 @@ impl PdfCraftApp {
         }
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
+        }
+        if let Some(accent) = s.accent.as_deref().and_then(crate::look::accent) {
+            self.accent = accent.id.clone();
+        }
+        if let Some(on) = s.full_menu_bar {
+            self.full_menu_bar = on;
         }
         if let Some(speed) = s.scroll_speed {
             self.scroll_speed = speed;

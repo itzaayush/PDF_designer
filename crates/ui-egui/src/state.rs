@@ -2,26 +2,31 @@
 use super::open_worker;
 use super::{DocId, DocView, comments, fill_sign, measure_ui, prepare};
 
-/// Top-level workspace modes (Acrobat's mode bar).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// What the window is set up for: which tools stand beside the mode switch (`modes.rs`). The settings of the app this
+/// one is based on named four of them otherwise; those names are still read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    #[serde(rename = "all")]
-    AllTools,
     Read,
     Edit,
-    Convert,
-    Sign,
+    #[serde(alias = "all")]
+    Comment,
+    #[serde(alias = "convert")]
+    Pages,
+    #[serde(alias = "sign")]
+    Forms,
+    Protect,
 }
 
 impl Mode {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
-            "all" => Some(Self::AllTools),
             "read" => Some(Self::Read),
             "edit" => Some(Self::Edit),
-            "convert" => Some(Self::Convert),
-            "sign" => Some(Self::Sign),
+            "comment" | "all" => Some(Self::Comment),
+            "pages" | "convert" => Some(Self::Pages),
+            "forms" | "sign" => Some(Self::Forms),
+            "protect" => Some(Self::Protect),
             _ => None,
         }
     }

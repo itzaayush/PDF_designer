@@ -331,13 +331,6 @@ fn main() -> eframe::Result {
     // starts now, so it is done before the first paragraph is opened.
     pdfcraft_engine::allow_installed_fonts();
     let Some(raw_args) = prepare_launch() else { return Ok(()) };
-    // Windows: the update helper is a copy of this program started with `--finish-update`.
-    #[cfg(windows)]
-    if !is_nightly()
-        && let Some(result) = craft_update::self_update::finish(&pdfcraft_ui_egui::UPDATE_APP, &raw_args)
-    {
-        std::process::exit(i32::from(result.is_err()));
-    }
     // First, so the panic hook and every start-up warning are recorded.
     let logger = craft::platform::logs::install(craft::platform::logs::LogNames::new("pdfcraft"));
     if let Some(value) = pdfcraft_platform::crypto_env::dropped() {
@@ -822,7 +815,6 @@ fn app_creator<'a>(
             // winit's focus sends to the whole system (#10340).
             app.raise_window = window_raise::raiser(window);
         }
-        app.set_startup_update_check(!is_nightly());
         app.printer_source = Some(pdfcraft_ui_egui::system_printers());
         app.two_sided_source = Some(pdfcraft_ui_egui::system_two_sided());
         app.os_key_store_ids = cfg!(any(target_os = "macos", target_os = "windows"));
@@ -900,32 +892,6 @@ fn app_creator<'a>(
 fn notify_software_renderer(app: &mut PdfCraftApp, device_type: eframe::wgpu::DeviceType) {
     if device_type == eframe::wgpu::DeviceType::Cpu {
         app.notify_tr("PDFount is drawing without a graphics processor, so it may be slow. Updating the graphics driver may help.");
-    }
-}
-
-/// Tell the user why the last update didn't install. On Windows a helper installs it once the app
-/// has closed; when that fails, the helper starts the old copy again and leaves the reason for its
-/// next start. Read by nothing, it left the reporter of #5546 with the same update offered again
-/// and no reason.
-#[cfg(windows)]
-fn notify_failed_update(app: &mut PdfCraftApp, paths: &craft_update::Paths) {
-    // The helper writes one line, but the file sits in the user's folder: a longer one is cut,
-    // so a notice can't fill the window and the log line stays a line. Both ends are kept, since
-    // an update that couldn't put the previous files back ends by saying where they are.
-    const KEEP: usize = 300;
-    if let Some(error) = craft_update::self_update::take_failure(paths) {
-        let error = error.trim();
-        let count = error.chars().count();
-        let shown = if count > KEEP.saturating_mul(2) {
-            let head: String = error.chars().take(KEEP).collect();
-            let tail: String = error.chars().skip(count.saturating_sub(KEEP)).collect();
-            format!("{head} … {tail}")
-        } else {
-            error.to_owned()
-        };
-        log::warn!("the last update didn't install: {shown}");
-        // Queue the update failure without replacing any earlier startup notices.
-        app.notify_fmt("The last update didn't install: {error}", &[("error", &shown)]);
     }
 }
 

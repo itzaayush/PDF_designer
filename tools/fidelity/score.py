@@ -166,14 +166,15 @@ def squeeze(text):
 
 
 def crowded(chars):
-    """How many pairs of letters are printed over each other. Letters of one glyph (fi, क्ष) and vowel signs don't count."""
+    """How many pairs of letters are printed over each other, or stand in rows too close to read. Letters of one glyph
+    (fi, क्ष) and vowel signs don't count."""
     chars = [c for c in chars if not unicodedata.category(c.text).startswith("M")]
     if not chars:
         return 0
     left, right, x, y, tall = np.array([(c.left, c.right, c.x, c.y, c.bottom - c.top) for c in chars]).T
     shared = np.minimum(right[:, None], right) - np.maximum(left[:, None], left)
     narrower = np.minimum((right - left)[:, None], right - left)
-    row = np.abs(y[:, None] - y) < 0.45 * tall[:, None]
+    row = np.abs(y[:, None] - y) < 0.65 * tall[:, None]
     return int(np.triu(row & (shared > 0.4 * narrower) & (narrower > 0) & (np.abs(x[:, None] - x) > 0.01), 1).sum())
 
 
@@ -181,9 +182,24 @@ def bounds(rects):
     return [min(r[0] for r in rects), min(r[1] for r in rects), max(r[2] for r in rects), max(r[3] for r in rects)]
 
 
+def meet(a, b, reach):
+    return a[0] - reach < b[2] and b[0] < a[2] + reach and a[1] - reach < b[3] and b[1] < a[3] + reach
+
+
+def drawings(boxes):
+    """Which drawing each box belongs to: rules and boxes that touch each other, like those of a table, are one."""
+    part = list(range(len(boxes)))
+    for i, box in enumerate(boxes):
+        for j in range(i):
+            if part[i] != part[j] and meet(box, boxes[j], 3.6):
+                part = [part[i] if p == part[j] else p for p in part]
+    return part
+
+
 def disturbed(before, after, chars_before, chars_after, old_rect, rect):
-    """What changed around the edited paragraph. Rows below it may move down, all by the same amount and with the
-    lines and pictures that belong to them; everything else has to stay."""
+    """What changed around the edited paragraph. Rows below it may move down, all by the same amount. A drawing that
+    reaches them, such as a table, goes along: what is below the paragraph moves down, what runs past it gets longer.
+    Everything else has to stay."""
     faults = []
     rest_before = [c for c in chars_before if not inside(c, old_rect)]
     rest_after = [c for c in chars_after if not inside(c, rect)]
@@ -207,17 +223,20 @@ def disturbed(before, after, chars_before, chars_after, old_rect, rect):
     if pushed:
         band = bounds([(c.left, c.top, c.right, c.bottom) for c in pushed])
         free += [band, [band[0], band[1] + push, band[2], band[3] + push]]
-        now = after.shapes()
-        for shape in before.shapes():
-            kind, left, top, right, bottom = shape
-            x, y = (left + right) / 2, (top + bottom) / 2
-            if old_rect[0] - 3 <= x <= old_rect[2] + 3 and old_rect[1] - 3 <= y <= old_rect[3] + 3:
+        cut = old_rect[3] - 2.8
+        shapes, now = before.shapes(), after.shapes()
+        part = drawings([s[1:] for s in shapes])
+        whole = {p: bounds([s[1:] for s, q in zip(shapes, part) if q == p]) for p in set(part)}
+        along = {p for p, box in whole.items() if meet(box, band, 3) or meet(box, old_rect, 3)}
+        for (kind, left, top, right, bottom), p in zip(shapes, part):
+            underline = bottom - top < 2.2 and old_rect[0] - 3 <= left and right <= old_rect[2] + 3 and old_rect[1] <= top and bottom <= old_rect[3] + 1.5
+            if underline:
                 continue
-            step = push if band[0] - 3 <= x <= band[2] + 3 and band[1] - 3 <= y <= band[3] + 3 else 0.0
-            place = (left, top + step, right, bottom + step)
-            if not any(s[0] == kind and all(abs(p - q) < 0.5 for p, q in zip(s[1:], place)) for s in now):
-                faults.append("left behind" if step else "shape moved")
+            place = (left, top + (push if p in along and top > cut else 0), right, bottom + (push if p in along and bottom > cut else 0))
+            if not any(s[0] == kind and all(abs(a - b) < 0.5 for a, b in zip(s[1:], place)) for s in now):
+                faults.append("left behind" if p in along else "shape moved")
                 break
+        free += [[left, top, right, bottom + push] for left, top, right, bottom in (whole[p] for p in along)]
     a, b = before.pixels(), after.pixels()
     if a.shape != b.shape:
         return faults + ["page size"]

@@ -92,7 +92,7 @@ fn harness_on_files(files: std::sync::Arc<ScriptedFiles>, setup: impl FnOnce(&mu
         {
             let info = AppInfo { id: "pdfcraft", name: "PDFount", version: env!("CARGO_PKG_VERSION") };
             let host = Host::builder(info).files(files).build();
-            let mut app = PdfCraftApp::with_host(std::sync::Arc::new(host), crate::control::services());
+            let mut app = crate::support::app_over(std::sync::Arc::new(host), crate::control::services());
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "text.pdf", None, TEXT_FIXTURE.to_vec()).expect("opens");
             app.set_option(&egui::Context::default(), "left", "closed").unwrap();

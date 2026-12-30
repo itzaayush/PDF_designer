@@ -572,7 +572,7 @@ mod review13_ui_tests {
         let host = Host::builder(AppInfo { id: "pdfcraft", name: "PDFount", version: "0" }).files(files).build();
         let (intake, _) = FileIntake::new(Wake::none());
         let clipboard = Clipboard::new(EventClipboard::new(|| 0, |_| Ok(0)));
-        let services = crate::AppServices::new(Wake::none(), clipboard, None, None, intake, FileWatch::new(Wake::none()).inline());
+        let services = crate::AppServices::new(Wake::none(), clipboard, None, intake, FileWatch::new(Wake::none()).inline());
         let mut app = PdfCraftApp::with_host(Arc::new(host), services);
         app.session = std::mem::take(&mut app.session).with_clock(|| CREATED_AT);
         app.set_option(&egui::Context::default(), "language", "en").unwrap();

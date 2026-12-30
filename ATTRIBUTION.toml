@@ -9,6 +9,28 @@
 # non-visual technical data written by Adobe.
 
 [[asset]]
+path = "docs/images/banner.svg"
+title = "PDFount banner; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1)"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "Top of the README"
+sha256 = "f84b15c4c15f6e7b41001e03ff1b5df38df9e8f52c54d718c352302c08d40c50"
+
+[[asset]]
+path = "docs/images/before-after.png"
+title = "A page before and after an edit in PDFount"
+author = "Ayush Sharma"
+source = "this repository"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+kind = "image"
+usage = "README picture"
+sha256 = "c70daeb99dbd32a35d3d73d38e2edef31221a93a1eac4c65341c3bad821ef68e"
+
+[[asset]]
 path = "assets/app-icon/pdfount-1024.png"
 title = "PDFount app icon"
 author = "Ayush Sharma"
@@ -944,6 +966,61 @@ usage = "UI icon, embedded via crates/ui-egui/src/icons.rs"
 sha256 = "15811db4bba24c2f413a252a78e5ba885e8fe9234ca0f182d0b6039685dee6b0"
 
 [[asset]]
+path = "assets/fonts/Figtree-Regular.ttf"
+title = "Figtree Regular"
+author = "The Figtree Project Authors (Erik Kennedy)"
+source = "https://github.com/google/fonts/tree/main/ofl/figtree (Figtree[wght].ttf, a static instance made with fontTools)"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/OFL-Figtree.txt"
+kind = "font"
+usage = "UI font, embedded in the app"
+sha256 = "c6ea97281f94317f56c32c0ce0f2d4093ad664b34e899208a7600deba7b7cd55"
+
+[[asset]]
+path = "assets/fonts/Figtree-Medium.ttf"
+title = "Figtree Medium"
+author = "The Figtree Project Authors (Erik Kennedy)"
+source = "https://github.com/google/fonts/tree/main/ofl/figtree (Figtree[wght].ttf, a static instance made with fontTools)"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/OFL-Figtree.txt"
+kind = "font"
+usage = "UI font, embedded in the app"
+sha256 = "b97b97b04594457a5d56436412852a6fdca1d4f52115ff5d137f8e479a75dc9e"
+
+[[asset]]
+path = "assets/fonts/Figtree-SemiBold.ttf"
+title = "Figtree SemiBold"
+author = "The Figtree Project Authors (Erik Kennedy)"
+source = "https://github.com/google/fonts/tree/main/ofl/figtree (Figtree[wght].ttf, a static instance made with fontTools)"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/OFL-Figtree.txt"
+kind = "font"
+usage = "UI font, embedded in the app"
+sha256 = "83c3f9deedaaf504a2487f503dd5586324808e21a571dbf7c58acf43dfe3e4f0"
+
+[[asset]]
+path = "assets/fonts/BricolageGrotesque-Heading.ttf"
+title = "Bricolage Grotesque SemiBold, for headings"
+author = "The Bricolage Grotesque Project Authors (Mathieu Triay)"
+source = "https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque (BricolageGrotesque[opsz,wdth,wght].ttf, a static instance made with fontTools)"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/OFL-BricolageGrotesque.txt"
+kind = "font"
+usage = "Headings the app draws, embedded in the app"
+sha256 = "311ae909203e91f56540698d91ac3ad35b7ea7730ef2c48084d9c949276daa26"
+
+[[asset]]
+path = "assets/fonts/BricolageGrotesque-Display.ttf"
+title = "Bricolage Grotesque SemiBold, for display sizes"
+author = "The Bricolage Grotesque Project Authors (Mathieu Triay)"
+source = "https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque (BricolageGrotesque[opsz,wdth,wght].ttf, a static instance made with fontTools)"
+licence = "OFL-1.1"
+licence_file = "assets/fonts/OFL-BricolageGrotesque.txt"
+kind = "font"
+usage = "The start page's largest words, embedded in the app"
+sha256 = "4b3bed36e1595df89c561316b04e4e51bb33069fb7ba5e30d80612013d454e0d"
+
+[[asset]]
 path = "assets/fonts/Inter-Regular.ttf"
 title = "Inter Regular"
 author = "The Inter Project Authors (Rasmus Andersson)"
@@ -951,7 +1028,7 @@ source = "https://github.com/rsms/inter"
 licence = "OFL-1.1"
 licence_file = "assets/fonts/OFL-Inter.txt"
 kind = "font"
-usage = "UI font, embedded in the app; demo PDF labels; slanted fallback glyphs in Fill & Sign typed signatures for characters Dancing Script lacks (Cyrillic, Greek), drawn as filled paths; embedded into displayed signature status captions beyond WinAnsi by crates/sign/src/status_layers.rs"
+usage = "The letters and signs the UI fonts lack, embedded in the app; slanted fallback glyphs in Fill & Sign typed signatures for characters Dancing Script lacks (Cyrillic, Greek), drawn as filled paths; embedded into displayed signature status captions beyond WinAnsi by crates/sign/src/status_layers.rs"
 sha256 = "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
 
 [[asset]]
@@ -962,7 +1039,7 @@ source = "https://github.com/rsms/inter"
 licence = "OFL-1.1"
 licence_file = "assets/fonts/OFL-Inter.txt"
 kind = "font"
-usage = "UI font, embedded in the app; demo PDF labels"
+usage = "Tests of font matching and text editing; SemiBold is also offered for document text"
 sha256 = "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872"
 
 [[asset]]
@@ -973,7 +1050,7 @@ source = "https://github.com/rsms/inter"
 licence = "OFL-1.1"
 licence_file = "assets/fonts/OFL-Inter.txt"
 kind = "font"
-usage = "UI font, embedded in the app; demo PDF labels"
+usage = "Tests of font matching and text editing; SemiBold is also offered for document text"
 sha256 = "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3"
 
 [[asset]]
@@ -984,7 +1061,7 @@ source = "https://github.com/JetBrains/JetBrainsMono"
 licence = "OFL-1.1"
 licence_file = "assets/fonts/OFL-JetBrainsMono.txt"
 kind = "font"
-usage = "UI monospace font; demo PDF code"
+usage = "UI monospace font, embedded in the app"
 sha256 = "e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1"
 
 [[asset]]
