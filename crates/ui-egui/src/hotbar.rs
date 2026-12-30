@@ -1,66 +1,29 @@
-//! The toolbar: a tool rail in the dock, with a searchable drawer that edits which commands sit on it.
+//! What goes with the tool in hand: its settings, on an island over the document, and the commands the user keeps
+//! beside the tools of every mode.
 use craft::behavior::{DockSide, IconId};
-use craft::keymap::CommandRef;
 use craft::theme::Srgba;
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Swatch;
-use craft::ui::contract::{Bind, Entry, Props as _, Show, Tracked};
-use craft::ui::docking::{DockGrid, PanelSpec};
+use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show, ShowContainer as _};
 use craft::ui::form::SliderField;
+use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
-use craft::ui::rails::{DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolRail, ToolSlot, ToolbarDrawer, apply_toolbar_edit};
-use craft::ui::runtime::env::UnitKind;
+use craft::ui::runtime::env::{Env, UnitKind};
 use craft::ui::value_drag::SliderScale;
-use pdfcraft_engine::commands::{COMMANDS, command};
+use pdfcraft_engine::commands::command;
 use pdfcraft_engine::{Edit, Rgb};
 use serde::{Deserialize, Serialize};
 
-use crate::fill_sign::{FILL_TOOLS, FillTool};
-use crate::{Mode, PdfCraftApp, QuickTool, comments};
+use crate::fill_sign::FillTool;
+use crate::kit::Float;
+use crate::{PdfCraftApp, QuickTool, comments};
 
-/// The tool ids of the tools that are not registry commands; the rail's current tool and its slots are keyed by
-/// command id.
-const TOOL_SELECT: &str = "view.select_tool";
-const TOOL_HAND: &str = "view.hand_tool";
-const TOOL_CROP: &str = "page.crop";
-const TOOL_EDIT_TEXT: &str = "edit.edit_text";
-
-const SLOT_SELECT: SlotId = 0;
-const SLOT_HAND: SlotId = 1;
-const SLOT_CROP: SlotId = 2;
-const SLOT_UNDO: SlotId = 3;
-const SLOT_REDO: SlotId = 4;
-/// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
-const SLOT_COMMENT: SlotId = 10;
-const SLOT_EDIT_TEXT: SlotId = 20;
-const SLOT_FILL: SlotId = 30;
-/// The first user slot; the user's `i`-th command is `SLOT_USER + i`.
-const SLOT_USER: SlotId = 100;
-
-/// Persistent state and UI state for the toolbar.
+/// The commands the user put beside the tools of every mode.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Hotbar {
-    /// The width offered by the dock for laying out the toolbar on the last pass.
-    #[serde(skip)]
-    pub(crate) layout_width: Option<f32>,
-    /// The commands the user put on the toolbar, in order.
+    /// In the order they were added.
     pub tools: Vec<String>,
-    /// The tool each slot showed last.
-    #[serde(skip)]
-    last_used: LastUsed<String>,
-    /// Whether the drawer that edits the toolbar is open.
-    #[serde(skip)]
-    drawer_open: bool,
-    /// The rail's slots as last shown, written only when they change, so a settled rail repaints its last run.
-    #[serde(skip)]
-    rail_slots: Tracked<Vec<ToolSlot<String>>>,
-    /// The tool each slot showed last, as the rail was last given it; written only when it changes.
-    #[serde(skip)]
-    rail_last_used: Tracked<LastUsed<String>>,
-    /// The tool a right click (or the Menu key) on its slot selected as it opened the slot's flyout, until its command runs.
-    #[serde(skip)]
-    pub(crate) context_pick: Option<String>,
 }
 
 impl Hotbar {
@@ -105,142 +68,6 @@ pub(crate) fn migrate_legacy(value: &serde_json::Value) -> (Vec<String>, Option<
     (bar.tools, side)
 }
 
-fn rail_tool(id: &str) -> RailTool<String> {
-    RailTool::new(id.to_owned(), CommandRef::new(id))
-}
-
-/// The id of the rail tool the app's current tool stands for; empty when the rail has none for it.
-fn current_tool(app: &PdfCraftApp) -> String {
-    match app.quick_tool {
-        QuickTool::Select => TOOL_SELECT.to_owned(),
-        QuickTool::Hand => TOOL_HAND.to_owned(),
-        QuickTool::Crop => TOOL_CROP.to_owned(),
-        QuickTool::EditText => TOOL_EDIT_TEXT.to_owned(),
-        QuickTool::Comment(tool) => tool.command().to_owned(),
-        QuickTool::Fill(tool) => tool.command().to_owned(),
-        _ => String::new(),
-    }
-}
-
-/// The tool each slot shows while its tools aren't current. The comment groups and Fill & Sign show the app's own last
-/// tool of theirs, which every pick sets (a command, a menu, the control channel), with the toolbar shown or not; the
-/// other slots show the rail's own memory.
-fn last_used(app: &PdfCraftApp) -> LastUsed<String> {
-    let mut last = app.hotbar.last_used.clone();
-    for (g, tool) in app.comment_prefs.group_tool.iter().enumerate() {
-        last.set(SLOT_COMMENT + g as SlotId, tool.command().to_owned());
-    }
-    last.set(SLOT_FILL, app.fill_tool.command().to_owned());
-    last
-}
-
-/// The built-in slots, then one slot for each of `user` commands.
-fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![
-        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
-    ];
-    // Older custom toolbars may already have these actions in their preferred positions.
-    // Give each a default slot only when the user has not pinned it.
-    let history = [(SLOT_UNDO, "edit.undo"), (SLOT_REDO, "edit.redo")];
-    let mut defaults = history.into_iter().filter(|(_, id)| !user.iter().any(|tool| tool == id)).peekable();
-    while let Some((id, command)) = defaults.next() {
-        let tools = vec![rail_tool(command)];
-        slots.push(if defaults.peek().is_none() { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
-    }
-    let groups = comments::GROUPS.len();
-    for (g, tools) in comments::GROUPS.iter().enumerate() {
-        let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
-        let id = SLOT_COMMENT + g as SlotId;
-        slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
-    }
-    if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
-        slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
-    }
-    slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
-    for (i, id) in user.iter().enumerate() {
-        slots.push(ToolSlot::new(SLOT_USER + i as SlotId, vec![rail_tool(id)]));
-    }
-    slots
-}
-
-/// The toolbar's slots: the built-in tools and the user's commands.
-pub(crate) fn slots(app: &PdfCraftApp) -> Vec<ToolSlot<String>> {
-    slots_with(app, &app.hotbar.tools)
-}
-
-/// The registry's commands grouped by family (the id up to its first dot) for the drawer.
-fn drawer_groups() -> Vec<DrawerGroup<String>> {
-    let mut families: Vec<(&str, Vec<RailTool<String>>)> = Vec::new();
-    for spec in COMMANDS {
-        let family = spec.id.split('.').next().unwrap_or(spec.id);
-        match families.iter_mut().find(|(name, _)| *name == family) {
-            Some((_, tools)) => tools.push(rail_tool(spec.id)),
-            None => families.push((family, vec![rail_tool(spec.id)])),
-        }
-    }
-    families
-        .into_iter()
-        .map(|(family, tools)| {
-            let mut name = family.to_owned();
-            if let Some(first) = name.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            DrawerGroup::new(name, tools)
-        })
-        .collect()
-}
-
-/// The toolbar's dock panel, titled `title`: its column is whole tool columns wide (a rail grid of `cells` cells, which
-/// the dock sizes from its style), and its tab shows the marker of the command that toggles panels.
-pub(crate) fn panel_spec(title: &str, cells: usize) -> PanelSpec {
-    PanelSpec::new(title.to_owned())
-        .grid(DockGrid::rail(cells))
-        .command(CommandRef::with_params("view.panel", serde_json::json!({ "panel": "toolbar" })))
-}
-
-/// The number of cells the toolbar's rail shows.
-pub(crate) fn rail_cells(app: &PdfCraftApp) -> usize {
-    slots(app).len()
-}
-
-/// The rail's slots and last-used tools as `app` stands, taken out of the app while the rail's footer borrows it
-/// ([`keep_rail_model`] puts them back). Each is written only when it changed, keeping its revision otherwise.
-fn take_rail_model(app: &mut PdfCraftApp) -> (Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>) {
-    let (now_slots, now_last) = (slots(app), last_used(app));
-    let mut kept = (std::mem::take(&mut app.hotbar.rail_slots), std::mem::take(&mut app.hotbar.rail_last_used));
-    if *kept.0 != now_slots {
-        *kept.0 = now_slots;
-    }
-    if *kept.1 != now_last {
-        *kept.1 = now_last;
-    }
-    kept
-}
-
-/// Puts back what [`take_rail_model`] took.
-fn keep_rail_model(app: &mut PdfCraftApp, (slots, last_used): (Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>)) {
-    app.hotbar.rail_slots = slots;
-    app.hotbar.rail_last_used = last_used;
-}
-
-/// Measures the toolbar and active tool controls so the dock gives the rail its full height.
-pub(crate) fn measure_rail(app: &mut PdfCraftApp, ui: &egui::Ui, width: f32) -> f32 {
-    app.hotbar.normalize();
-    let model = take_rail_model(app);
-    let current = current_tool(app);
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), &model.0, &current, &model.1)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if app.hotbar.drawer_open {
-        rail = rail.editing();
-    }
-    let height = rail.measure_rail(ui, width, |ui, _footer| footer_controls(ui, app)).y;
-    keep_rail_model(app, model);
-    height
-}
-
 // Every conversion between the engine's `f64` colour and the framework's goes through these two.
 fn to_srgba(color: Rgb) -> Srgba {
     Srgba::rgb(color[0] as f32, color[1] as f32, color[2] as f32)
@@ -260,83 +87,23 @@ fn open_picker(
     app.open_colour_picker(crate::colour_picker::PickerHost::App, request, then);
 }
 
-/// Shows the toolbar's rail in the width `ui` has left, with the active tool's controls under it, and applies what
-/// the user did: a drawer pick runs its command, a drawer edit changes the tool list.
-pub(crate) fn show_rail(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    app.hotbar.normalize();
-    let model = take_rail_model(app);
-    show_rail_over(app, ui, &model.0, &model.1);
-    keep_rail_model(app, model);
+/// Whether the tool in hand has something to set.
+fn has_options(app: &PdfCraftApp) -> bool {
+    matches!(app.quick_tool, QuickTool::Fill(FillTool::Text | FillTool::Date) | QuickTool::Comment(_))
 }
 
-/// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
-fn show_rail_over(app: &mut PdfCraftApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
-    let current = current_tool(app);
-    let editing = app.hotbar.drawer_open;
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if editing {
-        rail = rail.editing();
-    }
-    let output = rail.show_rail(ui, |ui, _footer| footer_controls(ui, app));
-    // A right click selects the slot's tool and opens its flyout; its command runs at the start of the next frame. A
-    // frame laid out twice shows the rail again without the click, and that pass keeps the pick.
-    if let Some(id) = output.select {
-        let context = ui.input(|i| {
-            i.pointer.secondary_released()
-                || i.key_pressed(egui::Key::Menu)
-                || i.key_pressed(egui::Key::F10)
-                || i.events.iter().any(|event| {
-                    matches!(event, egui::Event::AccessKitActionRequest(request) if request.action == egui::accesskit::Action::ShowContextMenu)
-                })
-        });
-        app.hotbar.context_pick = context.then_some(id);
-    }
-    if let Some(next) = output.last_used {
-        app.hotbar.last_used = next;
-    }
-    // A click by the pointer or by keyboard activation.
-    if output.edit_toolbar.as_ref().is_some_and(craft::ui::contract::clicked) {
-        app.hotbar.drawer_open = true;
-    }
-    if !app.hotbar.drawer_open {
+/// The tool in hand's own settings, on an island at the upper edge of the document: its colour, its thickness, and
+/// whether it stays in hand.
+pub(crate) fn options(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let Some(view) = app.active.and_then(|index| app.views.get(index)).filter(|_| has_options(app)) else { return };
+    if view.organize || !view.viewport.is_positive() {
         return;
     }
-    let groups = drawer_groups();
-    let toolbar: &[ToolSlot<String>] = toolbar;
-    let mut drawer = ToolbarDrawer::new(output.response.rect, &groups, toolbar, output.dropped)
-        .kind(DrawerKind::Searchable)
-        // A tool held only inside a group stays draggable, so it can get a slot of its own (L-323).
-        .grouped_tools_drag();
-    // The pass a drop adds a slot lays the Edit Toolbar button out anew and has no response for it yet: the drawer
-    // stays open, anchored to the rail, and finds its opener again next pass.
-    if let Some(opener) = output.edit_toolbar.as_ref() {
-        drawer = drawer.opened_by(opener);
-    }
-    let drawer = drawer.show(ui);
-    let defaults = slots_with(app, &[]);
-    let mut edited: Option<Vec<ToolSlot<String>>> = None;
-    for edit in &drawer.edits {
-        let base = edited.as_deref().unwrap_or(toolbar);
-        edited = Some(apply_toolbar_edit(base, edit, &defaults));
-    }
-    if let Some(edited) = edited {
-        // Built-in slots are not the user's list; only commands the registry has are kept.
-        app.hotbar.tools = edited
-            .iter()
-            .filter(|slot| !defaults.iter().any(|built_in| built_in.id == slot.id))
-            .flat_map(|slot| slot.tools.iter())
-            .map(|tool| tool.id.clone())
-            .collect();
-        app.hotbar.normalize();
-    }
-    if let Some(id) = drawer.select {
-        app.execute(ui.ctx(), &id);
-    }
-    if drawer.closed {
-        app.hotbar.drawer_open = false;
-    }
+    let space = Env::of(ui).tokens.space.gap.item + 2.0;
+    let area = view.viewport.shrink(space);
+    let _ = Float::new(tl!("Tool settings"), area, app.rail_controls_top).show(ui, |ui, _| {
+        Row::new().gap(Gap::Tight).show(ui, |ui, _| footer_controls(ui, app));
+    });
 }
 
 fn selected_fill_text(app: &PdfCraftApp) -> Option<(usize, usize)> {
@@ -350,7 +117,7 @@ fn selected_fill_text(app: &PdfCraftApp) -> Option<(usize, usize)> {
         .then_some((page, annotation))
 }
 
-/// The controls of the active tool under the rail's slots.
+/// The settings of the tool in hand, each opening from the island.
 fn footer_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
     match app.quick_tool {
         QuickTool::Fill(FillTool::Text | FillTool::Date) => fill_text_controls(ui, app),

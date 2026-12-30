@@ -45,7 +45,7 @@ fn counting_source(calls: &Arc<AtomicUsize>) -> CheckSource {
 /// An app on the default host whose update check asks `source`.
 fn app_asking(source: CheckSource) -> PdfCraftApp {
     let host = Arc::new(Host::builder(info()).build());
-    let mut app = PdfCraftApp::with_host(host, services_asking(Some(source)));
+    let mut app = crate::support::app_over(host, services_asking(Some(source)));
     app.set_option(&egui::Context::default(), "language", "en").unwrap();
     app
 }
@@ -214,7 +214,7 @@ fn app_with_unsaved_file(test: &str) -> (Harness<'static, PdfCraftApp>, PathBuf)
         crate::support::install_runtime(&cc.egui_ctx);
         let updater = craft::update::updater::Updater::ready_for_tests(&pdfcraft_ui_egui::UPDATE_APP, "0.1.0", release("v99.0.0"), || Ok(()));
         let host = Arc::new(Host::builder(info()).build());
-        let mut app = PdfCraftApp::with_host(host, services_asking(None).with_updater(updater));
+        let mut app = crate::support::app_over(host, services_asking(None).with_updater(updater));
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app
     });

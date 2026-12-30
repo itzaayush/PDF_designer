@@ -25,7 +25,7 @@ fn scripted_harness(
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         {
-            let mut app = PdfCraftApp::with_host(host, crate::control::services());
+            let mut app = crate::support::app_over(host, crate::control::services());
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), name, None, bytes).unwrap();
             app.set_option(&egui::Context::default(), "left", "closed").unwrap();

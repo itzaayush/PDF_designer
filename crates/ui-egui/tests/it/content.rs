@@ -1074,7 +1074,7 @@ fn mode_tabs_keep_clicks_over_added_text_scrolled_under_them() {
     hover_mode_tabs(&mut h, draft);
     let convert = mode_tab(&h, "Convert").center();
     click(&mut h, convert);
-    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Convert, "the tab takes the click, not the box");
+    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the box");
 }
 
 /// Red pixels in `r`: the test picture.

@@ -124,7 +124,8 @@ fn hex(Rgba([r, g, b, a]): Rgba) -> String {
 /// How the framework's parts are drawn, for the whole window: fine chevrons, filled quiet buttons without an edge, an
 /// accent-filled slider, dialogs under a plain title, and one line between things rather than a box around them.
 pub(crate) fn parts(values: &mut craft::ui::runtime::env::AppValues) {
-    use craft::ui::{buttons, controls::disclosure, dialog, list, menu, pickers, sections, style, tabs};
+    use craft::ui::runtime::env::ZoomPrecision;
+    use craft::ui::{buttons, controls::disclosure, dialog, list, menu, pickers, sections, style, tabs, text};
     values
         .set(disclosure::DropdownArrow::Chevron)
         .set(disclosure::SubmenuArrow::Chevron)
@@ -132,11 +133,14 @@ pub(crate) fn parts(values: &mut craft::ui::runtime::env::AppValues) {
         .set(tabs::DocumentTabLook::Shrinking)
         .set(tabs::TabCloseLook::Glyph)
         .set(menu::MenuGutters::Fit)
+        .set(menu::MenuTitleLook::Button)
         .set(pickers::PickListHeading::Caption)
-        .set(list::CommandHighlight::default())
+        .set(list::CommandHighlight::Hover)
         .set(sections::DialogButtonLook::Quiet)
         .set(dialog::DialogHeaderLook::Flat)
         .set(style::TrackFill::Accent)
+        .set(text::NumberLook::Inline)
+        .set(ZoomPrecision::Whole)
         .set(style::ScrollBarRest::Thin)
         .set(style::ScrollBarSize::Slim)
         .set(craft::pages::ui::PageInsets::Theme)

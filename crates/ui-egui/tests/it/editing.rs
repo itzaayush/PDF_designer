@@ -140,7 +140,7 @@ pub(crate) fn clipboard_app(ctx: &egui::Context, copies: &Copies) -> PdfCraftApp
         craft::platform::open::FileIntake::new(craft::host::Wake::none()).0,
         craft::platform::watch::FileWatch::new(craft::host::Wake::none()).inline(),
     );
-    PdfCraftApp::with_host(std::sync::Arc::new(craft::host::Host::builder(pdfcraft_ui_egui::APP_INFO).build()), services)
+    crate::support::app_over(std::sync::Arc::new(craft::host::Host::builder(pdfcraft_ui_egui::APP_INFO).build()), services)
 }
 
 /// A harness over `bytes` opened as `name`, with the clipboard of [`clipboard_app`].
@@ -4674,11 +4674,11 @@ fn the_edit_panel_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down()
     // All tools ▸ Edit a PDF ▸ Edit text & images: the Edit panel, under All tools.
     assert!(h.execute("edit.edit_text"));
     h.run_steps(3);
-    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::AllTools, QuickTool::EditText));
+    assert_eq!((h.state().mode, h.state().quick_tool), (Mode::Comment, QuickTool::EditText));
     open_the_first_line(&mut h);
     h.get_by_label("Back to all tools").click();
     h.run_steps(3);
-    assert_eq!((h.state().mode, h.state().left), (Mode::AllTools, LeftPanel::AllTools));
+    assert_eq!((h.state().mode, h.state().left), (Mode::Comment, LeftPanel::AllTools));
     assert_edit_text_put_down_and_the_paragraph_applied(h.state());
 }
 
@@ -4711,7 +4711,7 @@ fn the_organize_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down() {
     h.get_by_label("Back to all tools").click();
     h.run_steps(3);
     let s = h.state();
-    assert_eq!((s.mode, s.left), (Mode::AllTools, LeftPanel::AllTools));
+    assert_eq!((s.mode, s.left), (Mode::Comment, LeftPanel::AllTools));
     assert!(!s.views[0].organize, "the grid closes");
     assert_edit_text_put_down_and_the_paragraph_applied(s);
 }
@@ -9598,7 +9598,7 @@ fn leaving_organize_goes_back_to_the_workspace_panel() {
     h.run_steps(3);
     assert_eq!(h.state().left, LeftPanel::Tool("edit"), "back to the Edit panel");
     // The same from All tools goes back to All tools.
-    h.state_mut().mode = Mode::AllTools;
+    h.state_mut().mode = Mode::Comment;
     h.state_mut().left = LeftPanel::Tool("organize");
     h.state_mut().views[0].organize = true;
     h.run_steps(3);
@@ -11123,7 +11123,7 @@ fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
     click_at(&mut h, convert);
-    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Convert, "the tab takes the click, not the paragraph's editor");
+    assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the paragraph's editor");
 }
 
 #[test]

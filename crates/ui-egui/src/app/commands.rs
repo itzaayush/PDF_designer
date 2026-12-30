@@ -42,32 +42,35 @@ impl PdfCraftApp {
         self.pick_file(request, None, move |app, ctx, picked| app.open_picked_then(ctx, picked, command));
     }
 
+    /// Opens the tools panel for a tool that has one. A panel opened this way goes when another mode is chosen.
     pub(crate) fn reveal_tools(&mut self) {
-        self.set_left_open(true);
+        if !self.left_open() {
+            self.set_left_open(true);
+            self.tools_revealed = true;
+        }
     }
 
-    /// Enter a tool from the catalogue, Home, palette or control channel. Organize is a
+    /// Enter a tool from the catalogue, Home, palette or control channel, and the mode it belongs to. Organize is a
     /// workspace, so opening its panel also opens the page grid (without toggling it off).
     pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
-        // The tool's panel shows, not the expanded All tools view over it.
+        // The tool's panel shows, not the page of all tools over it.
         self.all_tools_full = false;
-        // Edit a PDF turns on Edit text & images at once, as the Edit tab does (`enter_mode`), so
-        // the page is editable without a second click. Leaving it for another tool from All tools
-        // puts editing down again; under the Edit tab the workspace keeps it, as before. Read mode
-        // hides the quick toolbar and keeps every tool down (`enter_mode`), so the control
-        // channel's `tool edit` there leaves editing off.
+        if let Some(mode) = Mode::of_group(id) {
+            self.leave_read_mode(mode);
+            self.mode = mode;
+        }
+        // Edit a PDF turns on Edit text & images at once, as the Edit mode does (`enter_mode`), so the page is editable
+        // without a second click. Leaving it for another mode puts editing down again.
         if id == "edit" {
-            if self.mode != Mode::Read {
-                self.quick_tool = QuickTool::EditText;
-            }
-        } else if self.mode != Mode::Edit
-            && self.left == LeftPanel::Tool("edit")
-            && matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText)
-        {
+            self.quick_tool = QuickTool::EditText;
+        } else if self.mode != Mode::Edit && matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
             self.put_down_edit_text(ctx);
         }
         self.left = LeftPanel::Tool(id);
-        self.reveal_tools();
+        // In Edit the inspector stands there anyway.
+        if id != "edit" {
+            self.reveal_tools();
+        }
         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
             if id == "organize" {
                 view.open_organize();
@@ -77,50 +80,80 @@ impl PdfCraftApp {
         }
     }
 
-    /// Select the workspace and its matching tool panel, just like the mode bar. The tool goes
-    /// with the workspace as [`Self::enter_mode`] sets it.
+    /// Select the mode and the tool panel that goes with it, just like the mode switch: a panel the user keeps open
+    /// shows the mode's own, one a tool opened goes. The tool goes with the mode as [`Self::enter_mode`] sets it, and
+    /// Pages opens the page grid.
     pub(crate) fn select_mode(&mut self, ctx: &egui::Context, mode: Mode) {
         self.enter_mode(ctx, mode);
-        self.reveal_tools();
-        if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
-            view.organize = false;
+        if self.tools_revealed {
+            self.set_left_open(false);
         }
-        self.left = match mode {
-            Mode::Edit => LeftPanel::Tool("edit"),
-            Mode::Convert => LeftPanel::Tool("export"),
-            Mode::Sign => LeftPanel::Tool("fill_sign"),
-            _ => LeftPanel::AllTools,
-        };
+        self.left = mode.panel();
+        if let Some(view) = self.active.and_then(|i| self.views.get_mut(i)) {
+            if mode == Mode::Pages {
+                view.open_organize();
+            } else {
+                view.organize = false;
+            }
+        }
     }
 
-    /// Changes the workspace and the tool that goes with it. The mode bar (through
-    /// [`Self::select_mode`]), the Read mode command and the tool panels' back arrows all come
-    /// here, so they leave Edit alike. Edit turns on Edit text & images at once, as Acrobat does:
-    /// every paragraph and image on the page gets its box and is editable with one click. Leaving
-    /// Edit puts the editing tools down again and applies a paragraph still open in the editor.
+    /// Changes the mode and the tool that goes with it. The mode switch (through [`Self::select_mode`]), the Read mode
+    /// command and the tools come here, so they leave Edit alike. Edit turns on Edit text & images at once, as Acrobat
+    /// does: every paragraph and image on the page gets its box and is editable with one click. Leaving Edit puts the
+    /// editing tools down again and applies a paragraph still open in the editor; a tool that belongs to another mode is
+    /// put down as well, since its button is not in sight any more.
     pub(crate) fn enter_mode(&mut self, ctx: &egui::Context, mode: Mode) {
-        self.mode = mode;
-        // Another workspace puts the expanded All tools view away.
-        if mode != Mode::AllTools {
-            self.all_tools_full = false;
+        if mode == Mode::Read && self.mode != Mode::Read {
+            self.mode_before_read = self.mode;
         }
+        self.mode = mode;
+        // Another mode puts the page of all tools away.
+        self.all_tools_full = false;
         if mode == Mode::Edit {
             self.quick_tool = QuickTool::EditText;
         } else if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
             self.put_down_edit_text(ctx);
+        } else if Mode::of_tool(self.quick_tool).is_some_and(|own| own != mode) {
+            self.quick_tool = QuickTool::Select;
         }
-        // Read mode hides the quick toolbar, so no other tool may stay active there. Opening a
-        // document with Read as the default mode comes here without `switch_mode`.
+        // Reading starts with every tool down.
         if mode == Mode::Read {
             self.quick_tool = QuickTool::Select;
         }
     }
 
-    /// Fill the workspace with the expanded All tools view, entering All tools the way the mode
-    /// bar does: leaving Read restores its right panel and leaving Edit puts the editing tool down.
+    /// The tool that `command` has just picked up, from a menu, a key or the palette, brings its mode along when the
+    /// mode that is on does not have it.
+    pub(crate) fn follow_tool(&mut self, command: &str) {
+        let grid = command == "page.organize" && self.active.and_then(|i| self.views.get(i)).is_some_and(|view| view.organize);
+        let own = if grid { Some(Mode::Pages) } else { Mode::of_tool(self.quick_tool) };
+        if let Some(mode) = own
+            && mode != self.mode
+            && !self.mode.offers(command)
+            && crate::modes::in_hand(self, command)
+        {
+            self.leave_read_mode(mode);
+            self.mode = mode;
+        }
+    }
+
+    /// Leaving Read mode for `mode` brings back the panel that was open before it.
+    fn leave_read_mode(&mut self, mode: Mode) {
+        if self.mode == Mode::Read && mode != Mode::Read {
+            let before = self.right_before_read.take();
+            if self.right().is_none() {
+                self.set_right(before);
+            }
+        }
+    }
+
+    /// Fill the window with the page of all tools. Text open in the editor is applied first: its page is not in sight.
     pub(crate) fn expand_all_tools(&mut self, ctx: &egui::Context) {
-        if self.mode != Mode::AllTools {
-            self.switch_mode(ctx, Mode::AllTools, true);
+        if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
+            let tool = self.quick_tool;
+            self.put_down_edit_text(ctx);
+            self.quick_tool = tool;
         }
         self.all_tools_full = true;
         self.all_tools_tab = self.shown_tab();
@@ -162,10 +195,9 @@ impl PdfCraftApp {
         }
     }
 
-    /// Switches workspace because the user chose to (mode bar, Read mode command). Entering Read
-    /// mode closes the right panel, as Acrobat's Read mode hides its panes, and leaving it reopens
-    /// that panel. The rail stays in Read mode, and its buttons open panels there too (#932).
-    /// Read mode hides the quick toolbar, so entering it also puts the current tool down.
+    /// Switches the mode because the user chose to (mode switch, Read mode command). Entering Read
+    /// mode closes the side panel, as Acrobat's Read mode hides its panes, and leaving it reopens
+    /// that panel. The page strip stays in Read mode, and its buttons open panels there too (#932).
     pub(crate) fn switch_mode(&mut self, ctx: &egui::Context, mode: Mode, select_tools: bool) {
         let was_read = self.mode == Mode::Read;
         if select_tools {

@@ -1,20 +1,29 @@
 //! The parts PDFount draws itself: a painter that speaks in the theme's colours and type, movement by the theme's
-//! times, and a board of pressable places. The framework's components do the rest.
+//! times, a board of pressable places, and islands. The framework's components do the rest.
 
 use std::sync::Arc;
 
-use craft::behavior::{IconId, Metrics, MotionKind, NavShape, PartKey, Playback, Roving, Sense};
+use craft::behavior::overlay::{Align, Side};
+use craft::behavior::{Cursor, CursorIcon, CursorPriority, IconId, Metrics, MotionKind, NavShape, PartKey, Playback, Roving, Sense};
 use craft::theme::{Rgba, Tokens, TypeRole};
+use craft::ui::contract::overlay::{Anchor, Place};
 use craft::ui::contract::{
-    Access, Animate as _, Common, Component, Cx, Focus as _, Interpolate, MeasureCx, NoValue, Outcome, PartsCx, Pointer as _, Props, Role, Show as _,
-    spec,
+    Access, Animate as _, Bind, BindMut, BodyCx, BodyLayout, Common, Component, Container, ContainerProps, Cx, Focus as _, Interpolate, MeasureCx,
+    Mount, NoValue, Outcome, Overlay, Pad, PartsCx, Pointer as _, Props, Role, ShellPane, Show as _, ShowContainer as _, Sizing, spec,
 };
+use craft::ui::primitives::textures::CachedTexture;
 use craft::ui::primitives::{IconSpec, paint_icon};
+use craft::ui::runtime::cursor;
 use craft::ui::runtime::env::Env;
 use craft::ui::runtime::focus::KeyUse;
 use craft::ui::runtime::keys::Intent;
-use craft::ui::style::{ComponentStyle, DataColor, Flags, StyleCx, UiTokens};
-use egui::{Align2, Color32, FontFamily, FontId, Id, Painter, Pos2, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use craft::ui::shell::ShellRegion;
+use craft::ui::style::{ComponentStyle, DataColor, Flags, StyleCx, SurfaceKind, UiTokens};
+use egui::epaint::ClippedShape;
+use egui::layers::ShapeIdx;
+use egui::{
+    Align2, Color32, Context, FontFamily, FontId, Id, LayerId, Painter, Pos2, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
 
 // ───────────────────────────────────────────────────────────────────────────── movement
 
@@ -287,7 +296,9 @@ impl Component for Board<'_> {
     }
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
-        access.role(self.role);
+        if self.role != Self::ROLE {
+            access.role(self.role);
+        }
         for (at, spot) in self.spots.iter().enumerate() {
             let node = access.node(SPOT.at(at as u64), self.spot_role);
             node.name = craft::ui::contract::Name::Text(spot.name.clone());
@@ -314,6 +325,121 @@ impl Component for Board<'_> {
         }
         let menu = self.menu.or_else(|| ctx.data(|d| d.get_temp(kept)));
         BoardOutput { response: cx.response.clone(), lit: self.lit, picked: self.picked, menu, deleted: self.deleted }
+    }
+}
+
+// ───────────────────────────────────────────────────────────────────────────── islands
+
+/// A region of the window on an island's surface at `rect`. F6 goes to it, and a screen reader says its `label` there.
+pub(crate) fn island<R>(ui: &mut Ui, key: &'static str, label: &str, rect: Rect, body: impl FnMut(&mut Ui, &mut BodyCx<'_>) -> R) -> Option<R> {
+    let brush = Brush::new(ui);
+    brush.island(rect, brush.tokens().shape.radius.panel, false);
+    region(ui, key, label, rect, body)
+}
+
+/// A region of the window at `rect` with no surface of its own.
+pub(crate) fn region<R>(ui: &mut Ui, key: &'static str, label: &str, rect: Rect, body: impl FnMut(&mut Ui, &mut BodyCx<'_>) -> R) -> Option<R> {
+    ShellRegion::pane(ShellPane::new(key).at(rect)).id_salt(("region", key)).label(label.to_owned()).show(ui, body).inner
+}
+
+#[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
+pub(crate) struct FloatStyle {
+    #[style(metrics)]
+    metrics: Metrics,
+}
+
+/// An island over the pages, on a layer of its own: what is under it neither lights up nor takes a press. It is as
+/// large as what is in it.
+#[derive(Component, Props)]
+#[component(container, unregistered)]
+pub(crate) struct Float {
+    #[common]
+    common: Common,
+    #[container]
+    props: ContainerProps,
+    open: Bind<'static, bool>,
+}
+
+impl Float {
+    /// An island named `label` in the middle of the lower edge of `area`, or of its upper one.
+    pub fn new(label: &str, area: Rect, lower: bool) -> Self {
+        let edge = if lower { area.bottom() } else { area.top() };
+        let hung = Rect::from_min_max(pos2(area.left(), edge), pos2(area.right(), edge));
+        let side = if lower { Side::Above } else { Side::Below };
+        let place = Place::anchored(Anchor::Rect(hung), side, Align::Center).covering_anchor();
+        let overlay = Overlay::floating().modeless().body_scroll(false).bounds(area).place(place);
+        let props = ContainerProps::new()
+            .mount(Mount::Layer(overlay))
+            .surface(SurfaceKind::Floating)
+            .pad(Pad::Tight)
+            .sizing(Sizing::Content)
+            .layout(BodyLayout::row());
+        Float { common: Common::new(), props, open: Bind::given(true) }.label(label.to_owned()).id_salt(("float", label.to_owned()))
+    }
+}
+
+impl Component for Float {
+    const ROLE: Role = Role::GROUP;
+    const PARTS: bool = false;
+    const STOPS: bool = false;
+    type Style = FloatStyle;
+    type Output = Response;
+
+    fn style(_: &StyleCx<'_>, _: FloatStyleKey) -> FloatStyle {
+        FloatStyle::default()
+    }
+
+    fn sense(&self) -> Sense {
+        Sense::empty()
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> Response {
+        cx.response.clone()
+    }
+}
+
+impl Container for Float {
+    fn open(&mut self) -> Option<BindMut<'_, bool>> {
+        Some(self.open.reborrow())
+    }
+}
+
+/// What a layer has been given to paint since this was taken. The framework has no setting for a few of its shapes;
+/// they are finished here, by place, once it has painted them. A shape that is not recognised keeps its look.
+#[derive(Clone, Copy)]
+pub(crate) struct Painted {
+    layer: LayerId,
+    from: usize,
+}
+
+impl Painted {
+    /// From here on, in the layer `ui` paints to.
+    pub fn from_here(ui: &Ui) -> Self {
+        let layer = ui.layer_id();
+        Self { layer, from: ui.ctx().graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0)) }
+    }
+
+    /// Runs `change` over every shape. The paint lists are locked meanwhile: no `Context` inside.
+    pub fn each(self, ctx: &Context, mut change: impl FnMut(&mut Shape)) {
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(self.layer) else { return };
+            for at in self.from..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |ClippedShape { shape, .. }| walk(shape, &mut change));
+            }
+        });
+    }
+}
+
+/// The pointer over an edge that can be dragged sideways.
+pub(crate) fn resize_cursor(ui: &Ui) {
+    cursor::request(ui.ctx(), Cursor::System(CursorIcon::ResizeHorizontal), CursorPriority::Part);
+}
+
+fn walk(shape: &mut Shape, change: &mut dyn FnMut(&mut Shape)) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| walk(shape, change)),
+        Shape::PaintChunk(shapes) => Arc::make_mut(shapes).iter_mut().for_each(|clipped| walk(&mut clipped.shape, change)),
+        shape => change(shape),
     }
 }
 
@@ -441,12 +567,18 @@ impl Brush {
         paint_icon(&self.painter, &self.env.tokens, self.env.direction, rect, &glyph);
     }
 
-    /// `texture`, `size` large, filling `rect` with round corners, cut at its long sides.
-    pub fn picture(&self, rect: Rect, radius: f32, texture: egui::TextureId, size: Vec2) {
-        let scale = (rect.width() / size.x.max(1.0)).max(rect.height() / size.y.max(1.0));
-        let part = rect.size() / (size * scale).max(Vec2::splat(1.0));
-        let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
-        self.painter.add(egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture, uv));
+    /// The whole of `texture` in `rect`, with round corners.
+    pub fn picture(&self, rect: Rect, radius: f32, texture: &CachedTexture) {
+        let shape = egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, texture.uv());
+        self.painter.add(shape);
+    }
+
+    /// The top of `texture` in `rect`, as wide as it, with round corners.
+    pub fn picture_top(&self, rect: Rect, radius: f32, texture: &CachedTexture) {
+        let (uv, size) = (texture.uv(), texture.size_vec2());
+        let share = (rect.height() / rect.width().max(1.0) * size.x / size.y.max(1.0)).clamp(0.0, 1.0);
+        let uv = Rect::from_min_size(uv.min, vec2(uv.width(), uv.height() * share));
+        self.painter.add(egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, uv));
     }
 
     /// A key's name on a small cap, its right edge at `right`. Returns where it stands.

@@ -74,8 +74,8 @@
     "space.pad.chip": 8,
     "space.pad.message_x": 26,
     "space.pad.message_y": 24,
-    "space.inset.page_side": 56,
-    "space.inset.page_margin": 24,
+    "space.inset.page_side": 36,
+    "space.inset.page_margin": 28,
     "space.inset.page_gap": 16,
     "stroke.icon": 0.074
   }

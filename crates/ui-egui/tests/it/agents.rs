@@ -51,7 +51,7 @@ fn window(dir: &Path, folder: &Path, switch: Arc<AtomicBool>) -> Harness<'static
         crate::support::install_runtime(&cc.egui_ctx);
         let files = Arc::new(ConfinedFiles::new(Arc::new(ScriptedFiles::default())));
         let host = Host::builder(crate::control::info()).files(files).build();
-        let mut app = PdfCraftApp::with_host(Arc::new(host), crate::control::services());
+        let mut app = crate::support::app_over(Arc::new(host), crate::control::services());
         let watched = switch.clone();
         let switch = AgentSwitch::watch_with(
             true,

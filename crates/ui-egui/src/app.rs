@@ -287,11 +287,9 @@ impl PdfCraftApp {
             preferences: None,
             shortcuts: None,
             panes: Default::default(),
-            dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::End)),
-            dock_specs: Default::default(),
-            dock_shown: Default::default(),
+            dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::Start)),
             command_states: Default::default(),
-            rail_side: craft::behavior::DockSide::End,
+            rail_side: craft::behavior::DockSide::Start,
             rail_controls_top: false,
             session: Session::new(),
             status_captions_lang: None,
@@ -307,8 +305,8 @@ impl PdfCraftApp {
             active: None,
             last_frame_active: None,
             typing_refused: false,
-            mode: Mode::AllTools,
-            default_mode: Mode::AllTools,
+            mode: Mode::Read,
+            default_mode: Mode::Read,
             view_defaults: Default::default(),
             show_form_field_reminder: true,
             highlight_fields: true,
@@ -318,13 +316,11 @@ impl PdfCraftApp {
             mode_override: None,
             left: LeftPanel::AllTools,
             last_right: RightPanel::Comments,
-            notice_inset: 0.0,
-            toolbar_tools_open: true,
-            toolbar_tools_at_start: true,
-            toolbar_margin: None,
-            toolbar_restored: true,
-            place_toolbar: false,
-            default_tools_width: crate::panels::side_panels::TOOLS_WIDTH,
+            inspector_width: None,
+            tools_revealed: false,
+            mode_before_read: Mode::Comment,
+            full_menu_bar: false,
+            changes: Default::default(),
             right_before_read: None,
             comments_panel_closed: false,
             right_panel_closed: false,
@@ -614,6 +610,7 @@ impl PdfCraftApp {
 
     /// Opens or closes the Tools panel in the dock, the one record of it (L-136).
     pub fn set_left_open(&mut self, open: bool) {
+        self.tools_revealed = false;
         side_panels::set_panel_visible(self, side_panels::PanelId::Tools, open);
     }
 
@@ -651,11 +648,6 @@ impl PdfCraftApp {
             Some(today) => root.today(today),
             None => root,
         }
-    }
-
-    /// Read mode and full screen hide the hotbar (the quick tools), and its tools window with it.
-    pub(crate) fn hotbar_hidden(&self) -> bool {
-        self.mode == crate::Mode::Read || self.screen_mode.body_only()
     }
 
     /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or

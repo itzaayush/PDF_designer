@@ -185,7 +185,12 @@ mod tests {
         let missing: Vec<String> =
             named.filter(|(_, name)| !has_icon(&IconId::from(name.clone()))).map(|(owner, name)| format!("{owner}: {name}")).collect();
         assert!(missing.is_empty(), "icons nobody has: {missing:?}");
-        assert!(has_icon(&IconId::new(crate::chrome::HOME_ICON)), "the title bar Home icon resolves");
+        for mode in crate::Mode::ALL {
+            let tools = mode.tools().iter().map(|tool| tool.icon).chain(mode.more().iter().map(|group| group.icon)).chain([mode.icon()]);
+            for name in tools {
+                assert!(has_icon(&IconId::new(name)), "{mode:?}: {name}");
+            }
+        }
         for name in ["circle-check", "circle-x", "triangle-alert"] {
             assert!(has_icon(&IconId::new(name)), "signature notice icon {name}");
         }

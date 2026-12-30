@@ -133,9 +133,20 @@ pub fn host_with_files(files: impl Into<Arc<ScriptedFiles>>) -> Arc<Host> {
     Arc::new(Host::builder(app_info()).files(files).build())
 }
 
+/// The app as most tests meet it: the comment tools, every menu in the window, and the list of all tools open. A new
+/// install starts to read, with one Menu and no panel; a test of that takes [`PdfCraftApp::with_host`].
+pub fn app_over(host: Arc<Host>, services: AppServices) -> PdfCraftApp {
+    let mut app = PdfCraftApp::with_host(host, services);
+    app.mode = pdfcraft_ui_egui::Mode::Comment;
+    app.default_mode = pdfcraft_ui_egui::Mode::Comment;
+    app.full_menu_bar = true;
+    app.set_left_open(true);
+    app
+}
+
 /// The app over `host` with the tests' services.
 pub fn test_app(host: Arc<Host>) -> PdfCraftApp {
-    PdfCraftApp::with_host(host, services(RecordingClipboard::default()))
+    app_over(host, services(RecordingClipboard::default()))
 }
 
 /// The app over a host whose jobs wait in `jobs` until the test runs them.
@@ -150,7 +161,7 @@ pub fn inline_app() -> PdfCraftApp {
 
 /// The app over the default host and a clipboard the test keeps a clone of.
 pub fn app_with_clipboard(clipboard: RecordingClipboard) -> PdfCraftApp {
-    PdfCraftApp::with_host(host(), services(clipboard))
+    app_over(host(), services(clipboard))
 }
 
 /// An app built over `host`, with the tests' services: the one way a test gives the app a host, so

@@ -186,7 +186,7 @@ pub struct DocView {
     // PLAN: `PageSpacing` has no default (it comes from the page view's tokens), so the record is an `Option`.
     pub spacing: Option<PageSpacing>,
     /// The document area on screen in the last pass (written by [`document_area_at`]).
-    viewport: Rect,
+    pub(crate) viewport: Rect,
     /// The canvas view of the last pass (written by [`document_area_at`]), for the zoom field between frames.
     canvas: Option<CanvasView>,
     /// A latched or held middle-button scroll ran in the last pass (written by [`document_area_at`]).
@@ -2053,7 +2053,6 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     let repaired = doc.structure_repaired();
     // PLAN: assumed `notices(view, doc, secured, repaired, lock_offer, banner, ui)`: pdf-canvas-w16 drops the tokens
     // argument and gives no other change.
-    let bars_top = ui.available_rect_before_wrap().top();
     let notice = notices(
         view,
         doc,
@@ -2061,12 +2060,6 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         crate::sign_ui::banner(&doc.signatures),
         ui,
     );
-    // The notice bars' height keeps the floating toolbar below them (the dock's top inset, next pass).
-    let inset = (ui.available_rect_before_wrap().top() - bars_top).max(0.0);
-    if (inset - app.notice_inset).abs() > 0.5 {
-        app.notice_inset = inset;
-        ui.ctx().request_repaint();
-    }
     apply_notice(app, ui.ctx(), index, notice);
     let doc = app.session.get(doc_id)?;
     let info = &doc.info;
@@ -2257,6 +2250,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 .pasteboard(surround)
                 .keep(&keep)
                 .pixel_aligned_pages()
+                .floating_scrollbars()
                 .turn_per_line_event(cfg!(target_os = "windows"))
                 // Production's Go To: the page gap above the page's top.
                 .go_to_place(GoToPlace::GapAbove)
