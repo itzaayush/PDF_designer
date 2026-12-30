@@ -7612,7 +7612,7 @@ fn inline_editor_preserves_source_font_and_previews_live_bounds() {
     let live = frame(&h);
     assert!(
         (live.min - expected_frame.min).length() < 0.1 && (live.max - expected_frame.max).length() < 0.1,
-        "the live frame shows the same PDF geometry as Apply/Save"
+        "the live frame shows the same PDF geometry as Apply/Save: {live:?} {expected_frame:?}"
     );
     assert!(!dirty(&h), "draft measurement does not modify the document");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
@@ -9432,6 +9432,27 @@ fn a_double_click_on_a_word_opens_its_paragraph_with_the_word_selected() {
     h.event(egui::Event::Text("few".into()));
     h.run_steps(2);
     assert_eq!(h.state().views[0].session.line_editor.as_ref().unwrap().text, "The first paragraph has\ntwo rows of few words");
+}
+
+/// The frame of a paragraph that gains a row stays around its text. What makes way below, a table and the line after it, is
+/// not part of it: the frame reached down to there.
+#[test]
+fn the_frame_of_a_paragraph_that_gains_a_row_stays_around_its_text() {
+    let content = "BT /F1 12 Tf 14 TL 40 400 Td (A paragraph above) Tj T* (a table of many rows) Tj ET \
+                   0.5 w 40 346 120 20 re S 40 326 120 20 re S BT /F1 10 Tf 44 352 Td (Paper) Tj 0 -20 Td (Ink) Tj ET \
+                   BT /F1 12 Tf 40 300 Td (After the table) Tj ET";
+    let mut h = paragraph_drag_harness(paragraph_drag_fixture(content, 0, 1), 0);
+    let id = h.state().views[0].id;
+    let at = word_start(&h, h.state().session.get(id).unwrap(), "many");
+    click_at(&mut h, at);
+    let frame = |h: &Harness<'static, PdfCraftApp>| h.get_by_label("Text editing line").rect();
+    let before = frame(&h);
+    h.event(egui::Event::Text("not so very ".into()));
+    h.run_steps(4);
+    let row = 14.0 * h.state().views[0].page_screen_rect(0).unwrap().width() / 360.0;
+    let grown = frame(&h).height() - before.height();
+    assert!(grown > row * 0.8 && grown < row * 1.3, "one row more, {row} high, not {grown}");
+    assert_eq!(frame(&h).top(), before.top());
 }
 
 /// With the Select tool and the Edit panel open, a click on added text selects it where it was

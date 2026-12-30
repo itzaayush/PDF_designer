@@ -403,9 +403,10 @@ fn placed_galley(
     g.job = Arc::new(own);
     for (placed, row) in g.rows.iter_mut().zip(&letters.rows) {
         let pieces = letters.pieces.get(row.pieces.clone()).unwrap_or_default();
-        let own = pieces.iter().filter_map(|p| lines.get(p.line)).chain([first]);
-        let reach = own.map(|l| [l.rect[3] - l.baseline()[1], l.baseline()[1] - l.rect[1]]).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]);
-        let [up, down] = reach.unwrap_or([first.size, first.size * 0.25]).map(points);
+        // As tall as its own letters; a row without any, as the first.
+        let reach = |l: &pdfcraft_engine::TextLine| [l.rect[3] - l.baseline()[1], l.baseline()[1] - l.rect[1]];
+        let own = pieces.iter().filter_map(|p| lines.get(p.line)).map(reach).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]);
+        let [up, down] = own.unwrap_or_else(|| reach(first)).map(points);
         let start = pieces.first().map_or(row.start, |p| p.start.min(row.start));
         placed.pos = pos2(points(start - block.rect[0]), points(block.rect[3] - row.baseline) - up);
         // Only a break of the text ends a paragraph: the others were put in for egui to end the row there.
