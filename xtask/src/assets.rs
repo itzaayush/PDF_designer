@@ -1,12 +1,12 @@
-//! `cargo xtask assets`: enforce the asset policy (clean-room.md and licences.md).
+//! `cargo xtask assets`: check that every font, icon, picture and model is openly licensed and credited.
 //!
 //! `ATTRIBUTION.toml` lists every asset: committed or vendored files (`[[asset]]`), files that
-//! Cargo dependencies compile into PdfCraft (`[[bundled]]`), and files xtask downloads at build
+//! Cargo dependencies compile into PDFount (`[[bundled]]`), and files xtask downloads at build
 //! time (`[[fetched]]`). This gate fails when:
 //! - an asset-like file in the repository has no entry, or its SHA-256 is missing or differs;
 //! - a licence is not on the allowlist, or a declared licence file is missing;
 //! - an icon, image or font names Adobe as author or source, or an `adobe_data` entry is not on
-//!   the closed list approved in clean-room.md;
+//!   the closed list below;
 //! - a `[[bundled]]` crate version is not the one in Cargo.lock;
 //! - `ATTRIBUTION.md` is out of date (`--write` regenerates it).
 
@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// Licences allowed by licences.md (SPDX identifiers).
+/// Licences allowed for assets (SPDX identifiers).
 pub const ALLOWED_LICENCES: &[&str] = &[
     "ISC",
     "MIT",
@@ -36,12 +36,7 @@ pub const ALLOWED_LICENCES: &[&str] = &[
     "LicenseRef-Public-Domain",
 ];
 
-/// The closed list of Adobe-authored, non-visual technical data (clean-room.md): (crate, path).
-/// Storyteller's own brand marks (the ArtCraft name and logos): shipped in the app and docs, but
-/// not licensed for reuse by forks. Allowed only for `kind = "logo"` entries under `docs/brand/`
-/// (licences.md).
-pub const BRAND_LICENCE: &str = "LicenseRef-Storyteller-Trademark";
-
+/// The closed list of Adobe-authored, non-visual technical data, openly licensed: (crate, path).
 pub const ADOBE_DATA_ALLOWED: &[(&str, &str)] = &[("hayro-cmap", "assets/cmaps.brotli"), ("hayro-interpret", "src/font/generated/metrics.rs")];
 
 /// First-party files on that same closed list: generated tables of Adobe-authored non-visual
@@ -182,7 +177,7 @@ pub fn run(args: &[String]) -> Result<()> {
         for p in &problems {
             eprintln!("  ✗ {p}");
         }
-        bail!("{} asset policy violation(s); see AGENTS.md §1", problems.len())
+        bail!("{} asset policy violation(s); see ATTRIBUTION.toml", problems.len())
     }
 }
 
@@ -230,16 +225,16 @@ fn mentions_adobe(s: &str) -> bool {
 pub fn check(root: &Path, m: &Manifest, repo_files: &[String], lock: &BTreeSet<(String, String)>) -> Vec<String> {
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
-    // Kinds that may never come from Adobe (clean-room.md): visual design, and UI translations
+    // Kinds that may never come from Adobe: visual design, and UI translations
     // (which must be clean-room, never taken from a product's string tables).
     let visual = |kind: &str| matches!(kind, "icon" | "image" | "font" | "logo" | "cursor" | "video" | "translation");
-    // Typefaces under the SIL Open Font License are allowed whoever designed them (clean-room.md).
+    // Typefaces under the SIL Open Font License are allowed whoever designed them.
     let ofl_font =
         |kind: &str, licence: &str| kind == "font" && licence_ids(licence).next().is_some() && licence_ids(licence).all(|id| id == "OFL-1.1");
     let licence_ok = |what: &str, licence: &str, problems: &mut Vec<String>| {
         for id in licence_ids(licence) {
             if !ALLOWED_LICENCES.contains(&id) {
-                problems.push(format!("{what}: licence `{id}` is not on the allowlist (AGENTS.md §1.2)"));
+                problems.push(format!("{what}: licence `{id}` is not on the allowlist"));
             }
         }
     };
@@ -247,18 +242,15 @@ pub fn check(root: &Path, m: &Manifest, repo_files: &[String], lock: &BTreeSet<(
         if !seen.insert(a.path.clone()) {
             problems.push(format!("{}: listed twice", a.path));
         }
-        let brand = a.licence == BRAND_LICENCE && a.kind == "logo" && a.path.starts_with("docs/brand/");
-        if !brand {
-            licence_ok(&a.path, &a.licence, &mut problems);
-        }
+        licence_ok(&a.path, &a.licence, &mut problems);
         if !root.join(&a.licence_file).is_file() {
             problems.push(format!("{}: licence file {} is missing", a.path, a.licence_file));
         }
         if visual(&a.kind) && !ofl_font(&a.kind, &a.licence) && (mentions_adobe(&a.author) || mentions_adobe(&a.source) || mentions_adobe(&a.title)) {
-            problems.push(format!("{}: {} from Adobe is forbidden (AGENTS.md §1.1)", a.path, a.kind));
+            problems.push(format!("{}: {} from Adobe is forbidden", a.path, a.kind));
         }
         if a.adobe_data && !(ADOBE_DATA_FILES.contains(&a.path.as_str()) && a.kind == "data") {
-            problems.push(format!("{}: adobe_data is only allowed for the closed list in AGENTS.md §1.1", a.path));
+            problems.push(format!("{}: adobe_data is only allowed for the closed list", a.path));
         }
         match (std::fs::read(root.join(&a.path)), &a.sha256) {
             (Err(_), _) => problems.push(format!("{}: listed but missing", a.path)),
@@ -281,12 +273,12 @@ pub fn check(root: &Path, m: &Manifest, repo_files: &[String], lock: &BTreeSet<(
             problems.push(format!("{what}: crate version not in Cargo.lock (dependency changed: re-audit its bundled assets)"));
         }
         if visual(&b.kind) && !ofl_font(&b.kind, &b.licence) && (mentions_adobe(&b.author) || mentions_adobe(&b.source)) {
-            problems.push(format!("{what}: {} from Adobe is forbidden (AGENTS.md §1.1)", b.kind));
+            problems.push(format!("{what}: {} from Adobe is forbidden", b.kind));
         }
         let adobe = mentions_adobe(&b.author) && !ofl_font(&b.kind, &b.licence);
         let approved = ADOBE_DATA_ALLOWED.contains(&(b.krate.as_str(), b.path.as_str())) && b.kind == "data";
         if (adobe || b.adobe_data) && !(approved && b.adobe_data) {
-            problems.push(format!("{what}: Adobe-authored material outside the closed list in AGENTS.md §1.1"));
+            problems.push(format!("{what}: Adobe-authored material outside the closed list"));
         }
         if b.sha256.len() != 64 {
             problems.push(format!("{what}: sha256 must be 64 hex digits"));
@@ -295,7 +287,7 @@ pub fn check(root: &Path, m: &Manifest, repo_files: &[String], lock: &BTreeSet<(
     for f in &m.fetched {
         licence_ok(&f.file, &f.licence, &mut problems);
         if visual(&f.kind) && !ofl_font(&f.kind, &f.licence) && (mentions_adobe(&f.author) || mentions_adobe(&f.source) || mentions_adobe(&f.title)) {
-            problems.push(format!("{}: {} from Adobe is forbidden (AGENTS.md §1.1)", f.file, f.kind));
+            problems.push(format!("{}: {} from Adobe is forbidden", f.file, f.kind));
         }
         if f.sha256.len() != 64 || f.licence_sha256.len() != 64 {
             problems.push(format!("{}: sha256 and licence_sha256 must be 64 hex digits", f.file));
@@ -307,7 +299,7 @@ pub fn check(root: &Path, m: &Manifest, repo_files: &[String], lock: &BTreeSet<(
     for b in &m.build_input {
         licence_ok(&b.name, &b.licence, &mut problems);
         if visual(&b.kind) && !ofl_font(&b.kind, &b.licence) && (mentions_adobe(&b.author) || mentions_adobe(&b.source) || mentions_adobe(&b.title)) {
-            problems.push(format!("{}: {} from Adobe is forbidden (AGENTS.md §1.1)", b.name, b.kind));
+            problems.push(format!("{}: {} from Adobe is forbidden", b.name, b.kind));
         }
         if !b.source.starts_with("https://") || !b.attribution.starts_with("https://") {
             problems.push(format!("{}: URLs must be https", b.name));
@@ -366,7 +358,7 @@ pub fn models(args: &[String]) -> Result<()> {
 
 /// The credits shipped beside the models (their licences require attribution).
 fn models_attribution(m: &Manifest) -> String {
-    let mut s = String::from("PdfCraft's text recognition (Scan & OCR) uses these models, unmodified.\n");
+    let mut s = String::from("PDFount's text recognition (Scan & OCR) uses these models, unmodified.\n");
     for f in m.fetched.iter().filter(|f| f.kind == "model") {
         let _ = write!(
             s,
@@ -382,10 +374,8 @@ pub fn render_markdown(m: &Manifest) -> String {
     let mut s = String::new();
     s.push_str("# Attribution\n\n");
     s.push_str("<!-- Generated from ATTRIBUTION.toml by `cargo xtask assets --write`. Do not edit by hand. -->\n\n");
-    s.push_str("Every asset PdfCraft includes, bundles or uses to build its published material, with its author, source and licence. ");
-    s.push_str(
-        "The policy is in [AGENTS.md](AGENTS.md) §1. The machine-readable list, with the SHA-256 of every asset, is [ATTRIBUTION.toml](ATTRIBUTION.toml). ",
-    );
+    s.push_str("Every font, icon, picture and model in PDFount, with its author, source and licence. ");
+    s.push_str("The machine-readable list, with the SHA-256 of each file, is [ATTRIBUTION.toml](ATTRIBUTION.toml). ");
     s.push_str("Licence texts are kept beside the assets and summarised in [NOTICE](NOTICE).\n\n");
     let esc = |t: &str| t.replace('|', "\\|");
     s.push_str(&format!(
@@ -400,7 +390,7 @@ pub fn render_markdown(m: &Manifest) -> String {
         m.bundled.len()
     ));
     for b in &m.bundled {
-        let note = if b.adobe_data { " (non-visual data, AGENTS.md §1.1)" } else { "" };
+        let note = if b.adobe_data { " (non-visual data)" } else { "" };
         let _ = writeln!(
             s,
             "| `{}` {} | `{}` | {}{} | {} | {} | {} | {} |",
@@ -416,7 +406,7 @@ pub fn render_markdown(m: &Manifest) -> String {
         );
     }
     s.push_str(&format!(
-        "\n## Downloaded at build time ({})\n\nFonts are fetched by `cargo xtask demo-pdf` into `target/demo-fonts/`, OCR models by `cargo xtask models` into `assets/models/`; each is verified by SHA-256 and never committed.\n\n| File | Title | Author | Licence | Source | Used for |\n|---|---|---|---|---|---|\n",
+        "\n## Downloaded at build time ({})\n\nFetched by `cargo xtask models` into `assets/models/`, verified by SHA-256 and never committed.\n\n| File | Title | Author | Licence | Source | Used for |\n|---|---|---|---|---|---|\n",
         m.fetched.len()
     ));
     for f in &m.fetched {
@@ -565,21 +555,6 @@ mod tests {
         assert!(p.iter().any(|p| p.contains("SHA-256 does not match")), "{p:?}");
     }
 
-    #[test]
-    fn brand_licence_only_for_brand_logos() {
-        let root = super::root();
-        for (path, kind, pass) in [
-            ("docs/brand/artcraft-mark.svg", "logo", true),
-            ("docs/brand/artcraft-mark.svg", "icon", false),
-            ("assets/icons/mark.svg", "logo", false),
-        ] {
-            let mut a = asset(path, "Storyteller", kind, BRAND_LICENCE);
-            a.licence_file = "docs/brand/LICENSE-brand.txt".into();
-            let m = Manifest { asset: vec![a], ..Default::default() };
-            let p = check(&root, &m, &[], &BTreeSet::new());
-            assert_eq!(p.iter().all(|p| !p.contains("allowlist")), pass, "{path} {kind}: {p:?}");
-        }
-    }
 
     #[test]
     fn adobe_data_only_on_the_closed_list() {
