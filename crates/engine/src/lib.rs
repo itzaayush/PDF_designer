@@ -133,6 +133,9 @@ pub use pdfcraft_xfa::Report as XfaLayout;
 pub use object_clip::{ObjectClip, ObjectClipboard};
 pub use pdfcraft_edit::{EditableObject, MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget};
 
+/// Lets this process complete a document's fonts from the ones installed on the computer
+/// (`pdfcraft_fonts::installed`). The desktop app and the command-line tool call it at start.
+pub use pdfcraft_fonts::installed::allow as allow_installed_fonts;
 pub use pdfcraft_fonts::{MAX_SIGNATURE_CHARS, ScriptOutline, script_missing, script_outline, undrawable_message};
 
 /// Comment geometry helpers (text-box line breaking) for frontends.

@@ -227,13 +227,31 @@ pub fn embed_mapping(
     Ok(resource)
 }
 
-/// A complete font some letters of which a document needs.
+/// Where the glyphs of a [`Cut`] come from.
+#[derive(Clone, Copy, Debug)]
+pub enum Program<'a> {
+    /// A complete font from outside the document, installed or bundled: the glyphs in use go in.
+    Outside(&'static [u8]),
+    /// The program a font of the document already holds, which has more glyphs than that font has
+    /// codes for: `descriptor` is its `/FontDescriptor`. Nothing of the program is written again.
+    InFile { descriptor: ObjRef, bytes: &'a [u8] },
+}
+
+impl<'a> Program<'a> {
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Program::Outside(bytes) => bytes,
+            Program::InFile { bytes, .. } => bytes,
+        }
+    }
+}
+
+/// A font some letters of which a document needs.
 #[derive(Clone, Copy, Debug)]
 pub struct Cut<'a> {
-    /// The program the letters come from, installed or bundled.
-    pub program: &'static [u8],
-    /// The name the font gets in the document, without a subset tag: for the document's own font,
-    /// the name it already has there.
+    pub program: Program<'a>,
+    /// The name the font gets in the document: for the document's own font, the `/BaseFont` it
+    /// already has there. A new subset tag takes the place of the one it has.
     pub name: &'a str,
     /// The `/BaseFont` of the font these letters stand in for, when they are drawn in another one.
     pub stands_in_for: Option<&'a str>,
@@ -265,7 +283,8 @@ struct WrittenCut {
     top: ObjRef,
     cid: ObjRef,
     descriptor: ObjRef,
-    program: ObjRef,
+    /// Its own program; `None` when it draws with another font's.
+    program: Option<ObjRef>,
     /// The text and glyph of each code, from 1.
     glyphs: Vec<(String, u16)>,
 }
@@ -280,15 +299,25 @@ fn written_cut(doc: &Document, object: &Object, cut: &Cut) -> Option<WrittenCut>
     let cid = doc.resolve(font.get(b"DescendantFonts")?).as_array()?.first()?.as_ref()?;
     let descendant = doc.dict(&Object::Ref(cid))?;
     let id = doc.dict(descendant.get(CUT)?)?;
-    let (length, hash) = program_id(cut.program);
-    let same = id.int(b"Length") == Some(length) && matches!(id.get(b"Hash"), Some(Object::String(s)) if s.bytes == hash);
-    let named = |n: &[u8]| n.get(7..) == Some(resource_name(cut.name).as_bytes());
-    if !same || !font.name(b"BaseFont").is_some_and(named) {
-        return None;
-    }
     let descriptor = descendant.reference(b"FontDescriptor")?;
-    let described = doc.dict(&Object::Ref(descriptor))?;
-    let program = described.reference(b"FontFile2").or_else(|| described.reference(b"FontFile3"))?;
+    let program = match cut.program {
+        Program::Outside(program) => {
+            let (length, hash) = program_id(program);
+            let same = id.int(b"Length") == Some(length) && matches!(id.get(b"Hash"), Some(Object::String(s)) if s.bytes == hash);
+            let named = |n: &[u8]| n.get(7..) == Some(resource_name(cut.name).as_bytes());
+            if !same || !font.name(b"BaseFont").is_some_and(named) {
+                return None;
+            }
+            let described = doc.dict(&Object::Ref(descriptor))?;
+            Some(described.reference(b"FontFile2").or_else(|| described.reference(b"FontFile3"))?)
+        }
+        Program::InFile { descriptor: shared, .. } => {
+            if descriptor != shared {
+                return None;
+            }
+            None
+        }
+    };
     let stream = |object: Option<&Object>| match doc.resolve(object?).as_ref() {
         Object::Stream(s) => s.decoded_within(8 << 20).ok(),
         _ => None,
@@ -369,39 +398,75 @@ pub fn embed_cut(
     Ok((String::from_utf8_lossy(&key).into_owned(), codes))
 }
 
+/// `object` at `at`, or as a new object.
+fn place(doc: &mut Document, at: Option<ObjRef>, object: Object) -> ObjRef {
+    match at {
+        Some(at) => {
+            doc.set(at, object);
+            at
+        }
+        None => doc.add(object),
+    }
+}
+
 /// Writes the font for `glyphs` of `cut`, over `known` when the document has it already.
 fn write_cut(doc: &mut Document, cut: &Cut, name: &str, glyphs: &[(String, u16)], known: Option<WrittenCut>) -> Result<ObjRef, String> {
-    validate(cut.program)?;
-    let font = FontRef::new(cut.program).map_err(|e| e.to_string())?;
+    let font = FontRef::new(cut.program.bytes()).map_err(|e| e.to_string())?;
     let cff = font.glyf().is_err();
     let mappings: Vec<(String, skrifa::GlyphId)> = glyphs.iter().map(|(text, id)| (text.clone(), skrifa::GlyphId::from(*id))).collect();
     let CodedGlyphs { gids, widths, cff_widths, mappings } = coded_glyphs(&font, &mappings)?;
-    let ids: std::collections::BTreeSet<u16> = glyphs.iter().map(|(_, id)| *id).collect();
+    let mut id = Dict::new();
+    let (tagged, descriptor) = match cut.program {
+        // The document's own program, under the name it has there.
+        Program::InFile { descriptor, .. } => (cut.name.to_owned(), descriptor),
+        Program::Outside(program) => {
+            let ids: std::collections::BTreeSet<u16> = glyphs.iter().map(|(_, id)| *id).collect();
+            let (length, hash) = program_id(program);
+            let tagged = format!("{}+{name}", subset_tag(&hash, &ids));
+            id.set(b"Length".to_vec(), Object::Int(length));
+            id.set(b"Hash".to_vec(), Object::String(pdfcraft_cos::PdfString::literal(hash)));
+            (tagged.clone(), write_program(doc, program, &font, &ids, (&tagged, name), known.as_ref())?)
+        }
+    };
+    let encoding = cff.then(|| build_cid_encoding_cmap(&mappings).into_bytes());
+    let mut cid = build_cid_font_dict(doc, &tagged, Object::Ref(descriptor), cff, cff_widths, gids, widths);
+    cid.set(CUT.to_vec(), Object::Dict(id));
+    let cid = place(doc, known.as_ref().map(|k| k.cid), Object::Dict(cid));
+    let unicode = build_to_unicode_cmap(&mappings).into_bytes();
+    let mut top = build_type0_font_dict(doc, &tagged, Object::Ref(cid), encoding, unicode);
+    if let Some(original) = cut.stands_in_for {
+        top.set(STANDS_IN_FOR.to_vec(), Object::name(crate::font_name::untagged(original)));
+    }
+    Ok(place(doc, known.map(|k| k.top), Object::Dict(top)))
+}
+
+/// Writes the glyphs `ids` of `program` with their descriptor, and returns the descriptor. `names` are the
+/// font's with and without its subset tag.
+fn write_program(
+    doc: &mut Document,
+    program: &[u8],
+    font: &FontRef,
+    ids: &std::collections::BTreeSet<u16>,
+    (tagged, name): (&str, &str),
+    known: Option<&WrittenCut>,
+) -> Result<ObjRef, String> {
+    validate(program)?;
+    let cff = font.glyf().is_err();
     // A font that may only be embedded whole, or is numbered in a way only it knows, stays whole.
-    let small = crate::glyph_trim::keep_glyphs(cut.program, &ids);
-    let program = small.as_deref().unwrap_or(cut.program);
+    let small = crate::glyph_trim::keep_glyphs(program, ids);
+    let program = small.as_deref().unwrap_or(program);
     let mut file = Dict::new();
     file.set(b"Length1".to_vec(), Object::Int(i64::try_from(program.len()).unwrap_or(i64::MAX)));
     if cff {
         file.set(b"Subtype".to_vec(), Object::name("OpenType"));
     }
     let file = Object::Stream(pdfcraft_cos::Stream::flate(file, program));
-    let (length, hash) = program_id(cut.program);
-    let tag = subset_tag(&hash, &ids);
-    let tagged = format!("{tag}+{name}");
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     let scale = 1000.0 / f64::from(metrics.units_per_em);
     let bounds = metrics.bounds.ok_or("font has no outline bounds")?;
-    let place = |doc: &mut Document, at: Option<ObjRef>, object: Object| match at {
-        Some(at) => {
-            doc.set(at, object);
-            at
-        }
-        None => doc.add(object),
-    };
-    let program = place(doc, known.as_ref().map(|k| k.program), file);
+    let program = place(doc, known.and_then(|k| k.program), file);
     let mut descriptor = build_font_descriptor(&FontDescriptorSpec {
-        font_name: &tagged,
+        font_name: tagged,
         family: &crate::font_name::display_name(name),
         italic_angle: f64::from(metrics.italic_angle),
         ascent: f64::from(metrics.ascent) * scale,
@@ -414,20 +479,7 @@ fn write_cut(doc: &mut Document, cut: &Cut, name: &str, glyphs: &[(String, u16)]
     let slanted = metrics.italic_angle != 0.0 || crate::font_name::named_style(name).1;
     // ISO 32000-2 table 121: fixed pitch is bit 1, symbolic bit 3, italic bit 7.
     descriptor.set(b"Flags".to_vec(), Object::Int(4 | i64::from(metrics.is_monospace) | if slanted { 64 } else { 0 }));
-    let descriptor = place(doc, known.as_ref().map(|k| k.descriptor), Object::Dict(descriptor));
-    let encoding = cff.then(|| build_cid_encoding_cmap(&mappings).into_bytes());
-    let mut cid = build_cid_font_dict(doc, &tagged, Object::Ref(descriptor), cff, cff_widths, gids, widths);
-    let mut id = Dict::new();
-    id.set(b"Length".to_vec(), Object::Int(length));
-    id.set(b"Hash".to_vec(), Object::String(pdfcraft_cos::PdfString::literal(hash)));
-    cid.set(CUT.to_vec(), Object::Dict(id));
-    let cid = place(doc, known.as_ref().map(|k| k.cid), Object::Dict(cid));
-    let unicode = build_to_unicode_cmap(&mappings).into_bytes();
-    let mut top = build_type0_font_dict(doc, &tagged, Object::Ref(cid), encoding, unicode);
-    if let Some(original) = cut.stands_in_for {
-        top.set(STANDS_IN_FOR.to_vec(), Object::name(crate::font_name::untagged(original)));
-    }
-    Ok(place(doc, known.map(|k| k.top), Object::Dict(top)))
+    Ok(place(doc, known.map(|k| k.descriptor), Object::Dict(descriptor)))
 }
 
 /// Six letters that differ between different subsets of a face (ISO 32000-2 §9.9.2).
@@ -440,6 +492,28 @@ fn subset_tag(program: &[u8], glyphs: &std::collections::BTreeSet<u16>) -> Strin
         hash /= 26;
     }
     tag
+}
+
+/// The program and descriptor of a font of the document, when it embeds a TrueType one that maps
+/// characters to glyphs itself: it can have glyphs its font has no codes for.
+pub fn program_in_file(doc: &Document, font: &Dict) -> Option<(ObjRef, Vec<u8>)> {
+    let descendant = font.get(b"DescendantFonts").and_then(|d| doc.resolve(d).as_array().and_then(|a| a.first().and_then(|f| doc.dict(f))));
+    let descriptor = descendant.as_ref().unwrap_or(font).reference(b"FontDescriptor")?;
+    let described = doc.dict(&Object::Ref(descriptor))?;
+    let bytes = match doc.resolve(described.get(b"FontFile2")?).as_ref() {
+        Object::Stream(s) => s.decoded_within(16 << 20).ok()?,
+        _ => return None,
+    };
+    let usable = FontRef::new(&bytes).is_ok_and(|f| f.glyf().is_ok() && f.hmtx().is_ok() && f.charmap().mappings().next().is_some());
+    usable.then_some((descriptor, bytes))
+}
+
+/// Whether a TrueType `program` maps `ch` to a glyph it has an outline for: a subsetter leaves the
+/// glyphs it drops empty, and often their mapping behind.
+pub fn draws(program: &[u8], ch: char) -> bool {
+    let Ok(font) = FontRef::new(program) else { return false };
+    let Some(glyph) = font.charmap().map(ch).map(|g| g.to_u32() as usize).filter(|g| *g != 0) else { return false };
+    font.loca(None).is_ok_and(|loca| loca.get_raw(glyph).zip(loca.get_raw(glyph + 1)).is_some_and(|(start, end)| end > start))
 }
 
 /// The glyphs that show `letters` in `program`, each with its letter; an error names one it lacks.
@@ -686,7 +760,7 @@ mod tests {
     /// The letters of `text` cut from Liberation Serif for a page that names `name`.
     fn cut(doc: &mut Document, fonts: &mut Dict, elsewhere: &[ObjRef], stands_in_for: Option<&str>, text: &str) -> (String, Vec<u16>) {
         let face = crate::stand_in::bundled("LiberationSerif").unwrap();
-        let cut = Cut { program: face.bytes, name: "LiberationSerif", stands_in_for };
+        let cut = Cut { program: Program::Outside(face.bytes), name: "LiberationSerif", stands_in_for };
         embed_cut(doc, fonts, elsewhere, &cut, &letter_glyphs(face.bytes, text.chars()).unwrap()).unwrap()
     }
 

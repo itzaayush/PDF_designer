@@ -327,6 +327,9 @@ fn main() -> eframe::Result {
     }
     // aws-lc detects the CPU's features here, where it used to before `main` (`init_crypto`).
     pdfcraft_engine::sign::init_crypto();
+    // Edits complete a document's font from the same font installed here; reading their names
+    // starts now, so it is done before the first paragraph is opened.
+    pdfcraft_engine::allow_installed_fonts();
     let Some(raw_args) = prepare_launch() else { return Ok(()) };
     // Windows: the update helper is a copy of this program started with `--finish-update`.
     #[cfg(windows)]
