@@ -150,10 +150,10 @@ mod tests {
         assert!(app.apply_edit(&ctx, typed("Printed words")), "letters the font has need no question");
         assert!(app.prompts.substitute.is_none());
 
-        // Greek is in no standard font: another face would draw it.
-        let greek = typed("Printed \u{3c6}");
-        assert!(app.needs_substitute(0, &greek).is_some_and(|check| check.missing == ['\u{3c6}']));
-        assert!(!app.apply_edit(&ctx, greek));
+        // Devanagari is neither in the font nor in its twin: another face would draw it.
+        let hindi = typed("Printed \u{915}");
+        assert!(app.needs_substitute(0, &hindi).is_some_and(|check| check.missing == ['\u{915}']));
+        assert!(!app.apply_edit(&ctx, hindi));
         assert!(app.prompts.substitute.is_some(), "the question is asked");
         assert_eq!(text(&app), "Printed words", "nothing changes before the answer");
         Ok(())
@@ -162,12 +162,12 @@ mod tests {
     #[test]
     fn an_agreed_font_and_a_picked_one_are_not_asked_about() -> Result<(), Box<dyn std::error::Error>> {
         let (app, _) = app()?;
-        let mut agreed = typed("Printed \u{3c6}");
+        let mut agreed = typed("Printed \u{915}");
         if let Edit::EditTextBlock { style, .. } = &mut agreed {
             style.allow_substitute = true;
         }
         assert!(app.needs_substitute(0, &agreed).is_none());
-        let mut picked = typed("Printed \u{3c6}");
+        let mut picked = typed("Printed \u{915}");
         if let Edit::EditTextBlock { style, .. } = &mut picked {
             style.resource = Some("F1".into());
         }

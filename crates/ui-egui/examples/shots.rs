@@ -52,11 +52,11 @@ const SCENES: &[Scene] = &[
         s.option("mode", "edit");
         (0..3).for_each(|at| s.add_paragraph(at));
     }),
-    scene("edit-question", "word-calibri.pdf", |s| {
+    scene("edit-question", "word-verdana.pdf", |s| {
         s.option("mode", "edit");
         s.click_paragraph(1);
         s.write(" \u{17e}");
-        s.click_paragraph(2);
+        s.click_paragraph(0);
     }),
     scene("edit-added", "word-calibri.pdf", |s| s.command("edit.text")),
     scene("comment", "word-calibri.pdf", |s| {
@@ -67,7 +67,11 @@ const SCENES: &[Scene] = &[
     scene("forms", "word-calibri.pdf", |s| s.option("mode", "forms")),
     scene("protect", "word-calibri.pdf", |s| s.option("mode", "protect")),
     scene("palette", "word-calibri.pdf", |s| s.option("palette", "open")),
-    scene("menu", "word-calibri.pdf", |s| s.click("Menu")),
+    scene("menu", "word-calibri.pdf", |s| {
+        s.click("Main menu");
+        s.click("File");
+        s.click("Export");
+    }),
     scene("more", "word-calibri.pdf", |s| {
         s.option("mode", "edit");
         s.click("More");

@@ -466,10 +466,22 @@ pub(crate) fn soften_bar(shape: &mut Shape, t: &Tokens) {
     bar.corner_radius = UiTokens::corner(bar.rect.size().min_elem() / 2.0);
 }
 
-/// Finishes what the open dialogs and popovers painted: their scroll bars ([`soften_bar`]), and where a dialog's title
-/// stands. The framework centres the title in a strip along the top edge and keeps the whole padding of the body under
-/// it, which leaves the title high up and far from its text. The strip is low (`size.bar.dialog_title`), and the title
-/// comes down here to stand as far from the top as from the side, in line with the text.
+/// The row of a menu under the pointer or the keyboard is lit with square corners in a round popup: they become round.
+fn round_lit_row(shape: &mut Shape, t: &Tokens) {
+    if let Shape::Rect(row) = shape
+        && row.corner_radius == egui::CornerRadius::ZERO
+        && [t.color.state.hover, t.color.state.pressed].into_iter().any(|lit| row.fill == ink(lit))
+        && (t.typography.label.line_height..=t.size.control.md * 2.0).contains(&row.rect.height())
+    {
+        row.corner_radius = UiTokens::corner(t.shape.radius.control - t.space.gap.tight / 2.0);
+    }
+}
+
+/// Finishes what the open dialogs and popovers painted: their scroll bars ([`soften_bar`]), the lit rows of menus
+/// ([`round_lit_row`]), and where a dialog's title stands. The framework centres the title in a strip along the top edge
+/// and keeps the whole padding of the body under it, which leaves the title high up and far from its text. The strip is
+/// low (`size.bar.dialog_title`), and the title comes down here to stand as far from the top as from the side, in line
+/// with the text.
 pub(crate) fn finish_layers(ctx: &Context, t: &Tokens) {
     let strip = t.size.bar.dialog_title;
     let down = t.space.pad.dialog + (t.typography.heading.line_height - strip) / 2.0;
@@ -483,6 +495,7 @@ pub(crate) fn finish_layers(ctx: &Context, t: &Tokens) {
                 list.mutate_shape(ShapeIdx(at), |clipped| {
                     walk_clipped(clipped, &mut |clip, shape| {
                         soften_bar(shape, t);
+                        round_lit_row(shape, t);
                         match shape {
                             Shape::Rect(rect) if is_strip(rect, strip) => under = Some(rect.rect),
                             Shape::Text(title) if under.is_some_and(|strip| strip.contains(title.visual_bounding_rect().center())) => {
