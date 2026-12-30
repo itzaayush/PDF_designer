@@ -410,8 +410,7 @@ impl Drawing<'_> {
         let mut changes = Changes::default();
         // Rows that start somewhere else than in the source say why: a later edit has to know.
         for (n, (row, first)) in layout.rows.iter().zip(&firsts).enumerate().skip(1) {
-            let as_before = row.source.is_some_and(|r| r > 0 && self.setting.hard.get(r).copied().unwrap_or(true) != row.wrapped);
-            let Some((show, at)) = first.filter(|_| !as_before) else { continue };
+            let Some((show, at)) = first.filter(|_| row.fresh) else { continue };
             let gap = row.wrapped.then(|| self.wrapped_spaces(items, layout, n));
             if let Some((_, piece)) = pieces.get_mut(show).and_then(|p| p.get_mut(at)) {
                 let mut marks = write::mark_break(gap).to_vec();

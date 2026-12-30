@@ -237,12 +237,21 @@ fn redraw(stand: &Stand, pieces: &[Piece], now: Move, fresh: bool, follows: bool
     };
     for piece in pieces {
         let (x, y) = (start + piece.x - now.0, piece.y - now.1);
-        if (y - line.1).abs() > 1e-5 {
+        let n = -1000.0 * (x - pen) / em;
+        if !n.is_finite() {
+            return None;
+        }
+        let steps = n.abs() > 0.005;
+        // A step to the first glyph is a move of its own: before the text of an array it would read as a space.
+        if (y - line.1).abs() > 1e-5 || (steps && text.is_empty()) {
             flush(&mut text, &mut out);
             let (dx, dy) = (written(x - line.0), written(y - line.1));
             out.push(td(dx, dy));
             line = (line.0 + dx, line.1 + dy);
             pen = line.0;
+        } else if steps {
+            text.push(number(n));
+            pen -= written(n) / 1000.0 * em;
         }
         if !piece.opens.is_empty() {
             flush(&mut text, &mut out);
@@ -257,14 +266,6 @@ fn redraw(stand: &Stand, pieces: &[Piece], now: Move, fresh: bool, follows: bool
             flush(&mut text, &mut out);
             rise = piece.rise;
             out.push(Op::new("Ts", vec![number(stand.rise + rise)]));
-        }
-        let n = -1000.0 * (x - pen) / em;
-        if !n.is_finite() {
-            return None;
-        }
-        if n.abs() > 0.005 {
-            text.push(number(n));
-            pen -= written(n) / 1000.0 * em;
         }
         match text.last_mut() {
             Some(Object::String(last)) => last.bytes.extend_from_slice(&piece.code),

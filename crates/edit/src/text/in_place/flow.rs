@@ -24,6 +24,9 @@ pub(super) struct Setting {
     /// The edges text is set between.
     pub(super) left: f64,
     pub(super) right: f64,
+    /// The farthest the right edge can be, for all the breaks of the paragraph say: a row up to there needs no other
+    /// break than it had.
+    pub(super) bound: f64,
     /// Where a row starts that continues the one above.
     pub(super) body: f64,
     /// Nothing may be printed past it: a column beside this one, a rule, the edge of the page.
@@ -95,6 +98,8 @@ pub(super) struct NewRow {
     pub(super) source: Option<usize>,
     /// It continues the row above.
     pub(super) wrapped: bool,
+    /// The break before it is not one the source had.
+    pub(super) fresh: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,11 +176,12 @@ impl Flow<'_> {
                 _ => self.setting.lead + self.setting.apart,
             };
             let across = out.rows.last().map_or_else(|| self.across(0), |row| row.across - step);
+            let fresh = !out.rows.is_empty() && old.is_none_or(|r| wrapped == self.hard(r) || (wrapped && above.is_none_or(|a| a + 1 != r)));
             if let Some(r) = starts
                 && let Some(next) = self.unchanged(r)
                 && !self.pulls(r, next)
             {
-                self.follow(r, out.rows.len(), across, wrapped, &mut out);
+                self.follow(r, out.rows.len(), across, (wrapped, fresh), &mut out);
                 (i, old, above) = (next, Some(r + 1), Some(r));
                 wrapped = !self.hard(r + 1);
                 if matches!(self.items.get(i), Some(Item::Hard { .. })) {
@@ -184,7 +190,7 @@ impl Flow<'_> {
                 continue;
             }
             let (to, end, same) = self.end(i, old, wrapped);
-            self.lay(i..to, &end, old, wrapped, across, &mut out);
+            self.lay(i..to, &end, old, (wrapped, fresh), across, &mut out);
             above = old.filter(|_| same);
             i = to;
             (old, wrapped) = match end {
@@ -268,7 +274,7 @@ impl Flow<'_> {
     }
 
     /// Places source row `r` as it was, at `across`.
-    fn follow(&self, r: usize, n: usize, across: f64, wrapped: bool, out: &mut Layout) {
+    fn follow(&self, r: usize, n: usize, across: f64, (wrapped, fresh): (bool, bool), out: &mut Layout) {
         let Some(row) = self.par.rows.get(r) else { return };
         for c in row.clusters.clone() {
             if let Some(cluster) = self.par.clusters.get(c)
@@ -277,7 +283,7 @@ impl Flow<'_> {
                 *slot = Some(Placed { row: n, start: cluster.start });
             }
         }
-        out.rows.push(NewRow { across, start: row.start, end: row.end, source: Some(r), wrapped });
+        out.rows.push(NewRow { across, start: row.start, end: row.end, source: Some(r), wrapped, fresh });
     }
 
     /// The room for a row, given the source row it is and whether it continues the one above.
@@ -320,10 +326,16 @@ impl Flow<'_> {
             let (new, was) = (self.width(i..next), self.source_width(r));
             let (size, reached) = self.par.rows.get(r).map_or((0.0, 0.0), |r| (r.size, r.end));
             let from_left = matches!(self.setting.align, Align::Left | Align::Justify);
-            let slack = if self.setting.align == Align::Justify { room * SMALL_CHANGE } else { (room * SMALL_CHANGE).min(size * OVERHANG) };
-            let fits = new <= room.max(was) + slack && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached));
-            let small = fits && (new - was).abs() <= new.max(was) * SMALL_CHANGE;
-            if self.setting.one_line || (small && !self.pulls_after(r, next, i, room)) {
+            let small = (new - was).abs() <= new.max(was) * SMALL_CHANGE;
+            let slack = match (small, self.setting.align) {
+                (false, _) => self.setting.bound - self.setting.right,
+                (true, Align::Justify) => room * SMALL_CHANGE,
+                (true, _) => (room * SMALL_CHANGE).min(size * OVERHANG).max(self.setting.bound - self.setting.right),
+            };
+            let fits = new <= room.max(was) + slack + CLOSE && (!from_left || self.start(old, wrapped) + new <= self.setting.wall.max(reached) + CLOSE);
+            let word = (next..stop).take_while(|i| !self.blank(*i)).last().map_or(0.0, |last| self.width(next..last + 1));
+            let more = new + self.spaces.typical + word <= room - CLOSE;
+            if self.setting.one_line || (fits && (!more || (small && !self.pulls_after(r, next, i, room)))) {
                 return (next, End::Wrap, true);
             }
         }
@@ -363,7 +375,7 @@ impl Flow<'_> {
     }
 
     /// Places `items` as row `across`.
-    fn lay(&self, items: Range<usize>, end: &End, old: Option<usize>, wrapped: bool, across: f64, out: &mut Layout) {
+    fn lay(&self, items: Range<usize>, end: &End, old: Option<usize>, (wrapped, fresh): (bool, bool), across: f64, out: &mut Layout) {
         let first = items.clone().find(|i| !self.blank(*i));
         let last = items.clone().rev().find(|i| !self.blank(*i));
         let width = self.width(items.clone());
@@ -396,7 +408,7 @@ impl Flow<'_> {
         }
         let start = start + indent;
         let end = last.and_then(|i| Some(out.places.get(i).copied()??.start + self.ink_width(i))).unwrap_or(start);
-        out.rows.push(NewRow { across, start, end, source: None, wrapped });
+        out.rows.push(NewRow { across, start, end, source: None, wrapped, fresh });
     }
 
     /// From the start of item `i` to the start of the one after it, in the same row, which ends before item `end`.

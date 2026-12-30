@@ -110,14 +110,13 @@ impl Around<'_> {
             };
             [left + pad.clamp(0.5, 24.0), right - pad.clamp(0.5, 24.0)]
         });
-        let right = match align {
-            Align::Right => own_right,
+        let (right, sure) = match align {
             // The rows that wrap end at the edge.
-            Align::Justify => (1..par.rows.len()).filter(|r| wraps(*r, own_right)).filter_map(|r| par.rows.get(r - 1)).map(|r| r.end).fold(f64::NEG_INFINITY, f64::max).max(own_right),
+            Align::Right | Align::Justify => (own_right, true),
             _ => self.right_edge(own_left, own_right, least, inner.map(|i| i[1]), size),
-        }
-        .min(wall)
-        .max(own_right);
+        };
+        let right = right.min(wall).max(own_right);
+        let bound = if sure || !least.is_finite() { right } else { (least - 0.1).min(wall).max(right) };
         let page_left = self.page_left(own_left);
         let left = match align {
             Align::Left | Align::Justify => own_left,
@@ -129,7 +128,7 @@ impl Around<'_> {
         let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, right)).collect();
         let body = self.body(&hard, size);
         let apart = size / 2.0;
-        Setting { align, left, right, body, wall, lead: self.lead(&hard, size), apart, hard, one_line: false }
+        Setting { align, left, right, bound, body, wall, lead: self.lead(&hard, size), apart, hard, one_line: false }
     }
 
     /// What the text says of the break before row `r`: whether it only wrapped, as an earlier edit marked it.
@@ -204,11 +203,11 @@ impl Around<'_> {
     }
 
     /// The edge the paragraph's rows wrap at: not before `own`, its longest row, and before `least`, what its shortest
-    /// overlong row would have reached.
-    fn right_edge(&self, left: f64, own: f64, least: f64, inner: Option<f64>, size: f64) -> f64 {
+    /// overlong row would have reached. Also whether more than those rows say so.
+    fn right_edge(&self, left: f64, own: f64, least: f64, inner: Option<f64>, size: f64) -> (f64, bool) {
         let fits = |x: &f64| *x >= own - SAME && *x < least - 0.05;
         if let Some(inner) = inner.filter(fits) {
-            return inner;
+            return (inner, true);
         }
         // The same distance from the page's right edge as the text has from its left one.
         let mirrored = self.page[2] - (self.page_left(left) - self.page[0]);
@@ -236,10 +235,10 @@ impl Around<'_> {
             }
         }
         if fits(&mirrored) && mirrored >= reached - SAME && (mirrored < bound || !bound.is_finite()) {
-            return mirrored;
+            return (mirrored, true);
         }
         // Nothing tells more: as far as text of this column goes.
-        if reached > own + SAME || least.is_finite() { reached } else { mirrored.max(own) }
+        if reached > own + SAME || least.is_finite() { (reached, false) } else { (mirrored.max(own), true) }
     }
 
     /// Whether the rows are set from the left, the right, the middle or between both edges.
