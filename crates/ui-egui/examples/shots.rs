@@ -33,6 +33,16 @@ const SCENES: &[Scene] = &[
         s.recents();
         s.option("home", "on");
     }),
+    scene("start-hover", "word-calibri.pdf", |s| {
+        s.recents();
+        s.option("home", "on");
+        s.point_at("word-calibri.pdf, 3 pages · 244.9 KB");
+    }),
+    scene("start-pinned", "word-calibri.pdf", |s| {
+        s.recents();
+        s.pin();
+        s.option("home", "on");
+    }),
     scene("read", "word-georgia.pdf", |s| s.option("mode", "read")),
     scene("edit", "word-calibri.pdf", |s| s.option("mode", "edit")),
     scene("edit-paragraph", "word-calibri.pdf", |s| {
@@ -184,6 +194,29 @@ impl Stage {
     fn write(&mut self, text: &str) {
         self.h.event(egui::Event::Text(text.to_owned()));
         self.h.run_steps(6);
+    }
+
+    /// Rests the pointer on what is called `name`.
+    fn point_at(&mut self, name: &str) {
+        settle(&mut self.h);
+        let found = self.h.query_all_by_label(name).last().map(|node| node.rect().center());
+        match found {
+            Some(at) => {
+                self.h.hover_at(at);
+                self.h.run_steps(12);
+            }
+            None => eprintln!("  nothing is called {name}"),
+        }
+    }
+
+    /// Puts a tool and the folder of the samples on the start page.
+    fn pin(&mut self) {
+        let folder = self.samples.first().and_then(|path| path.parent()).and_then(|folder| std::fs::canonicalize(folder).ok());
+        let app = self.h.state_mut();
+        app.pin_tool("redact");
+        if let Some(folder) = folder {
+            app.pin_folder(&folder.to_string_lossy());
+        }
     }
 
     /// Fills the list of recent files with the samples.

@@ -546,7 +546,6 @@ fn walk(shape: &mut Shape, change: &mut dyn FnMut(&mut Shape)) {
 pub(crate) enum Weight {
     Regular,
     Medium,
-    Semibold,
 }
 
 /// A painter that takes the theme's colours and type.
@@ -578,6 +577,24 @@ impl Brush {
 
     pub fn edge(&self, rect: Rect, radius: f32, width: f32, color: impl Into<Ink>) {
         self.painter.rect_stroke(rect, UiTokens::corner(radius), Stroke::new(width, color.into().0), StrokeKind::Inside);
+    }
+
+    /// A dashed edge: here something can be dropped.
+    pub fn dashes(&self, rect: Rect, radius: f32, width: f32, color: impl Into<Ink>) {
+        const STEPS: u8 = 8;
+        let rect = rect.shrink(width / 2.0);
+        let radius = (radius - width / 2.0).clamp(0.0, rect.size().min_elem() / 2.0);
+        let inner = rect.shrink(radius);
+        let corners = [inner.right_top(), inner.right_bottom(), inner.left_bottom(), inner.left_top()];
+        let mut path = Vec::with_capacity(4 * (usize::from(STEPS) + 1) + 1);
+        for (corner, start) in corners.into_iter().zip([-0.25, 0.0, 0.25, 0.5]) {
+            path.extend((0..=STEPS).map(|step| {
+                let turn = std::f32::consts::TAU * (start + 0.25 * f32::from(step) / f32::from(STEPS));
+                corner + Vec2::angled(turn) * radius
+            }));
+        }
+        path.extend(path.first().copied());
+        self.painter.extend(Shape::dashed_line(&path, Stroke::new(width, color.into().0), width * 4.0, width * 3.0));
     }
 
     /// The ring round what the keyboard is at.
@@ -614,7 +631,6 @@ impl Brush {
             (TypeRole::Mono, _) => FontFamily::Monospace,
             (_, Weight::Regular) => FontFamily::Proportional,
             (_, Weight::Medium) => FontFamily::Name(crate::fonts::MEDIUM.into()),
-            (_, Weight::Semibold) => FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()),
         };
         FontId::new(size, family)
     }
@@ -667,14 +683,6 @@ impl Brush {
     pub fn picture(&self, rect: Rect, radius: f32, texture: &CachedTexture) {
         let shape = egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, texture.uv());
         self.painter.add(shape);
-    }
-
-    /// The top of `texture` in `rect`, as wide as it, with round corners.
-    pub fn picture_top(&self, rect: Rect, radius: f32, texture: &CachedTexture) {
-        let (uv, size) = (texture.uv(), texture.size_vec2());
-        let share = (rect.height() / rect.width().max(1.0) * size.x / size.y.max(1.0)).clamp(0.0, 1.0);
-        let uv = Rect::from_min_size(uv.min, vec2(uv.width(), uv.height() * share));
-        self.painter.add(egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, uv));
     }
 
     /// The room a chip with `word`, and an icon before it, takes.
