@@ -123,7 +123,7 @@ fn pages(app: &mut PdfCraftApp, ui: &mut Ui, rect: Rect) {
         let block = Rect::from_min_size(origin, vec2(rect.width(), total));
         let spots: Vec<Spot> = (first..last)
             .map(|page| {
-                let name = crate::i18n::fmt(tl!("Page {n}"), &[("n", &source.page_label(page))]);
+                let name = crate::i18n::fmt(tl!("Go to page {p}"), &[("p", &source.page_label(page))]);
                 let around = Rect::from_min_size(pos2(0.0, t.space.gap.tight + pitch * page as f32), vec2(rect.width(), pitch));
                 Spot::new(around, name).selected(page == current)
             })
