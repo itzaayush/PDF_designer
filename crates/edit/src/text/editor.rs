@@ -109,6 +109,21 @@ pub struct TextEditLayout {
 }
 
 impl TextEditLayout {
+    /// Puts `blocks`, the paragraphs of the page, where they are once the edit is applied: those below a paragraph that
+    /// gains a row move down with it.
+    pub fn make_way(&self, blocks: &mut [TextBlock]) {
+        let Some(letters) = self.letters.as_ref().filter(|letters| letters.pushed > 0.0) else { return };
+        let [along, up] = letters.direction;
+        let (dx, dy) = (up * letters.pushed, -along * letters.pushed);
+        for block in letters.moved.iter().copied() {
+            if let Some([x0, y0, x1, y1]) = blocks.get_mut(block).map(|block| &mut block.rect) {
+                (*x0, *y0, *x1, *y1) = (*x0 + dx, *y0 + dy, *x1 + dx, *y1 + dy);
+            }
+        }
+    }
+}
+
+impl TextEditLayout {
     pub(super) fn of(source_rect: [f64; 4], draft_rect: Option<[f64; 4]>, letters: Option<DraftLetters>) -> Self {
         let past = |r: [f64; 4]| {
             let [x0, y0, x1, y1] = source_rect;
