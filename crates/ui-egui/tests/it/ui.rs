@@ -2826,7 +2826,10 @@ fn a_short_windows_page_strip_scrolls_between_its_buttons() {
     let mut h = harness(|app| {
         let ctx = egui::Context::default();
         app.open_bytes(&ctx, "pages.pdf", None, pages_fixture(12)).unwrap();
-        assert!(app.apply_edit(&ctx, pdfcraft_engine::Edit::AddBookmark { parent: vec![], index: 0, title: "Start".into(), page: 0, left: None, top: None }));
+        assert!(app.apply_edit(
+            &ctx,
+            pdfcraft_engine::Edit::AddBookmark { parent: vec![], index: 0, title: "Start".into(), page: 0, left: None, top: None }
+        ));
         app.choose_right_panel(None);
     });
     h.set_size(egui::vec2(1400.0, 360.0));
