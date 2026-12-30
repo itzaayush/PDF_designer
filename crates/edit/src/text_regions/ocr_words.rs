@@ -322,7 +322,7 @@ pub(crate) fn rewrite_changed_words(
         }
         if !again {
             *doc = trial;
-            return Some(LineEdit { substituted });
+            return Some(LineEdit::of(substituted));
         }
     }
     None

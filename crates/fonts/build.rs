@@ -5,6 +5,10 @@
 //! limits (Cloudflare Pages: 25 MiB per file). Native builds also read the optional
 //! `fonts/simplified-chinese-manifest.txt` (LXGW WenKai Lite); it is never embedded on wasm.
 //! `CRAFT_FONTS_REQUIRED` makes both the checkout and that native manifest required.
+//!
+//! The fonts that draw the letters a document's own font lacks are in this repository
+//! (`assets/fonts/documents`, with their licences and a manifest of the same format) and are in
+//! every build, as `DOCUMENT_FONTS`.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -27,6 +31,12 @@ fn main() {
         }
     } else if required {
         println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
+    }
+    src.push_str("];\npub static DOCUMENT_FONTS: &[EmbeddedFace] = &[\n");
+    let documents = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join("../../assets/fonts/documents");
+    match manifest(&documents, &documents.join("manifest.txt"), false, false) {
+        Ok(entries) => src.push_str(&entries),
+        Err(e) => println!("cargo::error=the bundled document fonts: {e}"),
     }
     src.push_str("];\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
