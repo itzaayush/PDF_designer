@@ -94,8 +94,10 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --no-fail-fast ${{ matrix.packages }} 2>&1 | tee tests.log && exit 0
-          failed=$(sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | head -n 300)
-          echo "::error title=Failing tests::${failed//$'\n'/%0A}"
+          sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p; /^error(\[|: could not)/p' tests.log | sort -u | awk '
+            length(names) + length($0) > 3500 { print "::error title=Failing tests::" names; names = "" }
+            { names = names (names ? "%0A" : "") $0 }
+            END { if (names) print "::error title=Failing tests::" names }'
           exit 1
 
   scores:
