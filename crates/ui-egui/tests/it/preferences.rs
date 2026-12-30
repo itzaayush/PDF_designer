@@ -119,7 +119,7 @@ fn cases() -> Vec<Case> {
             page: "Documents and view",
             edit: |h| {
                 // A choice row is a drop-down: its options show once it opens.
-                choose(h, "Default workspace mode", "E-Sign");
+                choose(h, "Default workspace mode", "Forms");
             },
             applied: |a| a.default_mode == Mode::Forms,
         },
@@ -149,12 +149,12 @@ fn cases() -> Vec<Case> {
             page: "General & Interface",
             edit: |h| {
                 // Each side row is a drop-down of Left and Right.
-                choose(h, "Tools panel side", "Right");
-                choose(h, "Navigation rail side", "Left");
+                choose(h, "Tools panel side", "Left");
+                choose(h, "Page strip side", "Right");
             },
             applied: |a| {
                 let dock = side_panels::state(a);
-                dock["tools_side"] == "right" && dock["rail_side"] == "left"
+                dock["tools_side"] == "left" && dock["rail_side"] == "right"
             },
         },
         Case {
@@ -183,7 +183,12 @@ fn cases() -> Vec<Case> {
             edit: |h| type_into(h, "Pattern", "dd.mm.yyyy"),
             applied: |a| a.session.date_format() == "dd.mm.yyyy",
         },
-        Case { name: "javascript", page: "JavaScript", edit: |h| click(h, "Use JavaScript"), applied: |a| !a.session.javascript() },
+        Case {
+            name: "javascript",
+            page: "Documents and view",
+            edit: |h| click(h, "Run the scripts in PDF forms"),
+            applied: |a| !a.session.javascript(),
+        },
     ]
 }
 

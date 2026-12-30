@@ -105,11 +105,15 @@ fn a_pinned_folder_lists_its_newest_pdfs_on_home() {
     let folder = dir.path();
     let picked = Picked::Paths(vec![PathBuf::from(&folder)]);
     let mut s = session(ScriptedFiles::answering([picked]), |_| {});
-    let hint = s.h.get_by_label_contains("such as where your scanner").rect();
-    let heading = s.h.get_by_role_and_label(egui::accesskit::Role::Heading, "Folders").rect();
-    assert!((hint.left() - heading.left()).abs() <= 1.0, "the instructions align with the heading: {hint:?}, {heading:?}");
+    let heading = |s: &Session, name: &str| s.h.query_by_role_and_label(egui::accesskit::Role::Heading, name).map(|n| n.rect().left());
+    assert_eq!(heading(&s, "Folders"), None, "no heading over nothing");
+    s.h.get_by_role_and_label(egui::accesskit::Role::Button, "Pin a folder…").hover();
+    s.h.run_steps(8);
+    s.h.get_by_label_contains("such as where your scanner");
     s.h.get_by_role_and_label(egui::accesskit::Role::Button, "Pin a folder…").click();
     s.settle();
+    let (folders, recent) = (heading(&s, "Folders").expect("the folders have a heading"), heading(&s, "Recent").expect("so does Recent"));
+    assert!((folders - recent).abs() <= 1.0, "the headings align: {folders}, {recent}");
     assert_eq!(s.h.state().pinned.folders, std::slice::from_ref(&folder));
     assert_eq!(listed(&s, &folder), ["newer.PDF", "older.pdf"], "newest first; no text files, hidden files or folders");
     assert_eq!(s.h.state().pinned.listing(&folder).map(|l| l.total), Some(2));
