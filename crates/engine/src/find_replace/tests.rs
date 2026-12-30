@@ -203,10 +203,10 @@ fn line_rects(s: &Session, id: DocId, word: &str) -> Vec<[f64; 4]> {
     s.get(id).unwrap().text_lines(0).into_iter().filter(|l| l.text.contains(word)).map(|l| l.rect).collect()
 }
 
-/// A paragraph of several rows keeps its width and gains rows below; what is under it stays where
-/// it was, so the new rows run over it.
+/// A paragraph of several rows keeps its width and gains rows below; what is under it moves down by
+/// as much, so the new rows don't run over it.
 #[test]
-fn a_longer_replacement_adds_rows_and_moves_nothing_else() {
+fn a_longer_replacement_adds_rows_and_moves_what_is_below_down() {
     let content =
         "BT /F1 12 Tf 14 TL 72 700 Td (alpha beta gamma delta) Tj T* (epsilon zeta eta theta) Tj ET BT /F1 12 Tf 72 650 Td (next paragraph) Tj ET";
     let (mut s, id) = open(pdf(content));
@@ -220,11 +220,14 @@ fn a_longer_replacement_adds_rows_and_moves_nothing_else() {
     let rows: Vec<_> = lines.iter().filter(|l| !l.text.contains("next paragraph")).collect();
     assert!(rows.len() >= 5, "{rows:?}");
     assert!(rows.iter().all(|l| l.rect[2] <= right + 1.0), "the rows keep the width: {rows:?}");
-    assert!(rows.iter().any(|l| l.rect[1] < next[0][1]), "the new rows go past what was below: {rows:?}");
-    assert_eq!(line_rects(&s, id, "next paragraph"), next);
+    assert!(rows.iter().any(|l| l.rect[1] < next[0][1]), "the new rows go past where it was: {rows:?}");
+    let added = 14.0 * (rows.len() - 2) as f64;
+    let [x0, y0, x1, y1] = next[0];
+    let below = line_rects(&s, id, "next paragraph");
+    assert!(below.len() == 1 && below[0].iter().zip([x0, y0 - added, x1, y1 - added]).all(|(a, b)| (a - b).abs() < 0.01), "{below:?}, {added} lower");
 }
 
-/// One row grows to the right up to the margin, then wraps; a word wider than that stays whole.
+/// One row grows to the right up to the margin, then wraps; a word wider than that breaks rather than run off the page.
 #[test]
 fn a_longer_replacement_grows_one_row_to_the_margin() {
     let (mut s, id) = open(pdf("BT /F1 12 Tf 72 700 Td (short) Tj ET"));
@@ -237,8 +240,8 @@ fn a_longer_replacement_grows_one_row_to_the_margin() {
     let (mut s, id) = open(pdf("BT /F1 12 Tf 72 700 Td (short) Tj ET"));
     replace_all(&mut s, id, &query("short", &"w".repeat(80)));
     let lines = s.get(id).unwrap().text_lines(0);
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].rect[2] > 595.0, "the word runs past the page: {lines:?}");
+    assert!(lines.len() == 2 && lines.iter().all(|l| l.rect[2] <= 595.0), "the word stays on the page: {lines:?}");
+    assert_eq!(lines.iter().map(|l| l.text.trim().len()).sum::<usize>(), 80, "with every letter: {lines:?}");
 }
 
 /// A match can run over a row's end hyphen, typed as the find bar reads it (the break is a space);

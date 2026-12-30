@@ -190,6 +190,8 @@ pub(crate) struct Editor {
     pub(crate) text_blocks: TextBlocksCache,
     /// See [`FontCheckCache`].
     pub(crate) font_check: FontCheckCache,
+    /// See [`DraftCache`].
+    pub(crate) drafts: DraftCache,
     /// A signed file that opening appended revisions to (an XFA form's layout, the values from
     /// its data, its open scripts): the file as it was read, which the signatures are validated
     /// against until the user changes something or saves (#2759).
@@ -240,6 +242,26 @@ impl Clone for FontCheckCache {
     }
 }
 
+/// The paragraph whose draft was last laid out ([`crate::Document::text_edit_layout`]), read once for all its drafts
+/// while the document is unchanged: another one comes with every key, and each is asked for more than once.
+#[derive(Default)]
+pub(crate) struct DraftCache(std::sync::Mutex<Option<CachedDraft>>);
+
+struct CachedDraft {
+    state: pdfcraft_cos::ReadState,
+    /// The page and the paragraph (0-based), and the fonts of the page the drafts choose.
+    of: (usize, usize, Vec<String>),
+    session: pdfcraft_edit::TextSession,
+    last: Option<(String, pdfcraft_edit::BlockStyle, pdfcraft_edit::text::TextEditLayout)>,
+}
+
+impl Clone for DraftCache {
+    /// A copy of the document reads for itself.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// The document state, the page (0-based) and its text blocks.
 type CachedTextBlocks = (pdfcraft_cos::ReadState, usize, Arc<Vec<pdfcraft_edit::TextBlock>>);
 
@@ -264,6 +286,34 @@ impl Editor {
         let check = checker.check(text);
         *cache = Some((self.cos.read_state(), page, block, checker));
         Ok(check)
+    }
+
+    /// Lays out `text` as the text of paragraph `block` on `page` (both 0-based), without writing it.
+    pub(crate) fn draft_layout(
+        &self,
+        page: usize,
+        block: usize,
+        text: &str,
+        style: &pdfcraft_edit::BlockStyle,
+    ) -> Result<pdfcraft_edit::text::TextEditLayout, EditError> {
+        let chosen = crate::full_fonts::style_fonts(style);
+        let of = (page, block, chosen.iter().map(|font| (*font).to_owned()).collect::<Vec<_>>());
+        let mut cache = self.drafts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cached = match cache.take().filter(|c| c.of == of && c.state.matches(&self.cos)) {
+            Some(cached) => cached,
+            None => {
+                let cos = crate::full_fonts::completed(&self.cos, page, &self.loaded_fonts, &chosen);
+                CachedDraft { state: self.cos.read_state(), of, session: pdfcraft_edit::TextSession::open(&cos, page, block)?, last: None }
+            }
+        };
+        let known = cached.last.as_ref().filter(|(t, s, _)| t == text && s == style).map(|(.., layout)| layout.clone());
+        let layout = match known {
+            Some(layout) => Ok(layout),
+            None => cached.session.layout(text, style),
+        };
+        cached.last = layout.as_ref().ok().map(|layout| (text.to_owned(), style.clone(), layout.clone()));
+        *cache = Some(cached);
+        Ok(layout?)
     }
 
     /// `step` was undone or redone. When it is one that brought the original back, the original and the saved file

@@ -11,7 +11,7 @@ use pdfcraft_fonts::stand_in::{Wanted, stand_in};
 
 use super::fallback::{encode_typed, source_family, type3_faces};
 use super::lines::page_dict;
-use super::{Dict, Document, EditError, HashMap, Metrics, Object, TextLine, japanese_glyph_from};
+use super::{Dict, Document, DraftFace, DraftFont, EditError, HashMap, Metrics, Object, TextLine, japanese_glyph_from};
 use crate::added::Family;
 use crate::font_check::FontMatch;
 
@@ -58,27 +58,53 @@ pub(crate) enum Place {
 /// A font program letters are taken from.
 #[derive(Clone)]
 struct Used {
-    bytes: Bytes,
+    bytes: FaceProgram,
     /// The name it gets in the document.
     name: String,
     stands_in_for: Option<String>,
 }
 
 #[derive(Clone)]
-enum Bytes {
+pub(crate) enum FaceProgram {
     /// Installed or bundled.
     Outside(&'static [u8]),
     /// The document's own.
     InFile(Arc<ProgramInFile>),
+    /// Of a font of another page, made readable for an editor. No letters are written from it.
+    Shown(Arc<Vec<u8>>),
 }
 
-impl Bytes {
-    fn get(&self) -> &[u8] {
+impl FaceProgram {
+    pub(crate) fn get(&self) -> &[u8] {
         match self {
-            Bytes::Outside(bytes) => bytes,
-            Bytes::InFile(file) => &file.bytes,
+            FaceProgram::Outside(bytes) => bytes,
+            FaceProgram::InFile(file) => &file.bytes,
+            FaceProgram::Shown(bytes) => bytes,
         }
     }
+
+    /// Tells it from every other program, for the rest of the process.
+    fn key(&self) -> String {
+        use std::hash::{DefaultHasher, Hasher};
+        match self {
+            // Never freed, so its place names it.
+            FaceProgram::Outside(bytes) => format!("pdf-face-{:x}-{}", bytes.as_ptr() as usize, bytes.len()),
+            FaceProgram::InFile(_) | FaceProgram::Shown(_) => {
+                let mut content = DefaultHasher::new();
+                content.write(self.get());
+                format!("pdf-letters-{:016x}", content.finish())
+            }
+        }
+    }
+}
+
+/// A font of the page, read when text in it is first asked about.
+struct PageFont {
+    name: String,
+    /// [`embedding::face_key`] of its `/BaseFont`.
+    face: String,
+    font: Object,
+    metrics: std::cell::OnceCell<Option<Metrics>>,
 }
 
 /// The document's fonts, asked letter by letter. A question asked again costs nothing.
@@ -87,13 +113,17 @@ pub(crate) struct FontLetters {
     page: usize,
     /// The page's fonts by resource name.
     fonts: Dict,
-    metrics: Vec<(String, Metrics)>,
+    page_fonts: Vec<PageFont>,
     /// What each font does for each letter, by the resource of the text and the letter.
     known: RefCell<HashMap<(String, char), Option<Letter>>>,
     /// The programs letters came from, as [`Place::Program`] numbers them.
     programs: RefCell<Vec<Used>>,
+    /// The same for an editor: the first ones of `programs`.
+    faces: RefCell<Vec<DraftFace>>,
+    /// The font an editor shows the text of each font in, by the font's resource name or object.
+    shown: RefCell<HashMap<String, DraftFont>>,
     /// The programs in the file by resource name, when they map letters themselves.
-    in_file: RefCell<HashMap<String, Option<Bytes>>>,
+    in_file: RefCell<HashMap<String, Option<FaceProgram>>>,
     /// The complete font of each name, when it is installed, bundled or loaded.
     complete: RefCell<HashMap<String, Option<&'static [u8]>>>,
     /// The fonts of the other pages, read when the page's own lack a letter.
@@ -102,7 +132,7 @@ pub(crate) struct FontLetters {
     subsets: RefCell<HashMap<String, Arc<Vec<(ObjRef, Metrics)>>>>,
 }
 
-/// The fonts of a page read for one paragraph at most, and the pages whose fonts are looked at.
+/// The fonts of a page looked at for other subsets of a paragraph's font, and the pages whose fonts are looked at.
 const MAX_PAGE_FONTS: usize = 256;
 const MAX_PAGES: usize = 400;
 /// Other subsets of one font read at most.
@@ -113,32 +143,30 @@ fn fonts_of(doc: &Document, page: &pdfcraft_model::Page) -> Dict {
     page.dict.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| doc.dict(r.get(b"Font")?)).unwrap_or_default()
 }
 
-
 impl FontLetters {
     pub(crate) fn open(doc: &Document, page: usize) -> Result<Self, EditError> {
         let fonts = fonts_of(doc, &page_dict(doc, page)?);
-        let metrics = fonts
+        let page_fonts = fonts
             .iter()
-            .take(MAX_PAGE_FONTS)
-            .filter_map(|(name, font)| Some((String::from_utf8_lossy(name).into_owned(), Metrics::from_dict(doc, &doc.dict(font)?))))
+            .filter_map(|(name, font)| {
+                let face = embedding::face_key(&pdfcraft_fonts::pdf::base_font_name(doc, &doc.dict(font)?));
+                Some(PageFont { name: String::from_utf8_lossy(name).into_owned(), face, font: font.clone(), metrics: std::cell::OnceCell::new() })
+            })
             .collect();
         Ok(Self {
             doc: doc.clone(),
             page,
             fonts,
-            metrics,
+            page_fonts,
             known: RefCell::default(),
             programs: RefCell::default(),
+            faces: RefCell::default(),
+            shown: RefCell::default(),
             in_file: RefCell::default(),
             complete: RefCell::default(),
             others: std::cell::OnceCell::new(),
             subsets: RefCell::default(),
         })
-    }
-
-    /// The metrics of the page's font `resource`.
-    pub(crate) fn metrics(&self, resource: &str) -> Option<&Metrics> {
-        self.metrics.iter().find(|(name, _)| name == resource).map(|(_, m)| m)
     }
 
     /// How a letter typed into text in `font` is drawn, and in which font when not its own.
@@ -179,7 +207,8 @@ impl FontLetters {
             return named(Used { bytes: program, name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None);
         }
         if let Some(bytes) = self.complete(font)
-            && let Some(letter) = named(Used { bytes: Bytes::Outside(bytes), name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None)
+            && let Some(letter) =
+                named(Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None }, FontMatch::Exact, None)
         {
             return Some(letter);
         }
@@ -192,7 +221,6 @@ impl FontLetters {
         Some(Letter { matches: FontMatch::Substitute, face: Some(face.family.to_owned()), advance: outline.width, place: Place::Outlines })
     }
 
-
     /// Refuses a letter that saving left out of a font the person loaded: that font has to be there again, no other
     /// takes its place unasked.
     pub(crate) fn check_reduced(&self, font: &RunFont, ch: char) -> Result<(), EditError> {
@@ -201,7 +229,12 @@ impl FontLetters {
     }
 
     /// The bundled font that draws `ch` in place of `font`, how close it is, and its name for people.
-    fn stand_in(&self, font: &RunFont, ch: char, advance: &dyn Fn(char) -> Option<f64>) -> Option<(Used, FontMatch, &'static pdfcraft_fonts::EmbeddedFace)> {
+    fn stand_in(
+        &self,
+        font: &RunFont,
+        ch: char,
+        advance: &dyn Fn(char) -> Option<f64>,
+    ) -> Option<(Used, FontMatch, &'static pdfcraft_fonts::EmbeddedFace)> {
         let family = source_family(&font.base_font);
         let wanted = Wanted {
             base_font: &font.base_font,
@@ -213,7 +246,7 @@ impl FontLetters {
         };
         let found = stand_in(&wanted, ch)?;
         let used = Used {
-            bytes: Bytes::Outside(found.face.bytes),
+            bytes: FaceProgram::Outside(found.face.bytes),
             name: found.face.name().replace(' ', "-").replacen("-Regular", "", 1),
             stands_in_for: Some(font.base_font.clone()),
         };
@@ -223,11 +256,13 @@ impl FontLetters {
     /// The page's fonts that are the text's own: the one it is in, then other subsets of it.
     fn own<'a>(&'a self, font: &'a RunFont) -> impl Iterator<Item = (&'a str, &'a Metrics)> {
         let face = embedding::face_key(&font.base_font);
-        let same = move |m: &Metrics| !face.is_empty() && embedding::face_key(&m.base_font) == face;
-        let first = self.metrics.iter().filter(|(name, _)| *name == font.resource);
-        let rest = self.metrics.iter().filter(move |(name, m)| *name != font.resource && same(m));
+        let first = self.page_fonts.iter().filter(|f| f.name == font.resource);
+        let rest = self.page_fonts.iter().take(MAX_PAGE_FONTS).filter(move |f| f.name != font.resource && !face.is_empty() && f.face == face);
+        let read = |f: &'a PageFont| {
+            f.metrics.get_or_init(|| Some(Metrics::from_dict(&self.doc, &self.doc.dict(&f.font)?))).as_ref().map(|m| (f.name.as_str(), m))
+        };
         // What only stands in for the font is never taken for it.
-        first.chain(rest).filter(|(_, m)| m.stands_in_for.is_none()).map(|(name, m)| (name.as_str(), m))
+        first.chain(rest).filter_map(read).filter(|(_, m)| m.stands_in_for.is_none())
     }
 
     /// The fonts of the other pages, nearest page first: resource name, object and `/BaseFont`.
@@ -268,10 +303,10 @@ impl FontLetters {
         found
     }
 
-    fn program_in_file(&self, resource: &str) -> Option<Bytes> {
+    fn program_in_file(&self, resource: &str) -> Option<FaceProgram> {
         let read = || {
             let font = self.doc.dict(self.fonts.get(resource.as_bytes())?)?;
-            embedding::program_in_file(&self.doc, &font).map(|file| Bytes::InFile(Arc::new(file)))
+            embedding::program_in_file(&self.doc, &font).map(|file| FaceProgram::InFile(Arc::new(file)))
         };
         self.in_file.borrow_mut().entry(resource.to_owned()).or_insert_with(read).clone()
     }
@@ -291,7 +326,7 @@ impl FontLetters {
     fn program(&self, used: Used) -> usize {
         let mut programs = self.programs.borrow_mut();
         let same = |known: &Used| {
-            let place = |b: &Bytes| (b.get().as_ptr(), b.get().len());
+            let place = |b: &FaceProgram| (b.get().as_ptr(), b.get().len());
             place(&known.bytes) == place(&used.bytes) && known.stands_in_for == used.stands_in_for
         };
         programs.iter().position(same).unwrap_or_else(|| {
@@ -305,12 +340,76 @@ impl FontLetters {
     pub(crate) fn shaper(&self, font: &RunFont, text: &str) -> Option<Shaper> {
         let covers = |bytes: &&'static [u8]| embedding::covers(bytes, text);
         if let Some(bytes) = self.complete(font).filter(covers) {
-            let used = Used { bytes: Bytes::Outside(bytes), name: font.base_font.clone(), stands_in_for: None };
+            let used = Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None };
             return Some(Shaper { matches: FontMatch::Exact, face: None, program: self.program(used), bytes });
         }
         let first = text.chars().find(|c| !c.is_whitespace() && !c.is_ascii())?;
         let (used, matches, face) = self.stand_in(font, first, &|_| None).filter(|(.., face)| covers(&face.bytes))?;
         Some(Shaper { matches, face: Some(display(face)), program: self.program(used), bytes: face.bytes })
+    }
+
+    /// The font an editor shows text of `font` in, which the page draws in its font `resource`: that one when an editor
+    /// can read its program, else the same font or the nearest from outside the file.
+    pub(crate) fn shown_in(&self, resource: &str, font: &RunFont) -> DraftFont {
+        if let Some(known) = self.shown.borrow().get(resource) {
+            return known.clone();
+        }
+        let dict = self.fonts.get(resource.as_bytes()).and_then(|f| self.doc.dict(f));
+        let readable = dict.is_some_and(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f).is_some());
+        let complete =
+            || self.complete(font).map(|bytes| Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None });
+        let widths = |c: char| self.own(font).find_map(|(_, m)| encode_typed(m, c.encode_utf8(&mut [0; 4])).map(|code| width(m, &code)));
+        let outside = || complete().or_else(|| self.stand_in(font, 'a', &widths).map(|(used, ..)| used));
+        let shown =
+            if readable { None } else { outside() }.map_or_else(|| DraftFont::Page(resource.to_owned()), |used| DraftFont::Face(self.program(used)));
+        self.shown.borrow_mut().insert(resource.to_owned(), shown.clone());
+        shown
+    }
+
+    /// The font an editor shows a letter at `place` in, for text of `font`.
+    pub(crate) fn shown_at(&self, place: &Place, font: &RunFont) -> DraftFont {
+        match place {
+            Place::Program(program, _) => DraftFont::Face(*program),
+            Place::Page(name, _) => self.shown_in(name, font),
+            Place::Outlines => self.shown_in(&font.resource, font),
+            Place::Elsewhere(object, _) => {
+                let key = format!("{object:?}");
+                if let Some(known) = self.shown.borrow().get(&key) {
+                    return known.clone();
+                }
+                let readable = self.doc.dict(&Object::Ref(*object)).and_then(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f));
+                let program =
+                    readable.map(|bytes| Used { bytes: FaceProgram::Shown(Arc::new(bytes)), name: font.base_font.clone(), stands_in_for: None });
+                let shown = program.map_or_else(|| self.shown_in(&font.resource, font), |used| DraftFont::Face(self.program(used)));
+                self.shown.borrow_mut().insert(key, shown.clone());
+                shown
+            }
+        }
+    }
+
+    /// How far up and down the font of a letter at `place` reaches, in ems, as reading the page finds it.
+    pub(crate) fn heights(&self, place: &Place) -> Option<(f64, f64)> {
+        match place {
+            Place::Page(name, _) => {
+                let font = self.page_fonts.iter().find(|f| f.name == *name)?;
+                font.metrics.get().and_then(Option::as_ref).map(|m| (m.ascent, m.descent))
+            }
+            Place::Elsewhere(object, _) => {
+                let subsets = self.subsets.borrow();
+                subsets.values().flat_map(|found| found.iter()).find(|(known, _)| known == object).map(|(_, m)| (m.ascent, m.descent))
+            }
+            Place::Program(program, _) => self.programs.borrow().get(*program).and_then(|used| embedding::heights(used.bytes.get())),
+            Place::Outlines => None,
+        }
+    }
+
+    /// The fonts from outside the page that letters asked for so far are drawn in, as [`Place::Program`] numbers them.
+    pub(crate) fn faces(&self) -> Vec<DraftFace> {
+        let mut faces = self.faces.borrow_mut();
+        for used in self.programs.borrow().iter().skip(faces.len()).collect::<Vec<_>>() {
+            faces.push(DraftFace { key: used.bytes.key(), program: used.bytes.clone() });
+        }
+        faces.clone()
     }
 
     /// Puts what the `glyphs` need (each with the text it reads as) into `fonts`, the page's
@@ -340,8 +439,9 @@ impl FontLetters {
             }
             let cuts: Vec<ObjRef> = self.others().iter().filter(|(name, ..)| name.starts_with("PC")).map(|(_, object, _)| *object).collect();
             let program = match &used.bytes {
-                Bytes::Outside(bytes) => Program::Outside(bytes),
-                Bytes::InFile(file) => Program::InFile(file),
+                FaceProgram::Outside(bytes) => Program::Outside(bytes),
+                FaceProgram::InFile(file) => Program::InFile(file),
+                FaceProgram::Shown(_) => return Err(EditError::Invalid("the font of a letter is on another page".into())),
             };
             let cut = Cut { program, name: &used.name, stands_in_for: used.stands_in_for.as_deref() };
             let (resource, codes) = embedding::embed_cut(doc, fonts, &cuts, &cut, &asked).map_err(EditError::Invalid)?;

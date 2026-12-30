@@ -338,6 +338,7 @@ impl Session {
                         field_appearances: pdfcraft_forms::FieldAppearanceCache::default(),
                         text_blocks: TextBlocksCache::default(),
                         font_check: crate::history::FontCheckCache::default(),
+                        drafts: crate::history::DraftCache::default(),
                         as_opened,
                         loaded_fonts: Vec::new(),
                         set_aside: Vec::new(),

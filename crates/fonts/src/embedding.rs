@@ -543,6 +543,14 @@ pub fn glyph_advance(program: &[u8], glyph: u16) -> Option<f64> {
     font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(skrifa::GlyphId::from(glyph)).map(|w| f64::from(w) / em)
 }
 
+/// How far up and down (negative) a font `program` reaches, in ems, as [`crate::pdf::Metrics`] reads it from the
+/// descriptor [`embed_cut`] writes.
+pub fn heights(program: &[u8]) -> Option<(f64, f64)> {
+    let metrics = FontRef::new(program).ok()?.metrics(Size::unscaled(), LocationRef::default());
+    let em = f64::from(metrics.units_per_em).max(1.0);
+    Some(crate::pdf::text_heights(f64::from(metrics.ascent) / em, f64::from(metrics.descent) / em))
+}
+
 /// The glyphs that show `letters` in `program`, each with its letter; an error names one it lacks.
 pub fn letter_glyphs(program: &[u8], letters: impl IntoIterator<Item = char>) -> Result<Vec<(String, skrifa::GlyphId)>, String> {
     let font = FontRef::new(program).map_err(|e| e.to_string())?;

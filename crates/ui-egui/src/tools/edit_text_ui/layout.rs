@@ -1,9 +1,10 @@
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
 use craft::ui::primitives::FacesCx;
 
-use egui::{Color32, FontFamily, FontId};
+use egui::{Color32, FontFamily, FontId, pos2};
+use pdfcraft_engine::{DraftFont, DraftLetters, DraftPiece, DraftRow};
 
-use super::{Arc, BTreeMap, LineEditor, Rect};
+use super::{Arc, BTreeMap, LineEditor, Range, Rect};
 
 /// The look shown for a paragraph: the family and weight guessed from its PDF font name.
 pub(super) fn source_look(base_font: &str, size: f64, color: [f64; 3], detected_bold: bool, detected_italic: bool) -> pdfcraft_engine::AddedText {
@@ -96,6 +97,27 @@ pub(crate) fn source_faces(cx: &impl FacesCx, doc: &pdfcraft_engine::Document, p
         }
     }
     faces
+}
+
+/// Where the saved page will have every letter of the open paragraph, when it is upright and edited in place.
+pub(super) fn draft_letters(doc: &pdfcraft_engine::Document, ed: &LineEditor) -> Option<DraftLetters> {
+    let letters = doc.text_edit_layout(ed.page, ed.block, &ed.text, &ed.style()).ok()?.letters?;
+    let [along, up] = letters.direction;
+    ((along - 1.0).abs() < 1e-3 && up.abs() < 1e-3).then_some(letters)
+}
+
+/// Adds the faces of `letters` that are not in a font of the page, by their keys: the document's own font installed
+/// here, a bundled one, or one of another page. As with [`source_faces`], one still being added is left out.
+pub(super) fn letter_faces(cx: &impl FacesCx, letters: &DraftLetters, faces: &mut BTreeMap<String, FontRef>) {
+    for face in &letters.faces {
+        let state = cx.document_face(&face.key, || {
+            let program = FaceBytes::new(Arc::from(face.bytes()), 0);
+            move || Some(program)
+        });
+        if let FaceState::Ready(ready) = state {
+            faces.insert(face.key.clone(), ready);
+        }
+    }
 }
 
 /// A source font program's document-face key, and the keys of the page's other subsets of its face,
@@ -244,16 +266,198 @@ pub(super) fn editor_job(
     job
 }
 
-/// Align the editable galley's baselines to the source rows instead of egui's interface
-/// leading. Glyphs, meshes, caret and selection receive the same transform.
+/// How letters of `piece` are drawn: in the size and colour of the run they belong to, and in their own font.
+fn piece_format(
+    lines: &[pdfcraft_engine::TextLine],
+    faces: &BTreeMap<String, FontRef>,
+    letters: &DraftLetters,
+    piece: &DraftPiece,
+    scale: f32,
+) -> Option<egui::TextFormat> {
+    let line = lines.get(piece.line)?;
+    let look = source_look(&line.base_font, line.size, line.color, line.bold, line.italic);
+    let mut font = editor_font(&look, (line.size as f32 * scale).clamp(1.0, 300.0));
+    let face = match &piece.font {
+        DraftFont::Page(resource) => faces.get(resource),
+        DraftFont::Face(face) => letters.faces.get(*face).and_then(|face| faces.get(&face.key)),
+    };
+    if let Some(face) = face {
+        font.family = face.family();
+    }
+    // The page draws every letter by itself: no ligature a font would make of two.
+    let alone = piece.chars.len() == 1;
+    let font_features = if alone { egui::epaint::text::FontFeatures::new([(b"liga", 0), (b"clig", 0), (b"kern", 0)]) } else { Default::default() };
+    Some(egui::TextFormat { font_id: font, color: color32(line.color), italics: line.italic && face.is_none(), font_features, ..Default::default() })
+}
+
+/// The characters of a row that show in it: all but the break it ends in.
+fn shown_chars(row: &DraftRow) -> Range<usize> {
+    row.chars.start..row.chars.end.saturating_sub(usize::from(row.broken)).max(row.chars.start)
+}
+
+/// The rows of a draft one below the other, for egui to make the glyphs of, and the draft's own text in the same formats.
+/// The rows have a line break after each, and a space for a wrap that the text goes on from in the same row.
+fn placed_job(
+    ed: &LineEditor,
+    faces: &BTreeMap<String, FontRef>,
+    letters: &DraftLetters,
+    text: &str,
+    scale: f32,
+) -> Option<[egui::text::LayoutJob; 2]> {
+    let (block, lines) = ed.source.as_ref()?;
+    let chars: Vec<char> = text.chars().collect();
+    let first = lines.get(*block.lines.first()?)?;
+    let look = source_look(&first.base_font, first.size, first.color, first.bold, first.italic);
+    let plain = egui::TextFormat { font_id: editor_font(&look, (first.size as f32 * scale).clamp(1.0, 300.0)), ..Default::default() };
+    let mut jobs = [egui::text::LayoutJob::default(), egui::text::LayoutJob::default()];
+    let mut append = |texts: [String; 2], format: egui::TextFormat| {
+        for (job, text) in jobs.iter_mut().zip(texts) {
+            job.wrap.max_width = f32::INFINITY;
+            job.append(&text, 0.0, format.clone());
+        }
+    };
+    let mut run = ([String::new(), String::new()], plain);
+    for (n, row) in letters.rows.iter().enumerate() {
+        if n > 0 {
+            run.0[0].push('\n');
+        }
+        let shown = shown_chars(row);
+        let mut from = shown.start;
+        let pieces = letters.pieces.get(row.pieces.clone())?;
+        for (to, format) in
+            pieces.iter().map(|p| (p.chars.end.min(shown.end), piece_format(lines, faces, letters, p, scale))).chain([(shown.end, None)])
+        {
+            if let Some(format) = format.filter(|format| *format != run.1) {
+                let (texts, format) = std::mem::replace(&mut run, ([String::new(), String::new()], format));
+                if !texts[0].is_empty() {
+                    append(texts, format);
+                }
+            }
+            let own = chars.get(from..to.max(from))?;
+            run.0[0].extend(own.iter().map(|c| if c.is_control() { ' ' } else { *c }));
+            run.0[1].extend(own);
+            from = to.max(from);
+        }
+        run.0[1].extend(chars.get(shown.end..row.chars.end)?);
+    }
+    append(run.0, run.1);
+    Some(jobs)
+}
+
+/// How the glyphs of a row are placed: the row's top left in the galley, how far its baseline is below its top and its
+/// bottom below that, and the size of a pixel.
+struct RowFrame {
+    at: egui::Pos2,
+    up: f32,
+    down: f32,
+    pixel: f32,
+}
+
+/// Puts the glyphs `range` of a row where the page has them: from `left` on, `width` wide, `raised` above the baseline,
+/// their shapes `stretch` times as wide as the font draws them. Several glyphs are a word whose letters join: they keep
+/// their places in it.
+fn place_glyphs(row: &mut egui::epaint::text::Row, frame: &RowFrame, range: Range<usize>, [left, width, raised, stretch]: [f32; 4]) {
+    let RowFrame { at, up, down, pixel } = *frame;
+    let natural = |g: Option<&egui::epaint::text::Glyph>| g.map_or((0.0, 0.0), |g| (g.pos.x, g.pos.x + g.advance_width));
+    let from = natural(row.glyphs.get(range.start)).0;
+    let reach = natural(range.end.checked_sub(1).and_then(|last| row.glyphs.get(last))).1 - from;
+    let fit = if reach > 0.01 { width / reach } else { 0.0 };
+    // Glyphs are drawn for whole pixels, and blur between them; the caret goes by the exact places.
+    let whole = |v: f32, at: f32| ((at + v) / pixel).round() * pixel - at;
+    for glyph in row.glyphs.get_mut(range).into_iter().flatten() {
+        let was = glyph.pos;
+        glyph.pos = pos2(left + (was.x - from) * fit, up);
+        glyph.advance_width = if reach > 0.01 { glyph.advance_width * fit } else { width };
+        (glyph.font_ascent, glyph.font_height, glyph.line_height) = (up, up + down, up + down);
+        if glyph.uv_rect.is_nothing() {
+            continue;
+        }
+        let (dx, dy) = (whole(glyph.pos.x - was.x, at.x), whole(up - raised - was.y, at.y));
+        for vertex in row.visuals.mesh.vertices.iter_mut().skip(glyph.first_vertex as usize).take(4) {
+            vertex.pos = pos2(was.x + dx + (vertex.pos.x - was.x) * stretch, vertex.pos.y + dy);
+        }
+    }
+}
+
+/// A draft as the saved page will show it: its rows, the place of every letter and its font are the engine's, egui only
+/// draws the letters. `None` when egui's glyphs don't pair up with the text.
+fn placed_galley(
+    ctx: &egui::Context,
+    ed: &LineEditor,
+    faces: &BTreeMap<String, FontRef>,
+    letters: &DraftLetters,
+    text: &str,
+    scale: f32,
+) -> Option<Arc<egui::Galley>> {
+    let (block, lines) = ed.source.as_ref()?;
+    let [rows, own] = placed_job(ed, faces, letters, text, scale)?;
+    let mut galley = ctx.fonts_mut(|fonts| fonts.layout_job(rows));
+    let paired = |(placed, row): (&egui::epaint::text::PlacedRow, &DraftRow)| placed.row.glyphs.len() == shown_chars(row).len();
+    if galley.rows.len() != letters.rows.len() || !galley.rows.iter().zip(&letters.rows).all(paired) {
+        return None;
+    }
+    let first = lines.get(*block.lines.first()?)?;
+    let pixel = 1.0 / ctx.pixels_per_point();
+    let points = |v: f64| (v * f64::from(scale)) as f32;
+    let g = Arc::make_mut(&mut galley);
+    g.job = Arc::new(own);
+    for (placed, row) in g.rows.iter_mut().zip(&letters.rows) {
+        let pieces = letters.pieces.get(row.pieces.clone()).unwrap_or_default();
+        let own = pieces.iter().filter_map(|p| lines.get(p.line)).chain([first]);
+        let reach = own.map(|l| [l.rect[3] - l.baseline()[1], l.baseline()[1] - l.rect[1]]).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]);
+        let [up, down] = reach.unwrap_or([first.size, first.size * 0.25]).map(points);
+        let start = pieces.first().map_or(row.start, |p| p.start.min(row.start));
+        placed.pos = pos2(points(start - block.rect[0]), points(block.rect[3] - row.baseline) - up);
+        // Only a break of the text ends a paragraph: the others were put in for egui to end the row there.
+        placed.ends_with_newline = row.broken;
+        let frame = RowFrame { at: placed.pos, up, down, pixel };
+        let glyphs = Arc::make_mut(&mut placed.row);
+        let shown = shown_chars(row);
+        // Characters the page doesn't draw, such as the spaces a row wraps at, take no room.
+        let (mut at, mut pen) = (0, 0.0);
+        for piece in pieces {
+            let [from, to] = [piece.chars.start, piece.chars.end].map(|c| (c.clamp(shown.start, shown.end) - shown.start).max(at));
+            place_glyphs(glyphs, &frame, at..from, [pen, 0.0, 0.0, 1.0]);
+            let (left, width) = (points(piece.start - start), points(piece.width));
+            place_glyphs(glyphs, &frame, from..to, [left, width, points(piece.raised), piece.scale as f32]);
+            (at, pen) = (to, left + width);
+        }
+        place_glyphs(glyphs, &frame, at..shown.len(), [pen, 0.0, 0.0, 1.0]);
+        glyphs.size = egui::vec2(pen.max(0.0), (up + down).max(1.0));
+    }
+    fit_bounds(g);
+    Some(galley)
+}
+
+/// Works out the boxes of `g` again after its glyphs were moved.
+fn fit_bounds(g: &mut egui::Galley) {
+    let mut bounds = Rect::NOTHING;
+    let mut meshes = Rect::NOTHING;
+    for placed in &mut g.rows {
+        let row = Arc::make_mut(&mut placed.row);
+        row.visuals.mesh_bounds = row.visuals.mesh.vertices.iter().fold(Rect::NOTHING, |r, v| r.union(Rect::from_min_max(v.pos, v.pos)));
+        bounds = bounds.union(Rect::from_min_size(placed.pos, row.size));
+        meshes = meshes.union(row.visuals.mesh_bounds.translate(placed.pos.to_vec2()));
+    }
+    g.rect = Rect::from_min_max(egui::Pos2::ZERO, pos2(bounds.right().max(0.0), bounds.bottom().max(0.0)));
+    g.mesh_bounds = meshes;
+}
+
+/// The open paragraph's text as the saved page will show it, by `letters`; without them, for a paragraph that is set in
+/// another style or written afresh, laid out here: the editable galley's baselines are aligned to the source rows instead
+/// of egui's interface leading. Glyphs, meshes, caret and selection receive the same transform.
 pub(super) fn editor_galley(
     ctx: &egui::Context,
     ed: &LineEditor,
     faces: &BTreeMap<String, FontRef>,
+    letters: Option<&DraftLetters>,
     text: &str,
     scale: f32,
     width: f32,
 ) -> Arc<egui::Galley> {
+    if let Some(galley) = letters.and_then(|letters| placed_galley(ctx, ed, faces, letters, text, scale)) {
+        return galley;
+    }
     let mut job = editor_job(ctx, ed, faces, text, scale, width);
     let centered = job.halign == egui::Align::Center;
     job.halign = egui::Align::LEFT;
@@ -329,16 +533,7 @@ pub(super) fn editor_galley(
     if text == ed.original && ed.look == ed.look0 && ed.extras == ed.extras0 && block.rotation.abs() < 0.5 {
         place_on_source_words(g, block, lines, text, scale);
     }
-    let mut bounds = Rect::NOTHING;
-    let mut meshes = Rect::NOTHING;
-    for placed in &mut g.rows {
-        let row = Arc::make_mut(&mut placed.row);
-        row.visuals.mesh_bounds = row.visuals.mesh.vertices.iter().fold(Rect::NOTHING, |r, v| r.union(Rect::from_min_max(v.pos, v.pos)));
-        bounds = bounds.union(Rect::from_min_size(placed.pos, row.size));
-        meshes = meshes.union(row.visuals.mesh_bounds.translate(placed.pos.to_vec2()));
-    }
-    g.rect = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(bounds.right().max(0.0), bounds.bottom().max(0.0)));
-    g.mesh_bounds = meshes;
+    fit_bounds(g);
     galley
 }
 

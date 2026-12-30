@@ -1,5 +1,6 @@
 use super::blocks::{BlockStyle, TextBlock};
 use super::fallback::MAX_TYPE3_GLYPHS;
+use super::in_place::DraftLetters;
 use super::lines::{page_dict, text_lines};
 use super::rewrite::rewrite_block_from;
 use super::{DecodeBudget, Dict, Document, EditError, Object, TextLine, TextSession};
@@ -96,16 +97,35 @@ pub fn register_text_font(doc: &mut Document, page: usize, bytes: &[u8]) -> Resu
     Ok(name)
 }
 
-/// Read-only draft bounds, measured with the same PDF rewrite used by Apply/Save.
+/// A draft as Apply and Save write it, without writing it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextEditLayout {
     pub source_rect: [f64; 4],
     pub draft_rect: Option<[f64; 4]>,
     pub overflow: bool,
+    /// Where every character of the draft goes and what it is drawn in. `None` when the paragraph is not edited in
+    /// place: it is set in another style, or in a script or a way that is written afresh.
+    pub letters: Option<DraftLetters>,
+}
+
+impl TextEditLayout {
+    pub(super) fn of(source_rect: [f64; 4], draft_rect: Option<[f64; 4]>, letters: Option<DraftLetters>) -> Self {
+        let past = |r: [f64; 4]| {
+            let [x0, y0, x1, y1] = source_rect;
+            r[0] < x0 - 0.5 || r[1] < y0 - 0.5 || r[2] > x1 + 0.5 || r[3] > y1 + 0.5
+        };
+        Self { source_rect, draft_rect, overflow: draft_rect.is_some_and(past), letters }
+    }
 }
 
 pub fn text_edit_layout(doc: &Document, page: usize, block: usize, text: &str, style: &BlockStyle) -> Result<TextEditLayout, EditError> {
     TextSession::open(doc, page, block)?.layout(text, style)
+}
+
+/// Changes `doc`, a copy, into the page beneath `text` typed as paragraph `block`: without the paragraph's text, and
+/// with what moves for it where it goes. A draft that isn't written in place only takes the paragraph's text away.
+pub fn show_beneath(doc: &mut Document, page: usize, block: usize, text: &str) -> Result<(), EditError> {
+    if TextSession::open(doc, page, block)?.write_beneath(doc, text)? { Ok(()) } else { super::clear_block(doc, page, block) }
 }
 
 /// A draft of paragraph `source` (number `block` among the page's `lines`) laid out by the rewrite
@@ -120,7 +140,7 @@ pub(crate) fn layout_draft(
     style: &BlockStyle,
 ) -> Result<TextEditLayout, EditError> {
     if text == source.editor_text && style.is_plain() {
-        return Ok(TextEditLayout { source_rect: source.rect, draft_rect: Some(source.rect), overflow: false });
+        return Ok(TextEditLayout::of(source.rect, Some(source.rect), None));
     }
     // Subtract the untouched runs by value, rather than by operator offsets: a rewrite may
     // split BT/ET or add font resources. A multiset also handles coincident repeated text.
@@ -154,7 +174,5 @@ pub(crate) fn layout_draft(
         }
         rect = Some(rect.map_or(r, |a| [a[0].min(r[0]), a[1].min(r[1]), a[2].max(r[2]), a[3].max(r[3])]));
     }
-    let overflow = rect
-        .is_some_and(|r| r[0] < source.rect[0] - 0.5 || r[1] < source.rect[1] - 0.5 || r[2] > source.rect[2] + 0.5 || r[3] > source.rect[3] + 0.5);
-    Ok(TextEditLayout { source_rect: source.rect, draft_rect: rect, overflow })
+    Ok(TextEditLayout::of(source.rect, rect, None))
 }
