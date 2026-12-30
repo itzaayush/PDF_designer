@@ -160,6 +160,10 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
         k => crate::i18n::fmt(tl!("{n} pages selected"), &[("n", &k.to_string())]),
     };
     let (mut earlier, mut later, mut save, mut close) = (false, false, false, false);
+    // The same margin on every side, wide enough for the insert buttons on the edges of the outer pages.
+    let margin = craft::ui::runtime::env::Env::of(cx.ui).tokens.space.pad.regular;
+    let mut room = cx.ui.new_child(egui::UiBuilder::new().id_salt("organize").max_rect(cx.ui.available_rect_before_wrap().shrink(margin)));
+    let ui = &mut room;
     let zoom = &mut *cx.zoom;
     Bar::new(tl!("Organize pages"), BarKind::Tool)
         .trailing(|ui, _| {
@@ -184,10 +188,10 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
             // What the grid shows is what is saved.
             // PLAN: assumed `Props::tooltip(impl Into<Tooltip>)` and `TooltipSpec -> Tooltip`.
             let hint = craft::ui::contract::TooltipSpec::new(tl!("Save these pages as one PDF")).disabled_text(tl!("No changes to save"));
-            save |= Button::new(tl!("Save pages")).variant(Variant::PRIMARY).enabled(dirty).tooltip(hint).show(ui).clicked();
+            save |= Button::new(tl!("Save pages")).variant(Variant::GHOST).enabled(dirty).tooltip(hint).show(ui).clicked();
             close |= Button::new(tl!("Close")).variant(Variant::GHOST).icon(IconId::new("close")).show(ui).clicked();
         })
-        .show(cx.ui, |ui, _| {
+        .show(ui, |ui, _| {
             Text::new(label.clone()).show(ui);
             earlier = IconButton::new(IconId::new("chevron_left")).label(tl!("Move earlier")).enabled(editable && first > 0).show(ui).clicked();
             later = IconButton::new(IconId::new("chevron_right")).label(tl!("Move later")).enabled(editable && last + 1 < n).show(ui).clicked();
@@ -232,7 +236,7 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
     let current = view.view.current;
     let reveal = view.grid_reveal;
     if reveal.is_some() {
-        cx.ui.ctx().data_mut(|data| data.insert_temp(organize_grid_id(view).with("reveal-drawn"), true));
+        ui.ctx().data_mut(|data| data.insert_temp(organize_grid_id(view).with("reveal-drawn"), true));
     }
     let id = organize_grid_id(view);
     // PLAN: assumed `PageThumbnails::invert_middle(bool)` beside `middle_button` (pdf-canvas-w6).
@@ -240,6 +244,7 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
     // own selection stays empty until a click changes it.
     let seeded = view.selected.items.is_empty() && current < n;
     let mut shown = if seeded { Selection::new(vec![current], Some(current), Some(current)) } else { view.selected.clone() };
+    let painted = crate::kit::Painted::from_here(ui);
     let out = PageThumbnails::new(tl!("Pages"), &pages, &mut shown, current, DataColor::new(egui::Color32::WHITE))
         .id(id)
         .arrangement(ThumbnailArrangement::Organize)
@@ -251,7 +256,8 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
         .middle_button(middle)
         .invert_middle(cx.invert_middle)
         .reveal(reveal)
-        .show(cx.ui);
+        .show(ui);
+    painted.past_sides(ui.ctx(), ui.max_rect(), margin);
     // A plain press is applied to `shown` when it ends as a click, a pass after it began, and the grid then reports only
     // that the lead moved (`Go`), so over the seeded display the picked page looks like the current one. A pick the grid
     // reports, or a move of the lead, is kept; only an untouched display stays unstored.
@@ -304,16 +310,16 @@ pub(super) fn organize_grid(view: &mut DocView, doc: &pdfcraft_engine::Document,
         }
     }
     if opened.is_some() {
-        cx.ui.data_mut(|d| d.insert_temp(menu_id, opened));
+        ui.data_mut(|d| d.insert_temp(menu_id, opened));
     }
-    if let Some(at) = cx.ui.data(|d| d.get_temp::<Option<Pos2>>(menu_id)).flatten() {
+    if let Some(at) = ui.data(|d| d.get_temp::<Option<Pos2>>(menu_id)).flatten() {
         let mut open = true;
         Menu::context(tl!("Page"), &out.response)
             .anchor(Anchor::Point(at))
             .open(Bind::bound(&mut open))
-            .show(cx.ui, |ui, _| page_menu(ui, view, editable));
+            .show(ui, |ui, _| page_menu(ui, view, editable));
         if !open {
-            cx.ui.data_mut(|d| d.insert_temp::<Option<Pos2>>(menu_id, None));
+            ui.data_mut(|d| d.insert_temp::<Option<Pos2>>(menu_id, None));
         }
     }
 }

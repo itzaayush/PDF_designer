@@ -33,25 +33,65 @@ const SCENES: &[Scene] = &[
         s.recents();
         s.option("home", "on");
     }),
+    scene("start-hover", "word-calibri.pdf", |s| {
+        s.recents();
+        s.option("home", "on");
+        s.point_at("word-calibri.pdf, 3 pages · 244.9 KB");
+    }),
+    scene("start-pinned", "word-calibri.pdf", |s| {
+        s.recents();
+        s.pin();
+        s.option("home", "on");
+    }),
     scene("read", "word-georgia.pdf", |s| s.option("mode", "read")),
     scene("edit", "word-calibri.pdf", |s| s.option("mode", "edit")),
     scene("edit-paragraph", "word-calibri.pdf", |s| {
         s.option("mode", "edit");
         s.click_paragraph(1);
     }),
-    scene("edit-close-match", "word-georgia.pdf", |s| {
+    scene("edit-georgia", "word-georgia.pdf", |s| {
         s.option("mode", "edit");
         s.click_paragraph(1);
+        s.click("Make it exact");
     }),
+    scene("edit-hover", "word-calibri.pdf", |s| {
+        s.option("mode", "edit");
+        s.point_at_paragraph(2);
+    }),
+    scene("edit-several", "word-calibri.pdf", |s| {
+        s.option("mode", "edit");
+        (0..3).for_each(|at| s.add_paragraph(at));
+    }),
+    scene("edit-question", "word-verdana.pdf", |s| {
+        s.option("mode", "edit");
+        s.click_paragraph(1);
+        s.write(" \u{17e}");
+        s.click_paragraph(0);
+    }),
+    scene("edit-added", "word-calibri.pdf", |s| s.command("edit.text")),
     scene("comment", "word-calibri.pdf", |s| {
         s.option("mode", "comment");
         s.option("panel", "comments");
     }),
-    scene("pages", "word-calibri.pdf", |s| s.option("mode", "pages")),
+    scene("comment-some", "word-calibri.pdf", |s| {
+        s.option("mode", "comment");
+        s.option("panel", "comments");
+        s.comment("Can we say \u{201c}the north region\u{201d} here as well?");
+        s.comment("Agreed, the numbers are final.");
+    }),
+    scene("pages", "word-calibri.pdf", |s| {
+        s.command("page.duplicate");
+        s.option("mode", "pages");
+        s.command("page.organize");
+    }),
     scene("forms", "word-calibri.pdf", |s| s.option("mode", "forms")),
     scene("protect", "word-calibri.pdf", |s| s.option("mode", "protect")),
     scene("palette", "word-calibri.pdf", |s| s.option("palette", "open")),
-    scene("menu", "word-calibri.pdf", |s| s.click("Menu")),
+    scene("menu", "word-calibri.pdf", |s| {
+        s.click("Main menu");
+        s.click("File");
+        s.click("Export");
+    }),
     scene("more", "word-calibri.pdf", |s| {
         s.option("mode", "edit");
         s.click("More");
@@ -69,6 +109,14 @@ const SCENES: &[Scene] = &[
     scene("dialog-watermark", "word-calibri.pdf", |s| s.command("edit.watermark")),
     scene("dialog-properties", "word-calibri.pdf", |s| s.command("file.properties")),
     scene("dialog-preferences", "word-calibri.pdf", |s| s.command("app.preferences")),
+    scene("dialog-appearance", "word-calibri.pdf", |s| {
+        s.command("app.preferences");
+        s.click("Appearance");
+    }),
+    scene("dialog-documents", "word-calibri.pdf", |s| {
+        s.command("app.preferences");
+        s.click("Documents and view");
+    }),
     scene("dialog-shortcuts", "word-calibri.pdf", |s| s.command("help.shortcuts")),
     scene("dialog-about", "word-calibri.pdf", |s| s.command("help.about")),
     scene("dialog-close", "word-calibri.pdf", |s| {
@@ -112,28 +160,89 @@ impl Stage {
     }
 
     fn press(&mut self, at: egui::Pos2) {
+        self.press_with(at, egui::Modifiers::NONE);
+    }
+
+    fn press_with(&mut self, at: egui::Pos2, modifiers: egui::Modifiers) {
+        self.h.event(egui::Event::ModifiersChanged(modifiers));
         self.h.hover_at(at);
         self.h.run_steps(2);
         for pressed in [true, false] {
-            self.h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            self.h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
             self.h.run_steps(1);
         }
+        self.h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
         self.h.run_steps(4);
     }
 
-    /// Presses paragraph `at` of the page shown, in the engine's order.
-    fn click_paragraph(&mut self, at: usize) {
+    /// Where long paragraph `at` of the page shown stands, in the engine's order.
+    fn paragraph(&mut self, at: usize) -> Option<egui::Pos2> {
         settle(&mut self.h);
         let app = self.h.state();
-        let Some((view, doc)) = app.views.first().and_then(|view| Some((view, app.session.get(view.id)?))) else { return };
-        let Some(placed) = view.session.placed.first() else { return };
-        let Some(page) = doc.info.pages.get(placed.page) else { return };
+        let (view, doc) = app.views.first().and_then(|view| Some((view, app.session.get(view.id)?)))?;
+        let placed = view.session.placed.first()?;
+        let page = doc.info.pages.get(placed.page)?;
         let blocks = doc.text_blocks(placed.page);
-        let Some(block) = blocks.iter().filter(|block| block.text.split_whitespace().count() > 12).nth(at).or_else(|| blocks.first()) else { return };
+        let block = blocks.iter().filter(|block| block.text.split_whitespace().count() > 12).nth(at).or_else(|| blocks.first())?;
         let [x0, y0, x1, y1] = block.rect.map(|v| v as f32);
         let (scale, height) = (placed.scale as f32, page.height);
-        let point = placed.rect.min + egui::vec2((x0 + (x1 - x0) * 0.4) * scale, (height - (y0 + (y1 - y0) * 0.5)) * scale);
-        self.press(point);
+        Some(placed.rect.min + egui::vec2((x0 + (x1 - x0) * 0.4) * scale, (height - (y0 + (y1 - y0) * 0.5)) * scale))
+    }
+
+    fn click_paragraph(&mut self, at: usize) {
+        if let Some(point) = self.paragraph(at) {
+            self.press(point);
+        }
+    }
+
+    /// Selects a paragraph together with the ones selected before.
+    fn add_paragraph(&mut self, at: usize) {
+        if let Some(point) = self.paragraph(at) {
+            self.press_with(point, egui::Modifiers::SHIFT);
+        }
+    }
+
+    fn point_at_paragraph(&mut self, at: usize) {
+        if let Some(point) = self.paragraph(at) {
+            self.h.hover_at(point);
+            self.h.run_steps(12);
+        }
+    }
+
+    /// Writes a comment in the panel's field.
+    fn comment(&mut self, text: &str) {
+        self.click("Add a comment");
+        self.write(text);
+        self.h.key_press(egui::Key::Enter);
+        self.h.run_steps(6);
+    }
+
+    fn write(&mut self, text: &str) {
+        self.h.event(egui::Event::Text(text.to_owned()));
+        self.h.run_steps(6);
+    }
+
+    /// Rests the pointer on what is called `name`.
+    fn point_at(&mut self, name: &str) {
+        settle(&mut self.h);
+        let found = self.h.query_all_by_label(name).last().map(|node| node.rect().center());
+        match found {
+            Some(at) => {
+                self.h.hover_at(at);
+                self.h.run_steps(12);
+            }
+            None => eprintln!("  nothing is called {name}"),
+        }
+    }
+
+    /// Puts a tool and the folder of the samples on the start page.
+    fn pin(&mut self) {
+        let folder = self.samples.first().and_then(|path| path.parent()).and_then(|folder| std::fs::canonicalize(folder).ok());
+        let app = self.h.state_mut();
+        app.pin_tool("redact");
+        if let Some(folder) = folder {
+            app.pin_folder(&folder.to_string_lossy());
+        }
     }
 
     /// Fills the list of recent files with the samples.
@@ -225,7 +334,8 @@ fn stage(shot: &Shot, file: Option<&Path>, samples: &[PathBuf]) -> Stage {
 fn save(h: &mut Harness<'static, PdfCraftApp>, out: &Path) -> Result<(), String> {
     let image = h.render()?;
     let (w, height) = (image.width(), image.height());
-    let picture = craft_image_codecs::Image::from_u8(w, height, craft_image_codecs::ChannelLayout::Rgba, image.into_raw()).map_err(|e| e.to_string())?;
+    let picture =
+        craft_image_codecs::Image::from_u8(w, height, craft_image_codecs::ChannelLayout::Rgba, image.into_raw()).map_err(|e| e.to_string())?;
     let png = craft_image_codecs::encode(&picture, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default())
         .map_err(|e| e.to_string())?;
     std::fs::write(out, png).map_err(|e| e.to_string())

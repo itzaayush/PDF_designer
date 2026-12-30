@@ -133,7 +133,7 @@ pub(super) fn page_job(
 }
 
 /// Renders one page on the pool of its file, taking the document kept open if there is one.
-fn render_page(
+pub(super) fn render_page(
     documents: &Mutex<OpenDocuments>,
     bytes: &Arc<Vec<u8>>,
     auth: u64,

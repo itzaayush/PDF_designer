@@ -1,13 +1,13 @@
 //! The stage under the deck, one calm canvas: the page strip or the side panel, the document, and the inspector.
 
-use craft::behavior::DockSide;
+use craft::behavior::{DockSide, MotionKind};
 use craft::ui::runtime::env::Env;
-use egui::{Rect, Ui, pos2};
+use egui::{Rect, Ui, pos2, vec2};
 
 use super::{inspector, strip, view_island};
-use crate::PdfCraftApp;
-use crate::kit::region;
+use crate::kit::{glide, region, time};
 use crate::panels::side_panels::{self, PanelId};
+use crate::{PdfCraftApp, RightPanel};
 
 /// The width the document keeps before a panel beside it gives way.
 const DOCUMENT_LEAST: f32 = 340.0;
@@ -39,13 +39,16 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
 fn beside(app: &mut PdfCraftApp, ui: &mut Ui, band: Rect, room: Rect) -> Rect {
     let mut free = room;
     let covered = app.all_tools_full || app.ocr_verify.open;
-    let open = app.right().filter(|_| app.active.is_some() && !covered);
-    let strip = app.active.is_some() && !covered && open.is_none();
+    // The page grid is all the pages already: the strip, or the panel of small pages, would only show them twice.
+    let grid = app.active.and_then(|at| app.views.get(at)).is_some_and(|view| view.organize);
+    let open = app.right().filter(|panel| app.active.is_some() && !covered && !(grid && *panel == RightPanel::Pages));
+    let strip = app.active.is_some() && !covered && !grid && open.is_none();
     let wanted = inspector::wanted(app).filter(|_| !covered);
+    let kept = wanted.is_some() || !covered && inspector::edits(app);
 
     let given = |width: f32| width.clamp(NARROWEST, WIDEST);
     let mut side = open.map(|panel| given(side_panels::width(app, PanelId::from(panel))));
-    let mut tools = wanted.map(|_| given(side_panels::width(app, PanelId::Tools)));
+    let mut tools = kept.then(|| given(side_panels::width(app, PanelId::Tools)));
     // In a narrow window the panels share what the document can spare.
     let fixed = if strip { strip::WIDTH } else { 0.0 };
     let spare = band.width() - DOCUMENT_LEAST - fixed;
@@ -70,13 +73,26 @@ fn beside(app: &mut PdfCraftApp, ui: &mut Ui, band: Rect, room: Rect) -> Rect {
             None => strip::strip(app, ui, rect),
         }
     }
-    if let (Some(shows), Some(width)) = (wanted, tools) {
+    // The inspector fades in from its edge; the room it needs is there already.
+    let id = ui.scope_id().with("inspector-here");
+    let here = glide(ui, id, f32::from(u8::from(wanted.is_some())), time::ARRIVE, MotionKind::Fade);
+    if let Some(width) = tools {
         let end = side_panels::tools_on_right(app);
         let left = Rect::from_x_y_ranges(free.x_range().intersection(band.x_range()), band.y_range());
         let rect = place(left, &mut free, end, width);
-        inspector::show(app, ui, rect, shows);
-        if let Some(width) = strip::grip(ui, "tools", rect, !end, side_panels::TOOLS_WIDTH) {
-            side_panels::set_width(app, PanelId::Tools, width.clamp(NARROWEST, WIDEST));
+        match wanted {
+            Some(shows) => {
+                let from = (1.0 - here) * Env::of(ui).tokens.space.gap.item;
+                let shown = ui.scope(|ui| {
+                    ui.multiply_opacity(here);
+                    inspector::show(app, ui, rect.translate(vec2(if end { from } else { -from }, 0.0)), shows);
+                });
+                drop(shown);
+                if let Some(width) = strip::grip(ui, "tools", rect, !end, side_panels::TOOLS_WIDTH) {
+                    side_panels::set_width(app, PanelId::Tools, width.clamp(NARROWEST, WIDEST));
+                }
+            }
+            None => inspector::hint(ui, rect),
         }
     }
     free

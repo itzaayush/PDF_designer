@@ -430,6 +430,175 @@ impl Painted {
     }
 }
 
+impl Painted {
+    /// Moves what is painted below `top` further down by `by`: an empty list says so right under the field before it.
+    pub fn lower(self, ctx: &Context, top: f32, by: f32) {
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(self.layer) else { return };
+            for at in self.from..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, shape| {
+                        let bounds = shape.visual_bounding_rect();
+                        if bounds.is_positive() && bounds.top() >= top {
+                            shape.translate(vec2(0.0, by));
+                            clip.max.y += by;
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// Lets what was cut at the sides of `room` show `by` points past them. The framework cuts a grid of pages at its own
+    /// edges, through the insert buttons that stand on the edges of the outer pages.
+    pub fn past_sides(self, ctx: &Context, room: Rect, by: f32) {
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(self.layer) else { return };
+            for at in self.from..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, _| {
+                        if (clip.left() - room.left()).abs() < 1.0 {
+                            clip.min.x -= by;
+                        }
+                        if (clip.right() - room.right()).abs() < 1.0 {
+                            clip.max.x += by;
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
+/// Fields drawn since `painted` was taken lose their strong edge: where there are many, their fill and their mark tell
+/// them, and a box round each makes a fence of them. The one with the focus keeps its ring.
+pub(crate) fn quiet_fields(ui: &Ui, painted: Painted) {
+    let line = Env::of(ui).tokens.color.line;
+    let at = |color: Rgba| ink(color).gamma_multiply(ui.opacity());
+    let (strong, quiet) = (at(line.control_edge), at(line.border));
+    painted.each(ui.ctx(), |shape| {
+        if let Shape::Rect(rect) = shape
+            && rect.stroke.color == strong
+        {
+            rect.stroke.color = quiet;
+        }
+    });
+}
+
+/// The framework's scroll bars as this app draws them. At rest one is a line as dark as text: it becomes a soft, round
+/// thumb a shade off what is under it, and gets stronger under the pointer and in the hand.
+pub(crate) fn soften_bar(shape: &mut Shape, t: &Tokens) {
+    let Shape::Rect(bar) = shape else { return };
+    let size = bar.rect.size();
+    let (across, along) = (size.min_elem(), size.max_elem());
+    if across > t.size.handle.sm + 0.5 || along < across * 3.0 {
+        return;
+    }
+    let c = &t.color;
+    let tones = [(c.text.faint, c.state.pressed), (c.text.muted, c.line.mark), (c.text.normal, c.text.faint)];
+    let Some((_, soft)) = tones.into_iter().find(|(was, _)| bar.fill == ink(*was)) else { return };
+    bar.fill = ink(soft);
+    // The line at rest grows inwards from the edge it lies along.
+    if across <= t.stroke.thick + 0.5 {
+        let more = t.size.handle.sm - across;
+        if size.x < size.y { bar.rect.min.x -= more } else { bar.rect.min.y -= more }
+    }
+    bar.corner_radius = UiTokens::corner(bar.rect.size().min_elem() / 2.0);
+}
+
+/// A check box takes the corners of a field, which makes a circle of one so small, like a radio button: its corners become
+/// those of a small box.
+pub(crate) fn square_check(shape: &mut Shape, t: &Tokens) {
+    if let Shape::Rect(check) = shape
+        && check.corner_radius == UiTokens::corner(t.shape.radius.control)
+        && (check.rect.width() - check.rect.height()).abs() < 0.5
+        && check.rect.width() <= t.shape.radius.control * 2.0 + 0.5
+    {
+        check.corner_radius = UiTokens::corner(check.rect.width() * 0.28);
+    }
+}
+
+/// The fields of a dialog stand in columns: their edge is a quiet one. A check box keeps its strong edge, which is all
+/// that shows it.
+fn quiet_field(shape: &mut Shape, t: &Tokens) {
+    if let Shape::Rect(field) = shape
+        && field.stroke.color == ink(t.color.line.control_edge)
+        && field.rect.width() > field.rect.height() * 1.5
+    {
+        field.stroke.color = ink(t.color.line.button_edge);
+    }
+}
+
+/// The chosen row of a list, or the row of a menu under the pointer or the keyboard, is lit with square corners in a round
+/// popup or dialog: they become round.
+fn round_lit_row(shape: &mut Shape, t: &Tokens) {
+    let state = &t.color.state;
+    if let Shape::Rect(row) = shape
+        && row.corner_radius == egui::CornerRadius::ZERO
+        && [state.hover, state.pressed, state.selected, state.selected_hover].into_iter().any(|lit| row.fill == ink(lit))
+        && (t.typography.label.line_height..=t.size.control.md * 2.0).contains(&row.rect.height())
+    {
+        row.corner_radius = UiTokens::corner(t.shape.radius.control - t.space.gap.tight / 2.0);
+    }
+}
+
+/// Finishes what the open dialogs and popovers painted: their scroll bars ([`soften_bar`]), the lit rows of menus
+/// ([`round_lit_row`]), and where a dialog's title stands. The framework centres the title in a strip along the top edge
+/// and keeps the whole padding of the body under it, which leaves the title high up and far from its text. The strip is
+/// low (`size.bar.dialog_title`), and the title comes down here to stand as far from the top as from the side, in line
+/// with the text.
+pub(crate) fn finish_layers(ctx: &Context, t: &Tokens) {
+    let strip = t.size.bar.dialog_title;
+    let down = t.space.pad.dialog + (t.typography.heading.line_height - strip) / 2.0;
+    let by = vec2(t.space.gap.tight, down);
+    let layers: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().filter(|layer| layer.order != egui::Order::Background).collect());
+    for layer in layers {
+        let mut under: Option<Rect> = None;
+        ctx.graphics_mut(|graphics| {
+            let Some(list) = graphics.get_mut(layer) else { return };
+            for at in 0..list.next_idx().0 {
+                list.mutate_shape(ShapeIdx(at), |clipped| {
+                    walk_clipped(clipped, &mut |clip, shape| {
+                        soften_bar(shape, t);
+                        round_lit_row(shape, t);
+                        square_check(shape, t);
+                        quiet_field(shape, t);
+                        // A shadow is cut by the layer of what casts it, where that is no larger: it shows in the corners only.
+                        if let Shape::Rect(shadow) = shape
+                            && shadow.blur_width > 0.0
+                        {
+                            *clip = clip.expand(shadow.blur_width);
+                        }
+                        match shape {
+                            Shape::Rect(rect) if is_strip(rect, strip) => under = Some(rect.rect),
+                            Shape::Text(title) if under.is_some_and(|strip| strip.contains(title.visual_bounding_rect().center())) => {
+                                title.pos += by;
+                                *clip = clip.union(clip.translate(by));
+                                under = None;
+                            }
+                            _ => {}
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
+/// Whether `rect` is the strip behind a dialog's title: as high as one, round at the top only.
+fn is_strip(rect: &egui::epaint::RectShape, height: f32) -> bool {
+    let corner = rect.corner_radius;
+    (rect.rect.height() - height).abs() <= 1.5 && rect.rect.width() > height * 4.0 && corner.nw > 0 && corner.sw == 0
+}
+
+fn walk_clipped(clipped: &mut ClippedShape, change: &mut dyn FnMut(&mut Rect, &mut Shape)) {
+    match &mut clipped.shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| change(&mut clipped.clip_rect, shape)),
+        Shape::PaintChunk(chunk) => Arc::make_mut(chunk).iter_mut().for_each(|inner| walk_clipped(inner, change)),
+        shape => change(&mut clipped.clip_rect, shape),
+    }
+}
+
 /// The pointer over an edge that can be dragged sideways.
 pub(crate) fn resize_cursor(ui: &Ui) {
     cursor::request(ui.ctx(), Cursor::System(CursorIcon::ResizeHorizontal), CursorPriority::Part);
@@ -450,7 +619,6 @@ fn walk(shape: &mut Shape, change: &mut dyn FnMut(&mut Shape)) {
 pub(crate) enum Weight {
     Regular,
     Medium,
-    Semibold,
 }
 
 /// A painter that takes the theme's colours and type.
@@ -482,6 +650,24 @@ impl Brush {
 
     pub fn edge(&self, rect: Rect, radius: f32, width: f32, color: impl Into<Ink>) {
         self.painter.rect_stroke(rect, UiTokens::corner(radius), Stroke::new(width, color.into().0), StrokeKind::Inside);
+    }
+
+    /// A dashed edge: here something can be dropped.
+    pub fn dashes(&self, rect: Rect, radius: f32, width: f32, color: impl Into<Ink>) {
+        const STEPS: u8 = 8;
+        let rect = rect.shrink(width / 2.0);
+        let radius = (radius - width / 2.0).clamp(0.0, rect.size().min_elem() / 2.0);
+        let inner = rect.shrink(radius);
+        let corners = [inner.right_top(), inner.right_bottom(), inner.left_bottom(), inner.left_top()];
+        let mut path = Vec::with_capacity(4 * (usize::from(STEPS) + 1) + 1);
+        for (corner, start) in corners.into_iter().zip([-0.25, 0.0, 0.25, 0.5]) {
+            path.extend((0..=STEPS).map(|step| {
+                let turn = std::f32::consts::TAU * (start + 0.25 * f32::from(step) / f32::from(STEPS));
+                corner + Vec2::angled(turn) * radius
+            }));
+        }
+        path.extend(path.first().copied());
+        self.painter.extend(Shape::dashed_line(&path, Stroke::new(width, color.into().0), width * 4.0, width * 3.0));
     }
 
     /// The ring round what the keyboard is at.
@@ -518,7 +704,6 @@ impl Brush {
             (TypeRole::Mono, _) => FontFamily::Monospace,
             (_, Weight::Regular) => FontFamily::Proportional,
             (_, Weight::Medium) => FontFamily::Name(crate::fonts::MEDIUM.into()),
-            (_, Weight::Semibold) => FontFamily::Name(craft::ui::fonts::SEMIBOLD.into()),
         };
         FontId::new(size, family)
     }
@@ -573,12 +758,26 @@ impl Brush {
         self.painter.add(shape);
     }
 
-    /// The top of `texture` in `rect`, as wide as it, with round corners.
-    pub fn picture_top(&self, rect: Rect, radius: f32, texture: &CachedTexture) {
-        let (uv, size) = (texture.uv(), texture.size_vec2());
-        let share = (rect.height() / rect.width().max(1.0) * size.x / size.y.max(1.0)).clamp(0.0, 1.0);
-        let uv = Rect::from_min_size(uv.min, vec2(uv.width(), uv.height() * share));
-        self.painter.add(egui::epaint::RectShape::filled(rect, UiTokens::corner(radius), Color32::WHITE).with_texture(texture.id, uv));
+    /// The room a chip with `word`, and an icon before it, takes.
+    pub fn chip_size(&self, word: &str, icon: Option<&str>) -> Vec2 {
+        let t = self.tokens();
+        let side = if icon.is_some() { t.size.icon.sm + t.space.gap.tight } else { 0.0 };
+        let words = self.width(word, self.font(TypeRole::Caption, Weight::Medium));
+        vec2(words + side + t.space.pad.chip * 2.0, t.typography.caption.line_height + t.space.gap.tight * 1.5)
+    }
+
+    /// A word on a pill: a state, never told by its colour alone.
+    pub fn chip(&self, rect: Rect, word: &str, icon: Option<&'static str>, soft: impl Into<Ink>, text: impl Into<Ink>) {
+        let t = self.tokens();
+        let (soft, text) = (soft.into(), text.into());
+        self.fill(rect, rect.height() / 2.0, soft);
+        let mut left = rect.left() + t.space.pad.chip;
+        if let Some(icon) = icon {
+            let side = t.size.icon.sm;
+            self.icon(Rect::from_center_size(pos2(left + side / 2.0, rect.center().y), Vec2::splat(side)), icon, text);
+            left += side + t.space.gap.tight;
+        }
+        self.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, word, self.font(TypeRole::Caption, Weight::Medium), text, rect.right() - left);
     }
 
     /// A key's name on a small cap, its right edge at `right`. Returns where it stands.

@@ -1,123 +1,100 @@
+//! Edit's inspector, and the palette of stamps.
+
 use craft::behavior::{IconId, Selection};
 use craft::keymap::mnemonic::literal;
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{
-    Bind, CollectionEvent, Entry, Gap, Outcome as _, Pad, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
-    Trigger, clicked,
-};
+use craft::theme::TypeRole;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, CollectionEvent, Entry, Gap, Pad, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
 use craft::ui::display::{Shade, Text};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::list::{ListRow, RowInk, ThumbAspect};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
-use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::{HeaderAction, HeaderStrength, Panel, Section};
+use craft::ui::sections::{HeaderAction, Panel};
 use craft::ui::tile_grid::{CaptionPlace, Tile, TileGrid, TileGroup};
+use egui::{Rect, Sense, pos2, vec2};
 
-use super::{Availability, PdfCraftApp, ToolGroup, ToolItem, catalog};
+use super::{PdfCraftApp, ToolItem};
+use crate::kit::Brush;
+/// How many things of the page are selected together.
+fn selected_together(app: &PdfCraftApp) -> usize {
+    let editing = app.quick_tool == crate::QuickTool::EditText;
+    app.active_ids().filter(|_| editing).and_then(|(index, _)| app.views.get(index)).map_or(0, |view| view.session.objects.count())
+}
 
-/// The page operations Edit shows as a row of icon buttons, as Acrobat's Edit panel does.
-const EDIT_PAGE_BUTTONS: [&str; 4] = ["page.rotate", "page.insert", "page.delete", "page.extract"];
+/// The added text or picture that is selected, if it is one with something to set.
+fn selected_added(app: &PdfCraftApp) -> Option<(usize, usize, usize, pdfcraft_engine::AddedContent)> {
+    let (view, id) = app.active_ids()?;
+    let (page, index) = app.views.get(view)?.session.content.selected?;
+    let item = app.session.get(id)?.added().iter().filter(|added| added.page == page).nth(index)?;
+    let content = matches!(item.content, pdfcraft_engine::AddedContent::Text(_) | pdfcraft_engine::AddedContent::Image(_));
+    content.then(|| (view, page, index, item.content.clone()))
+}
 
-/// Add content items shown before More.
-const EDIT_CONTENT_SHOWN: usize = 5;
+/// Whether there is anything to set in Edit: open or selected text, a selected picture that was added, several things
+/// selected together, or the text about to be added.
+pub(crate) fn has_subject(app: &PdfCraftApp) -> bool {
+    let Some(view) = app.active_ids().and_then(|(index, _)| app.views.get(index)) else { return false };
+    let session = &view.session;
+    // A click from one paragraph to the next closes the first a frame before the second opens: the panel waits.
+    let typing = session.line_editor.is_some() || session.pending_text_open.is_some() || session.content.draft.is_some();
+    typing || app.quick_tool == crate::QuickTool::AddText || selected_together(app) > 1 || selected_added(app).is_some()
+}
 
-/// Other options: the tools Acrobat's Edit panel links to.
-const EDIT_OTHER_TOOLS: [&str; 3] = ["combine", "redact", "form"];
-
-/// What the inspector shows in Edit mode.
+/// What the inspector shows in Edit: the format of the text being edited or added, or what lines several things up.
+/// Every other tool of Edit is a button of the deck.
 pub(crate) fn inspector(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    if let Some(group) = catalog::group("edit") {
-        edit_panel(app, ui, group);
-    }
-}
-
-/// Edit a PDF, laid out as Acrobat's Edit panel under the dock's header (its title, Back and Close): Format text
-/// while text is being edited or added; Modify page as a row of icon buttons and Organize pages;
-/// Add content with the rarer items under More; and Other options, the neighbouring tools.
-/// Edit text & images itself is on the floating toolbar, and on from the moment Edit opens.
-/// Every item comes from the catalogue, so its label, icon and availability have one source.
-pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) {
-    let items = || g.sections.iter().flat_map(|s| s.items.iter());
-    let item = |command: &str| items().find(|i| i.command == command);
-    let mut run = None;
-    let mut tool = None;
-    // The dock already insets its body. Keep that gutter and give the sections their own vertical gap.
-    Stack::new().label(tl!(g.label).to_string()).fill().pad(Pad::Tight).gap(Gap::Section).scroll(Scroll::vertical()).show(ui, |ui, _| {
-        // Several objects selected: how many, and how to move them. Acrobat's panel has no idle hint.
-        let count =
-            app.active_ids().filter(|_| app.quick_tool == crate::QuickTool::EditText).map_or(0, |(i, _)| app.views[i].session.objects.count());
-        if count > 0 {
-            Text::new(crate::i18n::trn(crate::i18n::current(), count as u64, "{n} object selected", "{n} objects selected")).show(ui);
-            Text::new(tl!("Drag the selection to move it. Esc clears the selection.").to_string()).show(ui);
+    let several = selected_together(app);
+    Stack::new().fill().pad(Pad::Tight).gap(Gap::Section).scroll(Scroll::vertical()).show(ui, |ui, _| {
+        if several > 1 {
+            arrange_section(ui, several);
+        } else {
+            format_section(app, ui);
         }
-        // Format text at the top while text is selected or being added.
-        format_section(app, ui);
-
-        Section::fixed(tl!("Modify page").to_string()).strength(HeaderStrength::Overline).show(ui, |ui, _| {
-            Row::new().show(ui, |ui, _| {
-                for i in EDIT_PAGE_BUTTONS.iter().filter_map(|c| item(c)) {
-                    // Enabled as the command itself is: a document that forbids page assembly refuses these.
-                    IconButton::command(IconSpec::svg(IconId::new(i.icon)), i.command).show(ui);
-                }
-            });
-            // Organize pages is a workspace of its own: its panel replaces this one, with the grid.
-            if let Some(i) = item("page.organize")
-                && clicked(&tool_row(ui, i.icon, tl!(i.label), i.availability, false))
-            {
-                // With no document there is no grid to open: the command asks for a file first.
-                if app.active.is_some() {
-                    tool = Some("organize");
-                } else {
-                    run = Some("page.organize");
-                }
-            }
-        });
-
-        Section::fixed(tl!("Add content").to_string()).strength(HeaderStrength::Overline).show(ui, |ui, _| {
-            let content: Vec<_> = g
-                .sections
-                .iter()
-                .filter(|s| s.title == "Add content")
-                .flat_map(|s| s.items.iter())
-                .filter(|i| i.command != "edit.edit_text")
-                .collect();
-            let shown = if app.edit_more { content.len() } else { EDIT_CONTENT_SHOWN.min(content.len()) };
-            for i in content.iter().take(shown) {
-                let resp = tool_row(ui, i.icon, tl!(i.label), i.availability, !i.actions.is_empty());
-                // Header and footer, Watermark and Background open their Add / Update / Remove menu.
-                if i.actions.is_empty() {
-                    if clicked(&resp) {
-                        run = Some(i.command);
-                    }
-                } else if let Some(cmd) = actions_menu(app, ui, &resp, i) {
-                    run = Some(cmd);
-                }
-            }
-            if content.len() > EDIT_CONTENT_SHOWN {
-                let label = if app.edit_more { tl!("Less") } else { tl!("More") };
-                if clicked(craft::ui::buttons::Link::new(label.to_string()).show(ui).response()) {
-                    app.edit_more = !app.edit_more;
-                }
-            }
-        });
-
-        Section::fixed(tl!("Other options").to_string()).strength(HeaderStrength::Overline).show(ui, |ui, _| {
-            for other in EDIT_OTHER_TOOLS.iter().filter_map(|id| catalog::group(id)) {
-                if clicked(&tool_row(ui, other.icon, tl!(other.label), other.availability, false)) {
-                    tool = Some(other.id);
-                }
-            }
-        });
     });
-    if let Some(id) = tool {
-        app.select_tool(ui.ctx(), id);
-    }
-    if let Some(cmd) = run {
-        app.run_command(&ui.ctx().clone(), cmd);
-    }
 }
 
+/// Several things selected together: how many, and the commands that line them up and space them out.
+fn arrange_section(ui: &mut egui::Ui, count: usize) {
+    use crate::tools::arrange::Arrange;
+    let brush = Brush::new(ui);
+    let t = brush.tokens().clone();
+    let title = crate::i18n::trn(crate::i18n::current(), count as u64, "{n} item selected", "{n} items selected");
+    Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+        Text::new(title.clone()).role(TypeRole::Title).show(ui);
+        Text::new(tl!("Drag one to move them all. Esc lets them go.")).role(TypeRole::Label).shade(Shade::Muted).show(ui);
+    });
+    let (lined, spaced): (Vec<_>, Vec<_>) = Arrange::ALL.iter().partition(|(_, how)| how.least() < 3);
+    Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+        Text::new(tl!("Line up")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        let (width, side) = (ui.available_width(), t.size.control.md);
+        let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
+        brush.fill(row, t.shape.radius.button, t.color.surface.sunken);
+        // The three across and the three down, a hairline between them.
+        let cell = (width - t.space.gap.item) / 6.0;
+        for (at, (command, _)) in lined.iter().enumerate() {
+            let left = row.left() + cell * at as f32 + if at >= 3 { t.space.gap.item } else { 0.0 };
+            let at = Rect::from_min_size(pos2(left, row.top()), vec2(cell, side));
+            IconButton::command(IconId::new(command_icon(command)), *command).show_at(ui, at);
+        }
+        let line = Rect::from_center_size(row.center(), vec2(1.0, side * 0.5));
+        brush.fill(line, 0.0, t.color.line.border);
+    });
+    Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+        Text::new(tl!("Space out evenly")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        let (width, side) = (ui.available_width(), t.size.button);
+        let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
+        let cell = (width - t.space.gap.item) / 2.0;
+        for (at, ((command, _), word)) in spaced.iter().zip([tl!("Across"), tl!("Down")]).enumerate() {
+            let at = Rect::from_min_size(pos2(row.left() + (cell + t.space.gap.item) * at as f32, row.top()), vec2(cell, side));
+            Button::command(*command).painted(word).icon(IconId::new(command_icon(command))).show_at(ui, at);
+        }
+    });
+}
+
+fn command_icon(command: &str) -> &'static str {
+    pdfcraft_engine::commands::command(command).map_or("grid", |spec| spec.icon)
+}
 /// A tool entry with further commands (Add / Update / Remove): pressing the row `opener` opens a
 /// menu (a click or the activation key), and each command is enabled by its own needs. Returns the command chosen.
 pub(super) fn actions_menu(app: &PdfCraftApp, ui: &mut egui::Ui, opener: &egui::Response, item: &ToolItem) -> Option<&'static str> {
@@ -134,23 +111,6 @@ pub(super) fn actions_menu(app: &PdfCraftApp, ui: &mut egui::Ui, opener: &egui::
         .collect();
     let picked = Menu::new(tl!(item.label).to_string()).opened_by(opener, Trigger::Click).pick(ui, &entries).picked?;
     item.actions.get(picked).and_then(|id| pdfcraft_engine::commands::command(id)).map(|spec| spec.id)
-}
-
-/// One row of the Edit panel: a monochrome icon and the label, as Acrobat draws them. A planned
-/// item is dimmed and says when it ships when hovered; `menu` adds the row's More button.
-fn tool_row(ui: &mut egui::Ui, icon: &'static str, label: &str, availability: Availability, menu: bool) -> egui::Response {
-    let mut row = ListRow::new(label.to_string()).icon(IconSpec::svg(IconId::new(icon)));
-    row = match availability {
-        Availability::Ready => row,
-        Availability::Planned(m) => row.ink(RowInk::Dimmed).tooltip(format!("{} {m}", tl!("Planned for milestone"))),
-        Availability::Provider => row.ink(RowInk::Dimmed).tooltip(tl!("Optional: needs an AI provider you configure").to_string()),
-    };
-    if menu {
-        // The disclosure arrow production shows at the end of Header and footer and Watermark; the whole row
-        // opens the menu.
-        row = row.trailing_named("\u{25BE}".to_owned(), tl!("Options").to_owned());
-    }
-    row.show(ui).response
 }
 
 /// The stamps a [`TileGrid`] lists: one tile per kind, in the order of their groups.
@@ -322,37 +282,17 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         panel(app, ui, i, Target::Draft(Box::new(draft)), None, &sources);
         return;
     }
-    let image = app.active_ids().and_then(|(i, id)| {
-        let (page, index) = app.views.get(i)?.session.content.selected?;
-        let doc = app.session.get(id)?;
-        match &doc.added().iter().filter(|a| a.page == page).nth(index)?.content {
-            pdfcraft_engine::AddedContent::Image(img) => Some((page, index, img.clone())),
-            _ => None,
-        }
-    });
-    if let Some((page, index, img)) = image {
-        match crate::content_ui::image_panel(ui, &img) {
+    match selected_added(app) {
+        Some((_, page, index, pdfcraft_engine::AddedContent::Image(img))) => match crate::content_ui::image_panel(ui, &img) {
             Some(crate::content_ui::ImageAction::Update(content)) => {
                 app.apply_edit(ui.ctx(), pdfcraft_engine::Edit::UpdateContent { page, index, content });
             }
             Some(crate::content_ui::ImageAction::Replace) => app.replace_image_dialog(page, index),
             None => {}
-        }
-        return;
-    }
-    let selected = app.active_ids().and_then(|(i, id)| {
-        let (page, index) = app.views.get(i)?.session.content.selected?;
-        let doc = app.session.get(id)?;
-        let a = doc.added().iter().filter(|a| a.page == page).nth(index)?;
-        match &a.content {
-            pdfcraft_engine::AddedContent::Text(text) => Some((i, page, index, text.clone())),
-            _ => None,
-        }
-    });
-    match selected {
-        Some((i, page, index, text)) => {
-            let sources = page_fonts(app, i, page, false);
-            panel(app, ui, i, Target::Added { page, index, text }, None, &sources);
+        },
+        Some((view, page, index, pdfcraft_engine::AddedContent::Text(text))) => {
+            let sources = page_fonts(app, view, page, false);
+            panel(app, ui, view, Target::Added { page, index, text }, None, &sources);
         }
         None if app.quick_tool == crate::QuickTool::AddText => {
             crate::content_ui::hint(ui);
@@ -367,7 +307,7 @@ fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             };
             panel(app, ui, view, Target::Armed(armed), None, &sources);
         }
-        None => {}
+        _ => {}
     }
 }
 

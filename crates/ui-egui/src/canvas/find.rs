@@ -254,6 +254,17 @@ impl DocView {
     }
 }
 
+/// Says what the empty field of the Replace row is for, as the field above it does. It is the first in the last row of
+/// what `ui` shows.
+fn replace_hint(ui: &egui::Ui) {
+    let brush = crate::kit::Brush::new(ui);
+    let t = brush.tokens();
+    let bar = ui.min_rect();
+    let at = egui::pos2(bar.left() + t.space.pad.control, bar.bottom() - t.size.control.md / 2.0);
+    let font = brush.font(craft::theme::TypeRole::Label, crate::kit::Weight::Regular);
+    brush.text(at, egui::Align2::LEFT_CENTER, tl!("Replace with"), font, t.color.text.faint, t.size.length.field.md);
+}
+
 /// The find bar at the page view's top edge, end-aligned. In Edit text mode (`editing`) it offers a
 /// Replace row: Replace changes the highlighted match, Replace all every match, each inside its own
 /// paragraph.
@@ -289,6 +300,9 @@ pub(super) fn find_bar(view: &mut DocView, pages: usize, area: Rect, editing: bo
                     find_bar = find_bar.replace(replacement, replacing);
                 }
                 let out = find_bar.show(ui);
+                if editing && *replacing && replacement.is_empty() {
+                    replace_hint(ui);
+                }
                 let cleared_by_escape = had_query
                     && query.is_empty()
                     && escape.is_some_and(|id| !keys::intents_of(ui.ctx(), Some(id), false).untaken(&keys::Intent::Cancel));

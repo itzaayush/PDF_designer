@@ -2,8 +2,11 @@
 //! to set.
 
 use craft::behavior::IconId;
+use craft::theme::TypeRole;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::contract::{Gap, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Shade, Text};
+use craft::ui::layout_components::Stack;
 use egui::{Align, Align2, Layout, Rect, Ui, UiBuilder, pos2, vec2};
 
 use super::strip::close_button;
@@ -20,18 +23,33 @@ pub(super) enum Shows {
     Tools,
 }
 
-/// What the inspector is to show now; `None` leaves its room to the document. In Edit it always stands there, so the
-/// page keeps its place when a paragraph opens.
+/// What the inspector is to show now; `None` where there is nothing to set.
 pub(super) fn wanted(app: &PdfCraftApp) -> Option<Shows> {
-    let edits = app.active.is_some() && (app.mode == Mode::Edit || matches!(app.quick_tool, QuickTool::EditText | QuickTool::AddText));
-    let grid = crate::organize_panel::showing(app);
     match app.left_open().then_some(app.left) {
-        Some(LeftPanel::Tool("edit")) if app.active.is_some() && !grid => Some(Shows::Edit),
         // The page grid has its own bar: its panel shows only where it was asked for.
-        Some(_) => Some(Shows::Tools),
-        None if edits && !grid => Some(Shows::Edit),
-        None => None,
+        Some(panel) if panel != LeftPanel::Tool("edit") || crate::organize_panel::showing(app) => Some(Shows::Tools),
+        _ => (edits(app) && crate::panels::edit_has_subject(app)).then_some(Shows::Edit),
     }
+}
+
+/// Whether text and pictures are edited now. The inspector's room is kept then, also while nothing is selected: the page
+/// must not move under the pointer when a paragraph opens.
+pub(super) fn edits(app: &PdfCraftApp) -> bool {
+    let editing = app.mode == Mode::Edit || matches!(app.quick_tool, QuickTool::EditText | QuickTool::AddText);
+    app.active.is_some() && editing && !crate::organize_panel::showing(app)
+}
+
+/// What to do first in Edit, in the inspector's room while nothing is selected.
+pub(super) fn hint(ui: &mut Ui, rect: Rect) {
+    let t = Brush::new(ui).tokens().clone();
+    let place = rect.shrink2(vec2(t.space.pad.regular, t.space.pad.roomy));
+    let mut child = ui.new_child(UiBuilder::new().id_salt("edit-hint").max_rect(place));
+    child.shrink_clip_rect(rect);
+    Stack::new().fill_width().gap(Gap::Tight).show(&mut child, |ui, _| {
+        Text::new(tl!("Click any text to change it")).role(TypeRole::Title).shade(Shade::Muted).show(ui);
+        let words = tl!("New letters come in the text’s own font. Drag a frame to move it, or hold Shift and click to select several.");
+        Text::new(words).role(TypeRole::Label).shade(Shade::Faint).show(ui);
+    });
 }
 
 /// The inspector at `rect`.
@@ -48,6 +66,8 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut Ui, rect: Rect, shows: Shows)
             let head = Rect::from_min_size(rect.min + vec2(pad, t.space.gap.item), vec2(rect.width() - pad - t.space.gap.item, t.size.control.md));
             header(app, ui, head, &title);
             body.min.y = head.bottom() + t.space.gap.item;
+        } else {
+            body.min.y = rect.top() + pad - t.space.gap.tight;
         }
         let foot = if shows == Shows::Tools && crate::panels::has_footer(app) { t.size.button + t.space.pad.regular * 2.0 } else { 0.0 };
         if foot > 0.0 {

@@ -121,7 +121,8 @@ fn as_pills(ui: &egui::Ui, painted: Painted, tabs: &[(StripTab, egui::Rect)], fr
     let (hairline, dot) = (egui::Stroke::new(1.0, ink(t.color.line.border)), ink(t.color.overlay.caret));
     painted.each(ui.ctx(), |shape| match shape {
         egui::Shape::Rect(rect) => {
-            if let Some((tab, _)) = tabs.iter().find(|(_, tab)| (tab.min - rect.rect.min).length() < 1.5 && (tab.max - rect.rect.max).length() < 1.5) {
+            if let Some((tab, _)) = tabs.iter().find(|(_, tab)| (tab.min - rect.rect.min).length() < 1.5 && (tab.max - rect.rect.max).length() < 1.5)
+            {
                 rect.rect = rect.rect.shrink2(egui::vec2(0.0, 1.0));
                 rect.corner_radius = radius;
                 rect.stroke = if front == Some(tab) { hairline } else { egui::Stroke::NONE };

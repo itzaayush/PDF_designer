@@ -310,7 +310,6 @@ impl PdfCraftApp {
             hotbar: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
-            suite: craft::theme_store::SuiteClient::memory(),
             reading_colors: Default::default(),
             custom_reading_colors: None,
             show_page_edge_shadows: true,
@@ -540,7 +539,6 @@ impl PdfCraftApp {
             print_preview_pictures: Vec::new(),
             text_style: content_ui::default_style(),
             text_font_page: None,
-            edit_more: false,
             replace_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             document_fonts: None,

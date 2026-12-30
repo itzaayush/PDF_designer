@@ -50,7 +50,11 @@ impl Changes {
         self.of.retain(|id, _| session.get(*id).is_some());
         for view in views {
             let Some(doc) = session.get(view.id) else { continue };
-            self.of.entry(view.id).or_default().follow(doc.undo_step(), || Some((doc.undo_label()?.clone(), view.current())), |step| doc.holds_step(step));
+            self.of.entry(view.id).or_default().follow(
+                doc.undo_step(),
+                || Some((doc.undo_label()?.clone(), view.current())),
+                |step| doc.holds_step(step),
+            );
         }
     }
 }
@@ -132,7 +136,8 @@ fn head(ui: &mut Ui, count: usize) {
     let brush = Brush::new(ui);
     let t = brush.tokens().clone();
     let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, t.typography.title.line_height), Sense::hover());
-    let title = brush.text(rect.left_center(), Align2::LEFT_CENTER, tl!("Changes"), brush.heading(t.typography.title.size), t.color.text.normal, WIDTH);
+    let title =
+        brush.text(rect.left_center(), Align2::LEFT_CENTER, tl!("Changes"), brush.heading(t.typography.title.size), t.color.text.normal, WIDTH);
     if count > 0 {
         let at = pos2(title.right() + t.space.gap.item, rect.center().y);
         brush.text(at, Align2::LEFT_CENTER, &count.to_string(), brush.font(TypeRole::Label, Weight::Medium), t.color.text.faint, 60.0);
@@ -255,7 +260,11 @@ impl PdfCraftApp {
             if now == step || (if forward { doc.can_redo() } else { doc.can_undo() }).is_none() {
                 return;
             }
-            if forward { self.redo(ctx) } else { self.undo(ctx) }
+            if forward {
+                self.redo(ctx)
+            } else {
+                self.undo(ctx)
+            }
             if self.session.get(id).is_none_or(|doc| doc.undo_step() == now) {
                 return;
             }
@@ -268,8 +277,8 @@ mod tests {
     use super::*;
     use pdfcraft_engine::Edit;
 
-    fn turn(app: &mut PdfCraftApp, ctx: &egui::Context, degrees: i32) {
-        app.apply_edit(ctx, Edit::RotatePages { pages: vec![0], degrees: degrees.into() });
+    fn turn(app: &mut PdfCraftApp, ctx: &egui::Context, degrees: i64) {
+        app.apply_edit(ctx, Edit::RotatePages { pages: vec![0], degrees });
         app.changes.watch(&app.session, &app.views);
     }
 

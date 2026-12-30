@@ -15,11 +15,11 @@ use craft::ui::runtime::windows::{WindowHit, WindowHost};
 use craft::ui::runtime::{cursor, pointer};
 use craft::ui::shell::TitleBar;
 use craft::ui::style::SurfaceKind;
-use egui::{Align2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align2, Rect, Sense, Shape, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::doc_tabs;
 use crate::PdfCraftApp;
-use crate::kit::{Board, Brush, Spot, Weight, mix};
+use crate::kit::{Board, Brush, Painted, Spot, Weight, mix};
 use crate::panes::Place;
 
 /// The window widths from which the search for tools is a field, and a wide one.
@@ -102,19 +102,36 @@ fn mark(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The menus: one Menu title that holds them all, or each of them in a row for whoever prefers that.
+/// The menus: one button that opens them all, or a title for each for whoever prefers that. The button is a menu bar
+/// with one title, so F10, Alt and the arrow keys work on it as on any.
 fn menu(app: &mut PdfCraftApp, ui: &mut Ui) {
     if app.full_menu_bar {
         app.menu_bar_ui(ui);
         return;
     }
-    // In less room than two titles take, the bar folds them all into one named Menu.
     let brush = Brush::new(ui);
     let t = brush.tokens().clone();
-    let width = brush.width(tl!("Menu"), brush.font(TypeRole::Label, Weight::Regular)) + t.space.gap.tight * 2.0 + 4.0;
-    let rect = place(ui, vec2(width, t.size.control.md));
-    let mut inside = ui.new_child(UiBuilder::new().id_salt("menus").max_rect(rect));
-    Row::new().fill().show(&mut inside, |ui, _| app.menu_bar_ui(ui));
+    let (font, icon, gap) = (brush.font(TypeRole::Label, Weight::Regular), t.size.icon.sm, t.space.gap.inline);
+    let title = brush.width(crate::menus::all_menus_title(), font.clone()) + t.space.gap.tight * 2.0;
+    let rect = place(ui, vec2(title + t.space.pad.control, t.size.control.md));
+    // While the search for tools is open it would point here for every command, as they are all in these menus.
+    if !app.palette_open {
+        let mut inside = ui.new_child(UiBuilder::new().id_salt("menus").max_rect(rect));
+        let painted = Painted::from_here(&inside);
+        Row::new().fill().show(&mut inside, |ui, _| app.menu_bar_ui(ui));
+        // The title has no room for an icon beside its words: an icon and one word take their place on it.
+        painted.each(ui.ctx(), |shape| {
+            if !matches!(shape, Shape::Rect(_)) {
+                *shape = Shape::Noop;
+            }
+        });
+    }
+    let color = if crate::menus::gated(app) { t.color.text.disabled } else { t.color.text.normal };
+    let word = tl!("Menu");
+    let button = Rect::from_min_size(rect.min, vec2(title, rect.height()));
+    let left = button.center().x - (icon + gap + brush.width(word, font.clone())) / 2.0;
+    brush.icon(Rect::from_center_size(pos2(left + icon / 2.0, button.center().y), Vec2::splat(icon)), "menu", color);
+    brush.text(pos2(left + icon + gap, button.center().y), Align2::LEFT_CENTER, word, font, color, f32::INFINITY);
 }
 
 /// Takes `size` from the row in the middle of the bar's height.

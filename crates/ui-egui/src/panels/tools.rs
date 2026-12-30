@@ -17,7 +17,7 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
 use egui::Color32;
 
-use super::edit::{actions_menu, edit_panel, stamp_palette};
+use super::edit::{actions_menu, inspector, stamp_palette};
 use super::{Availability, LeftPanel, PdfCraftApp, TOOL_GROUPS, ToolGroup, ToolItem, catalog};
 
 const COLLAPSED_TOOLS: usize = 14;
@@ -192,7 +192,7 @@ pub(super) fn availability_chip(a: Availability) -> Option<String> {
 /// to the dock's group header.
 fn tool_detail(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) {
     if g.id == "edit" {
-        edit_panel(app, ui, g);
+        inspector(app, ui);
         return;
     }
     if let Availability::Planned(_) = g.availability {
