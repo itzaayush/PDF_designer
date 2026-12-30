@@ -733,3 +733,32 @@ fn elements_that_only_wrap_or_label_text_do_not_divide_it() {
     let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.editor_text).collect();
     assert_eq!(texts, ["Contact our office for more.", "- Send the contract", "Loose text", "and more."]);
 }
+
+/// One row that reaches further than the column does, as an edited one can, says nothing about the others.
+#[test]
+fn a_single_longer_row_does_not_part_the_other_paragraphs() {
+    let rows = |last: &str| {
+        let names =
+            ["Luca Guerrieri, Associate Director, Div.", "Jane E. Ihrig, Special Adviser of all of", "Kyungmin Kim, Principal Economist, Div.", last];
+        names.iter().enumerate().map(|(i, name)| typed_rows("F2", 700.0 - 38.0 * i as f64, &[(72.0, name), (96.0, "Board, too")])).collect::<String>()
+    };
+    let count = |last: &str| editor_texts(&rows(last)).len();
+    assert_eq!(count("Kurt F. Lewis, Special Adviser to Chair"), 4);
+    assert_eq!(count("Kurt F. Lewis, Special Adviser to the Chairman"), 4);
+}
+
+/// The structure tree also says so where no row looks full, and where the rows start at different places.
+#[test]
+fn rows_of_one_element_are_one_paragraph_wherever_they_start() {
+    let piece = |id: usize, x: f64, y: f64, text: &str| format!("/P <</MCID {id}>> BDC BT /F2 12 Tf {x} {y} Td ({text}) Tj ET EMC ");
+    let content = [
+        piece(0, 72.0, 700.0, "Short,"),
+        piece(1, 110.0, 685.6, "further in"),
+        piece(2, 72.0, 671.2, "1. of three."),
+        piece(3, 72.0, 656.8, "Another."),
+    ]
+    .concat();
+    let doc = tagged_page(&content, &[("Document", None), ("P", Some(0)), ("P", Some(0))], &[1, 1, 1, 2]);
+    let texts: Vec<_> = text::text_blocks(&doc, 0).unwrap().into_iter().map(|b| b.editor_text).collect();
+    assert_eq!(texts, ["Short,\nfurther in\n1. of three.", "Another."]);
+}

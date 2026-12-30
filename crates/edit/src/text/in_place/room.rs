@@ -426,7 +426,9 @@ impl Room<'_> {
         let number = |block: usize| all.iter().copied().find(|i| kind(*i) == Thing::Block(block));
         let single = |r: &&super::setting::TextRow| r.along && r.row == 0 && !rows.iter().any(|other| other.block == r.block && other.row == 1);
         let mut lines: Vec<Vec<&super::setting::TextRow>> = Vec::new();
-        let mut singles: Vec<_> = rows.iter().filter(single).collect();
+        // A bullet or a number goes with its text, and is no cell of its own.
+        let labels: HashSet<usize> = self.labels().into_iter().map(|(label, _)| label).collect();
+        let mut singles: Vec<_> = rows.iter().filter(single).filter(|r| !labels.contains(&r.block)).collect();
         singles.sort_by(|a, b| b.across.total_cmp(&a.across));
         for row in singles {
             match lines.last_mut().filter(|line| line.first().is_some_and(|first| (first.across - row.across).abs() < 1.0)) {

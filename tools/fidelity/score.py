@@ -70,6 +70,8 @@ class Page:
         self.doc = pdfium.PdfDocument(path)
         self.page = self.doc[index]
         self.width, self.height = self.page.get_size()
+        # The visible part of the page starts anywhere.
+        self.left, _, _, self.top = self.page.get_cropbox()
         self.text = self.page.get_textpage()
         self._pixels = None
         self._chars = None
@@ -90,7 +92,8 @@ class Page:
         """Lines, boxes and pictures, by kind and place: what shows of them. White paper painted white doesn't."""
         kinds = (raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_SHADING)
         places = [(o.type, visible(o)) for o in self.page.get_objects(filter=kinds, max_depth=1) if not is_white(o)]
-        return [(kind, box[0], self.height - box[3], box[2], self.height - box[1]) for kind, box in places if box[0] <= box[2] and box[1] <= box[3]]
+        places = [(kind, box) for kind, box in places if box[0] <= box[2] and box[1] <= box[3]]
+        return [(kind, box[0] - self.left, self.top - box[3], box[2] - self.left, self.top - box[1]) for kind, box in places]
 
     def crowded(self):
         if self._crowded is None:
@@ -115,9 +118,8 @@ class Page:
             raw.FPDFText_GetCharOrigin(self.text, i, x, y)
             size = raw.FPDFText_GetFontInfo(self.text, i, buffer, 256, flags)
             font = buffer.value.decode("utf-8", "replace") if size else ""
-            out.append(
-                Char(text, font, box.left, self.height - box.top, box.right, self.height - box.bottom, x.value, self.height - y.value)
-            )
+            place = (box.left - self.left, self.top - box.top, box.right - self.left, self.top - box.bottom)
+            out.append(Char(text, font, *place, x.value - self.left, self.top - y.value))
         return out
 
 
@@ -323,7 +325,8 @@ def judge(before, after_path, index, old, new_text, after_listing, count_before,
         strange = sorted({c.font or "(drawn)" for c in own if family(c.font) not in fonts})
         if strange:
             faults.append("font: " + ", ".join(strange))
-        if any(blank(after, c) for c in own):
+        # Hidden text can stand under the paragraph: only letters that were to be seen count.
+        if sum(blank(after, c) for c in own) > sum(blank(before, c) for c in chars_before if inside(c, old["rect"])):
             faults.append("blank")
         faults += disturbed(before, after, chars_before, chars_after, old["rect"], rect)
     finally:

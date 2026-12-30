@@ -29,8 +29,25 @@ const INLINE: [&[u8]; 22] = [
     b"Formula",
 ];
 /// Elements that hold paragraphs: text right in one of them says nothing of where a paragraph ends.
-const GROUPS: [&[u8]; 14] =
-    [b"Document", b"DocumentFragment", b"Part", b"Art", b"Sect", b"Div", b"Aside", b"Table", b"THead", b"TBody", b"TFoot", b"TR", b"L", b"TOC"];
+/// So does text in a drawing.
+const GROUPS: [&[u8]; 16] = [
+    b"Document",
+    b"DocumentFragment",
+    b"Part",
+    b"Art",
+    b"Sect",
+    b"Div",
+    b"Aside",
+    b"Table",
+    b"THead",
+    b"TBody",
+    b"TFoot",
+    b"TR",
+    b"L",
+    b"TOC",
+    b"Figure",
+    b"Form",
+];
 /// How far up the tree, and along a chain of role names or number tree nodes, is looked.
 const MAX_DEPTH: usize = 32;
 /// The marked-content sequences of a page that are looked up.
@@ -58,7 +75,15 @@ pub(super) fn paragraphs(doc: &Document, page: &Dict) -> HashMap<i64, usize> {
     read().unwrap_or_default()
 }
 
-/// The element around `element`, or itself, that is no inline one: a number no operator of a page has.
+/// Numbers from here on are paragraphs of the tree. No operator of a page has one.
+const FROM_TREE: usize = usize::MAX / 2;
+
+/// Whether `scope`, the region a piece of text is in, is a paragraph the structure tree told.
+pub(super) fn told(scope: Option<usize>) -> bool {
+    scope.is_some_and(|scope| scope >= FROM_TREE)
+}
+
+/// The element around `element`, or itself, that is no inline one.
 fn paragraph(doc: &Document, roles: &Dict, element: pdfcraft_cos::ObjRef) -> Option<usize> {
     let mut at = element;
     for _ in 0..MAX_DEPTH {
@@ -74,7 +99,7 @@ fn paragraph(doc: &Document, roles: &Dict, element: pdfcraft_cos::ObjRef) -> Opt
             return None;
         }
         if !INLINE.contains(&role.as_slice()) {
-            return (usize::MAX / 2).checked_add(usize::try_from(at.num).ok()?);
+            return FROM_TREE.checked_add(usize::try_from(at.num).ok()?);
         }
         at = dict.get(b"P")?.as_ref()?;
     }

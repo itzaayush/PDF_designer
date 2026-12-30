@@ -173,3 +173,26 @@ fn columns_of_short_paragraphs_do_not_move_for_each_other() {
     rewrite_block(&mut doc, 0, edited, Some(&draft), &BlockStyle::default()).unwrap();
     assert_eq!(others(&reopen(&doc)), before);
 }
+
+/// Lists in columns beside each other have bullets and numbers in line now and then. Those are no cells.
+#[test]
+fn lists_in_columns_beside_each_other_do_not_move_for_each_other() {
+    let list = |x: f64, label: &str| {
+        let item = |n: usize| {
+            let y = 700.0 - 28.8 * n as f64;
+            [row(x, y, label), row(x + 26.0, y, &format!("The item {n} of a list,")), row(x + 26.0, y - 14.4, "goes on here.")].concat()
+        };
+        (0..6).map(item).collect::<String>()
+    };
+    let mut doc = text_page(&(list(50.0, "-") + &list(240.0, "1.") + &list(430.0, "-")));
+    let blocks = text_blocks(&doc, 0).unwrap();
+    let edited = blocks.iter().position(|b| b.text.contains("item 2")).unwrap();
+    let draft = blocks[edited].editor_text.replace("goes on here", "goes on here for as long as it takes");
+    let others =
+        |doc: &Document| text_lines(doc, 0).unwrap().iter().filter(|l| l.rect[0] > 230.0).map(|l| (l.text.clone(), l.rect)).collect::<Vec<_>>();
+    let before = others(&doc);
+    rewrite_block(&mut doc, 0, edited, Some(&draft), &BlockStyle::default()).unwrap();
+    let after = reopen(&doc);
+    assert_eq!(others(&after), before);
+    assert!(baseline(&after, "The item 3") < 612.0, "the items below make way: {}", baseline(&after, "The item 3"));
+}

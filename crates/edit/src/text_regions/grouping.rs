@@ -354,7 +354,10 @@ fn room_for(row: &[usize], above: [f64; 4], row_at: usize, rows: &[Vec<usize>], 
     let left = frame_row_rect(row, lines).map_or(above[0], |r| r[0]);
     let end = above[2];
     let near = rows.iter().skip(row_at.saturating_sub(AROUND)).take(AROUND * 2 + 1).filter_map(|row| frame_row_rect(row, lines));
-    let edge = near.filter(|r| (r[0] - left).abs() < 1.0 || (r[0] - above[0]).abs() < 1.0).map(|r| r[2]).fold(end, f64::max);
+    let mut ends: Vec<f64> = near.filter(|r| (r[0] - left).abs() < 1.0 || (r[0] - above[0]).abs() < 1.0).map(|r| r[2]).collect();
+    ends.sort_by(|a, b| b.total_cmp(a));
+    // One of many can be an odd one that runs past the edge.
+    let edge = ends.get(usize::from(ends.len() > 5)).copied().unwrap_or(end).max(end);
     let Some(first) = row.iter().filter_map(|i| lines.get(*i)).find(|line| !line.text.trim().is_empty()) else { return true };
     let [start, _, stop, _] = first.frame_rect();
     let letters = first.text.trim_end().chars().count().max(1) as f64;
@@ -530,12 +533,14 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // A bullet of its own opens a list item (#2564): such a row is a new paragraph, and
             // letting it join is what made an edit of the row above delete this item and the ones
             // after it.
-            // A row an edit marked as wrapped goes on with the one above it, whatever it starts with.
-            if !first.soft_break && starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
-                return false;
-            }
             let Some(prev_row) = block.rows.last() else { return false };
             let Some(prev) = prev_row.first().and_then(|i| lines.get(*i)) else { return false };
+            // The structure tree says that the two rows are one paragraph.
+            let told = prev.scope == first.scope && super::super::structure::told(first.scope);
+            // A row an edit marked as wrapped goes on with the one above it, whatever it starts with.
+            if !told && !first.soft_break && starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
+                return false;
+            }
             let Some(pr) = frame_row_rect(prev_row, lines) else { return false };
             let gap = prev.frame_origin().1 - first.frame_origin().1;
             let tol = prev.size.max(first.size).max(1.0);
@@ -552,7 +557,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             let steady = block.rows.len() > 1 && block.rows.iter().skip(1).all(|row| left(row).is_some_and(|x| (x - pr[0]).abs() < 1.0));
             let steady = steady && (block.rows.len() > 2 || block.rows.first().and_then(left).is_some_and(|x| (x - pr[0]).abs() < 1.0));
             let indent = frame[0] - pr[0];
-            if steady && !hanging && indent > tol * 0.8 && indent <= tol * 5.0 {
+            if !told && steady && !hanging && indent > tol * 0.8 && indent <= tol * 5.0 {
                 let centred = ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < 1.0;
                 let back = rows.get(row_at.saturating_add(1)).and_then(left).is_some_and(|x| (x - pr[0]).abs() < 1.0);
                 if back || !centred {
@@ -562,7 +567,7 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // In a list whose items go on further in, a row back at the outer edge opens the next item.
             let outer = block.rows.first().and_then(left);
             let inner = block.rows.len() > 1 && block.rows.iter().skip(1).all(|row| left(row).is_some_and(|x| (x - pr[0]).abs() < 1.0));
-            if inner && -indent > tol * 0.8 && outer.is_some_and(|x| (x - frame[0]).abs() < 1.0) {
+            if !told && inner && -indent > tol * 0.8 && outer.is_some_and(|x| (x - frame[0]).abs() < 1.0) {
                 return false;
             }
             // The first row of a paragraph can stand further in or further out than the others. It is one when it had no room
@@ -573,7 +578,8 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
                     && prev.size.min(first.size) > prev.size.max(first.size) * 0.9
                     && !room_for(row, pr, row_at, &rows, lines)
             };
-            let aligned = (pr[0] - frame[0]).abs() < tol
+            let aligned = told
+                || (pr[0] - frame[0]).abs() < tol
                 || ((pr[0] + pr[2] - frame[0] - frame[2]) / 2.0).abs() < tol
                 || (pr[2] - frame[2]).abs() < tol
                 || hanging
@@ -652,16 +658,16 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // centred title over its subtitle, still form one region.
             let heading_above = heading_over_body(prev_row, row, rows.get(row_at.saturating_add(1)), gap, lines);
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
-            !heading_above
+            (told || !heading_above)
                 && (!mixed || !(invisible(prev) || invisible(first)))
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
                 // A new family sets every row in one horizontal scale.
                 && same_scale(prev.origin.state.scale, first.origin.state.scale)
                 && aligned
-                && super::super::row_style::compatible(prev_row, row, lines)
+                && (told || super::super::row_style::compatible(prev_row, row, lines))
                 && gap > first.size.min(prev.size) * 0.8
-                && gap < max_gap
+                && (gap < max_gap || (told && gap < tol * 4.0))
         });
         if !joins {
             blocks.push(TextBlock {
