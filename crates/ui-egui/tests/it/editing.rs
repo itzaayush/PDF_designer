@@ -4340,15 +4340,7 @@ fn a_paragraph_editor_opens_at_full_opacity() {
     h.drag_at(top.center());
     h.run_steps(1);
     h.drop_at(top.center());
-    let theme = craft::theme::builtins().iter().find(|theme| theme.id.as_str() == "craft.graphite").unwrap();
-    let appearance = craft::theme::Appearance {
-        mode: craft::theme::Mode::Light,
-        contrast: craft::theme::Contrast::Standard,
-        size: Default::default(),
-        text_size: Default::default(),
-        reduced_motion: false,
-    };
-    let [r, g, b, a] = craft::theme::resolve(theme, appearance, None).tokens.color.overlay.line.0;
+    let [r, g, b, a] = crate::support::theme_colors(craft::theme::Mode::Light).overlay.line.0;
     assert_eq!(a, 255, "the theme's outline is opaque");
     let accent = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
     for frame in 0..8 {
@@ -11040,22 +11032,18 @@ fn shown_on_its_page_only(h: &mut Harness<'static, PdfCraftApp>, plain: &image::
     }
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, PdfCraftApp>, label: &str) -> egui::Rect {
-    h.get_all_by_role_and_label(Role::Tab, label).map(|n| n.rect()).find(|r| r.bottom() < 120.0).expect("a mode tab")
-}
-
-/// Hover each mode bar tab that page 1's text lies under after scrolling it up under the bar.
-/// With All tools closed the text lies under Edit, Convert and E-Sign.
+/// Hover each tab of the mode switch that page 1's text lies under after scrolling it up there: with the tools panel
+/// closed, Comment, Pages and Forms.
 fn hover_mode_tabs(h: &mut Harness<'static, PdfCraftApp>, text: egui::Rect) {
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
     let offset = h.state().views[0].page_screen_rect(0).expect("on screen").top();
-    for label in ["Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
+    for label in ["Comment", "Pages", "Forms"] {
+        let at = crate::support::mode_tab(h, label).rect().center();
         assert!(text.translate(egui::vec2(0.0, offset)).contains(at), "the text lies under {label}");
         h.hover_at(at);
         h.run_steps(2);
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Default, "{label} keeps its own cursor");
     }
 }
 
@@ -11089,8 +11077,8 @@ fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
     hover_mode_tabs(&mut h, text);
 }
 
-/// Edit text, then the All tools panel closed, as reported (#2755): a paragraph scrolled up
-/// under the mode bar. The open paragraph's editor must not cover the tabs and take their clicks.
+/// Edit text, then the tools panel closed, as reported (#2755): a paragraph scrolled up under the
+/// mode switch. The open paragraph's editor must not cover the tabs and take their clicks.
 #[test]
 fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     let mut h = harness(2, |_| {});
@@ -11108,20 +11096,20 @@ fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     hover_mode_tabs(&mut h, text);
     // Nor does the editor's frame, with the paragraph's top edge just under a tab (the frame
     // reaches 2 to 6 points outside it).
-    let convert = mode_tab(&h, "Convert").center();
+    let tab = crate::support::mode_tab(&h, "Pages").rect().center();
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
     h.state_mut().views[0].view.go_to =
-        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (convert.y + 4.0 - text.top())) / page.height()) });
+        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (tab.y + 4.0 - text.top())) / page.height()) });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
-    assert!((page.top() + text.top() - convert.y - 4.0).abs() < 1.0, "Convert lies on the paragraph's frame");
-    h.hover_at(convert);
+    assert!((page.top() + text.top() - tab.y - 4.0).abs() < 1.0, "Pages lies on the paragraph's frame");
+    h.hover_at(tab);
     h.run_steps(2);
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
-    click_at(&mut h, convert);
+    click_at(&mut h, tab);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the paragraph's editor");
 }
 

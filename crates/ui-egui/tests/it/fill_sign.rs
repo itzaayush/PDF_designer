@@ -5,6 +5,7 @@ use std::sync::Arc;
 use craft::host::{Picked, ScriptedFiles};
 use craft::review::SavedSignature as SavedSig;
 use craft::review::ui::signature::SignaturePadDialog;
+use egui::accesskit::Toggled;
 use egui::{Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -100,20 +101,9 @@ fn click(h: &mut Harness<'static, PdfCraftApp>, x: f32, y: f32) {
     h.run_steps(3);
 }
 
-/// The toolbar's Fill & Sign slot, named by the command of the tool it shows (`command` is that command's label). The
-/// slot's flyout mark carries the same name, inside the slot, so the slot is the first of them.
-fn fill_slot<'h>(h: &'h Harness<'static, PdfCraftApp>, command: &'h str) -> egui_kittest::Node<'h> {
-    h.query_all_by_role_and_label(egui::accesskit::Role::Button, command).next().unwrap_or_else(|| panic!("no toolbar slot named {command:?}"))
-}
-
-/// The row of the Fill & Sign slot's flyout that runs `command` (its label). A row whose command
-/// carries a check state is a check item.
-fn fill_flyout_row<'h>(h: &'h Harness<'static, PdfCraftApp>, command: &str) -> egui_kittest::Node<'h> {
-    let command = command.to_owned();
-    h.get_by(move |n| {
-        matches!(n.role(), egui::accesskit::Role::MenuItem | egui::accesskit::Role::MenuItemRadio | egui::accesskit::Role::MenuItemCheckBox)
-            && n.label().as_deref() == Some(command.as_str())
-    })
+/// The button of the Forms mode named `label`: its command's label, or the word on one that opens a menu.
+fn fill_button<'h>(h: &'h Harness<'static, PdfCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, label)
 }
 
 fn items(h: &Harness<'static, PdfCraftApp>) -> Vec<(String, Option<String>)> {
@@ -191,7 +181,8 @@ fn the_line_mark_runs_across_turned_pages() {
         }
         h.run_steps(4);
         assert!(h.execute("sign.fill.line"));
-        click(&mut h, 150.0, 350.0);
+        // The page's middle is in sight at every turn, clear of what floats over the page's edges.
+        click(&mut h, 150.0, 200.0);
         let s = h.state();
         let info = &s.session.get(s.views[0].id).unwrap().info;
         let r = info.annotations.last().expect("a line was placed").rect;
@@ -1167,16 +1158,13 @@ fn only_the_primary_button_draws_in_the_signature_pad() {
 
 #[test]
 fn the_add_signature_label_gets_its_own_line_in_a_narrow_panel() {
-    use craft::behavior::dock::{Action, Permissions};
-    use pdfcraft_ui_egui::side_panels::PanelId;
-
     let mut h = harness();
     h.state_mut().left = pdfcraft_ui_egui::LeftPanel::Tool("fill_sign");
     h.state_mut().set_left_open(true);
     h.run_steps(3);
     let inline = h.get_by_label("Add signature").rect();
-    // With the panel insets, this leaves less room than the icon and text need side by side.
-    Arc::make_mut(&mut h.state_mut().dock).apply(Action::resize_column(PanelId::Tools, inline.width()), false, |_| Permissions::ALL).unwrap();
+    // The smallest window leaves the panel less room than the icon and text need side by side.
+    h.set_size(egui::vec2(480.0, 900.0));
     h.run_steps(4);
     let stacked = h.get_by_label("Add signature").rect();
     assert!(stacked.width() < inline.width() && stacked.height() > inline.height(), "{inline:?} {stacked:?}");
@@ -1509,11 +1497,13 @@ fn pixel_at(h: &Harness<'static, PdfCraftApp>, pixels: &image::RgbaImage, x: f32
     pixels.get_pixel(p.x.round() as u32, p.y.round() as u32).0
 }
 
-fn has_blue_near(pixels: &image::RgbaImage, p: Pos2) -> bool {
+/// Whether the colour of a selected comment's frame and handles is painted near `p`.
+fn has_frame_near(pixels: &image::RgbaImage, p: Pos2) -> bool {
+    let line = crate::support::theme_colors(craft::theme::Mode::Light).overlay.line.0;
     (-5..=5).any(|dy| {
         (-5..=5).any(|dx| {
             let v = pixels.get_pixel((p.x as i32 + dx) as u32, (p.y as i32 + dy) as u32).0;
-            i32::from(v[2]) > i32::from(v[0]) + 40 && i32::from(v[2]) > i32::from(v[1]) + 35
+            v[..3].iter().zip(line).all(|(shown, own)| shown.abs_diff(own) < 24)
         })
     })
 }
@@ -1548,7 +1538,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
         assert!(v[1] > 230 && i32::from(v[1]) > i32::from(v[0]) + 10 && i32::from(v[1]) > i32::from(v[2]) + 10, "page content is preserved: {v:?}")
     };
     assert_green(pixel_at(&h, &resized, 90.0, 250.0));
-    assert!(has_blue_near(&resized, at(&h, 220.0, 266.0)), "resizing keeps its handles visible");
+    assert!(has_frame_near(&resized, at(&h, 220.0, 266.0)), "resizing keeps its handles visible");
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
     assert_eq!(doc.edit_generation(), generation, "pointer frames never edit the document");
     assert_eq!(doc.can_undo(), Some("Add signature"));
@@ -1580,7 +1570,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
             (x - 90.0, y - 30.0),
             (x - 90.0, y),
         ] {
-            assert!(!has_blue_near(&moving, at(&h, hx, hy)), "moving hides the frame and all eight handles");
+            assert!(!has_frame_near(&moving, at(&h, hx, hy)), "moving hides the frame and all eight handles");
         }
         assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize comment"));
         if y == 140.0
@@ -1593,7 +1583,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
     h.drop_at(end);
     h.run_steps(2);
     let released = h.render().unwrap();
-    assert!(has_blue_near(&released, at(&h, 240.0, 170.0)), "the frame returns immediately on release");
+    assert!(has_frame_near(&released, at(&h, 240.0, 170.0)), "the frame returns immediately on release");
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
     assert_eq!(doc.can_undo(), Some("Move comment"));
     assert_eq!(doc.edit_generation(), generation + 2, "one edit for each completed gesture");
@@ -1692,10 +1682,10 @@ fn embedded_image_signature_live_gestures_follow_document_and_view_rotation() {
         assert!(pixel_at(&h, &pixels, x, y)[..3].iter().all(|v| *v > 240), "old ink is removed during movement");
         let [x, y] = u(204.0, 166.0);
         let corner = at(&h, x, y);
-        assert!(!has_blue_near(&pixels, corner));
+        assert!(!has_frame_near(&pixels, corner));
         h.drop_at(target);
         h.run_steps(2);
-        assert!(has_blue_near(&h.render().unwrap(), corner));
+        assert!(has_frame_near(&h.render().unwrap(), corner));
     }
     std::fs::remove_file(path).unwrap();
 }
@@ -1746,7 +1736,7 @@ fn image_signature_corners_restore_original_aspect_after_edge_resize_and_reopen(
         ];
         let ink_x = expected[0] + 198.0 * if hx < 0.0 { 0.15 } else { 0.85 };
         let pixels = rendered_ink(&mut h, ink_x, (expected[1] + expected[3]) / 2.0);
-        assert!(has_blue_near(&pixels, at(&h, if hx < 0.0 { expected[0] } else { expected[2] }, if hy < 0.0 { expected[1] } else { expected[3] })));
+        assert!(has_frame_near(&pixels, at(&h, if hx < 0.0 { expected[0] } else { expected[2] }, if hy < 0.0 { expected[1] } else { expected[3] })));
         let doc = h.state().session.get(h.state().views[0].id).unwrap();
         assert_eq!(doc.edit_generation(), generation, "corner previews remain read-only");
         assert_rect(doc.info.annotations[0].rect, [70.0, 170.0, 214.0, 226.0]);
@@ -2881,19 +2871,14 @@ fn cancelling_the_lock_question_saves_nothing() {
     let _ = std::fs::remove_file(&out);
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, PdfCraftApp>, label: &str) -> egui::Rect {
-    h.get_by_role_and_label(egui::accesskit::Role::Tab, label).rect()
-}
-
-/// Scroll the page until `what` lies across every mode bar tab.
+/// Scroll the page until `what` lies across the tabs of the mode switch.
 fn scroll_under_mode_tabs(h: &mut Harness<'static, PdfCraftApp>, what: impl Fn(&Harness<'static, PdfCraftApp>) -> egui::Rect) {
     let page = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].page_screen_rect(0).expect("on screen");
     // Where `what` is before the scroll: once it lies under the tabs the platform reports the part of it the canvas
     // cuts off with no bounds, so its place there is its place now moved with the page.
     let (first, first_top) = (what(h), page(h).top());
     let y = first.center().y - first_top;
-    let tabs = mode_tab(h, "Convert").center().y;
+    let tabs = crate::support::mode_tab(h, "Pages").rect().center().y;
     h.state_mut().views[0].view.go_to_fraction(0, 0.0);
     h.run_steps(4);
     let top = page(h).top();
@@ -2901,13 +2886,13 @@ fn scroll_under_mode_tabs(h: &mut Harness<'static, PdfCraftApp>, what: impl Fn(&
     h.state_mut().views[0].view.go_to_fraction(0, fraction);
     h.run_steps(4);
     let under = first.translate(egui::vec2(0.0, page(h).top() - first_top));
-    for label in ["All tools", "Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
+    for label in ["Edit", "Comment", "Pages", "Forms"] {
+        let at = crate::support::mode_tab(h, label).rect().center();
         assert!(under.contains(at), "{under:?} lies under {label} at {at:?}");
     }
 }
 
-/// The Fill & Sign text box scrolled under the mode bar must not take its tabs' clicks (#2755).
+/// The Fill & Sign text box scrolled under the mode switch must not take its tabs' clicks (#2755).
 #[test]
 fn mode_tabs_keep_the_hand_over_a_type_box_scrolled_under_them() {
     let mut h = harness();
@@ -2921,12 +2906,12 @@ fn mode_tabs_keep_the_hand_over_a_type_box_scrolled_under_them() {
     h.event(egui::Event::Text("Ada Lovelace, Countess of Lovelace".into()));
     h.run_steps(3);
     scroll_under_mode_tabs(&mut h, type_box_rect);
-    let convert = mode_tab(&h, "Convert").center();
-    h.hover_at(convert);
+    let pages = crate::support::mode_tab(&h, "Pages").rect().center();
+    h.hover_at(pages);
     h.run_steps(1);
-    h.drag_at(convert);
+    h.drag_at(pages);
     h.run_steps(1);
-    h.drop_at(convert);
+    h.drop_at(pages);
     h.run_steps(3);
     assert_eq!(h.state().mode, pdfcraft_ui_egui::Mode::Pages, "the tab takes the click, not the text box");
 }
@@ -2964,7 +2949,7 @@ fn placed_color(h: &Harness<'static, PdfCraftApp>, text: &str) -> Option<[f32; 3
     s.session.get(s.views[0].id).unwrap().info.annotations.iter().find(|a| a.contents.as_deref() == Some(text)).unwrap().color
 }
 
-/// The Fill & Sign bar's controls, one row each: a control is pressed by its label, then the tool
+/// The Forms mode's controls, one row each: a control is pressed by its label, then the tool
 /// or the selected text changes.
 #[test]
 fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
@@ -2998,19 +2983,19 @@ fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
         h.run_steps(3);
         assert_eq!(placed_color(h, "Paint me"), before, "one undo takes the colour back");
     };
-    // The fill button shows the tool it picks.
-    let shows_picked_tool: Row = |h| {
-        fill_slot(h, "Fill & Sign: sign").click();
+    // Sign asks for a signature while there is none, and places the saved one from then on.
+    let sign: Row = |h| {
+        fill_button(h, "Fill & Sign: sign").click();
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Signature));
-        assert!(pad_open(h), "an empty slot opens the pad");
+        assert!(pad_open(h), "without a signature the pad opens");
         h.get_by_label("Cancel").click();
         h.run_steps(3);
         assert!(!pad_open(h), "Cancel closes the pad");
         h.state_mut().signature = Some(SavedSig::Typed("Ada Lovelace".into()));
         h.state_mut().quick_tool = QuickTool::Select;
         h.run_steps(2);
-        fill_slot(h, "Fill & Sign: sign").click();
+        fill_button(h, "Fill & Sign: sign").click();
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Signature));
         assert!(!pad_open(h), "a saved signature opens no pad");
@@ -3018,16 +3003,32 @@ fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
         h.state_mut().set_left_open(true);
         h.run_steps(3);
         assert_eq!(h.get_by_label("Use signature").accesskit_node().is_selected(), Some(true), "the active tool's card is marked");
-        h.execute("sign.fill.check");
-        h.state_mut().quick_tool = QuickTool::Select;
-        h.run_steps(2);
-        fill_slot(h, "Fill & Sign: checkmark").click();
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Check), "the button keeps the last Fill & Sign tool");
     };
-    // A fill tool restored from full screen shows without replacing the last selection.
+    // Tick holds the four marks, and shows that one of them is in hand.
+    let tick: Row = |h| {
+        let marks = [
+            ("sign.fill.check", FillTool::Check),
+            ("sign.fill.cross", FillTool::Cross),
+            ("sign.fill.dot", FillTool::Dot),
+            ("sign.fill.line", FillTool::Line),
+        ];
+        let in_hand = |h: &Harness<'static, PdfCraftApp>| fill_button(h, "Tick").accesskit_node().toggled() == Some(Toggled::True);
+        for (command, tool) in marks {
+            assert!(!in_hand(h), "{command}");
+            fill_button(h, "Tick").click();
+            h.run_steps(3);
+            h.get_by_label(pdfcraft_engine::commands::command(command).unwrap().label).click();
+            h.run_steps(3);
+            assert_eq!(h.state().quick_tool, QuickTool::Fill(tool));
+            assert!(in_hand(h), "{command}");
+            h.key_press(egui::Key::V);
+            h.run_steps(2);
+            assert_eq!(h.state().quick_tool, QuickTool::Select);
+        }
+    };
+    // Full screen gives back the tool that was in hand before it.
     let restored_tool: Row = |h| {
-        h.execute("sign.fill.date");
+        fill_button(h, "Fill & Sign: date").click();
         h.run_steps(2);
         h.state_mut().set_full_screen(true);
         h.run_steps(2);
@@ -3036,78 +3037,15 @@ fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
         h.state_mut().set_full_screen(false);
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date));
-        fill_slot(h, "Fill & Sign: date");
-        h.state_mut().quick_tool = QuickTool::Select;
-        h.run_steps(2);
-        fill_slot(h, "Fill & Sign: checkmark").click();
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Check));
+        assert_eq!(fill_button(h, "Fill & Sign: date").accesskit_node().toggled(), Some(Toggled::True));
+        assert_eq!(fill_button(h, "Tick").accesskit_node().toggled(), Some(Toggled::False));
     };
-    // The fill button keeps Date after deselecting and across documents.
-    let keeps_date: Row = |h| {
-        fill_slot(h, "Fill & Sign: sign").click_secondary();
-        h.run_steps(2);
-        assert!(!pad_open(h), "a right click opens the flyout, not the pad over it");
-        fill_flyout_row(h, "Fill & Sign: date").click();
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date));
-        h.key_press(egui::Key::V);
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Select);
-        let ctx_h = h.ctx.clone();
-        h.state_mut().open_bytes(&ctx_h, "second.pdf", None, FIXTURE.to_vec()).unwrap();
-        h.state_mut().active = Some(1);
-        h.run_steps(2);
-        fill_slot(h, "Fill & Sign: date").click();
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date), "a click picks the shown tool, not the default");
-        assert!(!pad_open(h), "the default tool's dialog stays closed");
-        h.key_press(egui::Key::V);
-        h.run_steps(2);
-        h.state_mut().close_tab(1);
-        h.state_mut().close_tab(0);
-        h.run_steps(2);
-        let ctx_h = h.ctx.clone();
-        h.state_mut().open_bytes(&ctx_h, "third.pdf", None, FIXTURE.to_vec()).unwrap();
-        h.state_mut().active = Some(0);
-        h.run_steps(2);
-        fill_slot(h, "Fill & Sign: date").click();
-        h.run_steps(2);
-        assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date), "the tool outlives closing every document");
-    };
-    for row in [size_flyout, colour, shows_picked_tool, restored_tool, keeps_date] {
+    for row in [size_flyout, colour, sign, tick, restored_tool] {
         let mut h = harness();
+        h.set_option("mode", "forms").unwrap();
+        h.run_steps(2);
         row(&mut h);
     }
-}
-
-/// A frame egui lays out again (`request_discard`) shows the toolbar twice, the second time without the click: a right
-/// click in such a frame still opens the flyout without the signature pad, and a left click after it opens the pad.
-#[test]
-fn a_right_click_in_a_frame_laid_out_twice_opens_no_signature_pad() {
-    let mut h = harness();
-    let laid_out_again = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = laid_out_again.clone();
-    h.ctx.on_end_pass(
-        "lay the click's frame out again",
-        std::sync::Arc::new(move |ui: &mut egui::Ui| {
-            if ui.input(|i| i.pointer.secondary_released()) {
-                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                ui.ctx().request_discard("the click's frame runs twice");
-            }
-        }),
-    );
-    fill_slot(&h, "Fill & Sign: sign").click_secondary();
-    h.run_steps(2);
-    assert_eq!(laid_out_again.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Signature), "the right click selects the tool");
-    assert!(!pad_open(&h), "a right click opens the flyout, not the pad over it");
-    fill_flyout_row(&h, "Fill & Sign: date");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    fill_slot(&h, "Fill & Sign: sign").click();
-    h.run_steps(2);
-    assert!(pad_open(&h), "a left click opens the pad");
 }
 
 #[test]
@@ -3134,33 +3072,6 @@ fn typing_a_fill_text_size_that_rounds_to_the_stored_one_adds_no_undo_step() {
     h.execute("edit.undo");
     h.run_steps(3);
     assert_eq!(placed_height(&h, "Round me"), height, "one undo takes back the only change; the rounded retype added no step");
-}
-
-#[test]
-fn a_fill_tool_selected_while_the_quick_bar_is_hidden_is_remembered() {
-    let mut h = harness();
-    let mode = h.state().mode;
-    h.set_option("mode", "read").unwrap();
-    h.run_steps(2);
-    h.set_option("quick", "fill-date").unwrap();
-    h.run_steps(2);
-    h.set_option("quick", "select").unwrap();
-    h.state_mut().mode = mode;
-    h.run_steps(2);
-    fill_slot(&h, "Fill & Sign: date");
-
-    h.state_mut().initials = Some(SavedSig::Typed("AL".into()));
-    h.set_option("mode", "read").unwrap();
-    h.run_steps(2);
-    h.execute("sign.fill.initials.change");
-    h.run_steps(2);
-    h.get_by_label("Apply").click();
-    h.run_steps(3);
-    assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Initials));
-    h.state_mut().quick_tool = QuickTool::Select;
-    h.state_mut().mode = mode;
-    h.run_steps(2);
-    fill_slot(&h, "Fill & Sign: initials");
 }
 
 fn commit_typed_text(h: &mut Harness<'static, PdfCraftApp>) {
