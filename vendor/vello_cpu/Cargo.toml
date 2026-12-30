@@ -75,38 +75,6 @@ u8_pipeline = []
 name = "vello_cpu"
 path = "src/lib.rs"
 
-[[example]]
-name = "basic"
-path = "examples/basic.rs"
-required-features = [
-    "png",
-    "std",
-]
-
-[[example]]
-name = "clipping"
-path = "examples/clipping.rs"
-required-features = [
-    "png",
-    "std",
-]
-
-[[example]]
-name = "masking"
-path = "examples/masking.rs"
-required-features = [
-    "png",
-    "std",
-]
-
-[[example]]
-name = "paints"
-path = "examples/paints.rs"
-required-features = [
-    "png",
-    "std",
-]
-
 [dependencies.bytemuck]
 version = "1.25.0"
 features = ["derive"]

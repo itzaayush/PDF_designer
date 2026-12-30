@@ -42,6 +42,16 @@ pub const LANGUAGE_CODES: &[(&str, &str)] = &[
     ("ko", "kor"),
     ("ar", "ara"),
     ("nl", "nld"),
+    ("hi", "hin"),
+    ("mr", "mar"),
+    ("bn", "ben"),
+    ("gu", "guj"),
+    ("pa", "pan"),
+    ("ta", "tam"),
+    ("te", "tel"),
+    ("kn", "kan"),
+    ("ml", "mal"),
+    ("ur", "urd"),
 ];
 
 /// English names for [`LANGUAGE_CODES`] (dropdowns show code + name).
@@ -58,6 +68,16 @@ pub const LANGUAGE_NAMES: &[(&str, &str)] = &[
     ("ko", "Korean"),
     ("ar", "Arabic"),
     ("nl", "Dutch"),
+    ("hi", "Hindi"),
+    ("mr", "Marathi"),
+    ("bn", "Bengali"),
+    ("gu", "Gujarati"),
+    ("pa", "Punjabi"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("kn", "Kannada"),
+    ("ml", "Malayalam"),
+    ("ur", "Urdu"),
 ];
 
 /// Map a settings language code to a Tesseract one: trimmed, case-insensitive, allow-listed;
@@ -1117,6 +1137,7 @@ mod tests {
         assert_eq!(language_code("ja"), "jpn");
         assert_eq!(language_code("ko"), "kor");
         assert_eq!(language_code("nl"), "nld");
+        assert_eq!(language_code("hi"), "hin");
         assert_eq!(language_code("klingon"), "eng", "unknown → eng");
         assert_eq!(language_code(""), "eng");
         // The security property: whatever the settings say, only allow-listed codes reach a
