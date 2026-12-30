@@ -342,16 +342,26 @@ fn placed_job(
     Some(jobs)
 }
 
-/// Puts the glyphs `range` of a row where the page has them: from `left` on, `width` wide, `raised` above a baseline that
-/// is `up` below the top of the row, their shapes `stretch` times as wide as the font draws them. Several glyphs are a
-/// word whose letters join: they keep their places in it.
-fn place_glyphs(row: &mut egui::epaint::text::Row, range: Range<usize>, [left, width, raised, stretch]: [f32; 4], [up, down]: [f32; 2], pixel: f32) {
+/// How the glyphs of a row are placed: the row's top left in the galley, how far its baseline is below its top and its
+/// bottom below that, and the size of a pixel.
+struct RowFrame {
+    at: egui::Pos2,
+    up: f32,
+    down: f32,
+    pixel: f32,
+}
+
+/// Puts the glyphs `range` of a row where the page has them: from `left` on, `width` wide, `raised` above the baseline,
+/// their shapes `stretch` times as wide as the font draws them. Several glyphs are a word whose letters join: they keep
+/// their places in it.
+fn place_glyphs(row: &mut egui::epaint::text::Row, frame: &RowFrame, range: Range<usize>, [left, width, raised, stretch]: [f32; 4]) {
+    let RowFrame { at, up, down, pixel } = *frame;
     let natural = |g: Option<&egui::epaint::text::Glyph>| g.map_or((0.0, 0.0), |g| (g.pos.x, g.pos.x + g.advance_width));
     let from = natural(row.glyphs.get(range.start)).0;
     let reach = natural(range.end.checked_sub(1).and_then(|last| row.glyphs.get(last))).1 - from;
     let fit = if reach > 0.01 { width / reach } else { 0.0 };
     // Glyphs are drawn for whole pixels, and blur between them; the caret goes by the exact places.
-    let whole = |v: f32| (v / pixel).round() * pixel;
+    let whole = |v: f32, at: f32| ((at + v) / pixel).round() * pixel - at;
     for glyph in row.glyphs.get_mut(range).into_iter().flatten() {
         let was = glyph.pos;
         glyph.pos = pos2(left + (was.x - from) * fit, up);
@@ -360,7 +370,7 @@ fn place_glyphs(row: &mut egui::epaint::text::Row, range: Range<usize>, [left, w
         if glyph.uv_rect.is_nothing() {
             continue;
         }
-        let (dx, dy) = (whole(glyph.pos.x - was.x), whole(up - raised - was.y));
+        let (dx, dy) = (whole(glyph.pos.x - was.x, at.x), whole(up - raised - was.y, at.y));
         for vertex in row.visuals.mesh.vertices.iter_mut().skip(glyph.first_vertex as usize).take(4) {
             vertex.pos = pos2(was.x + dx + (vertex.pos.x - was.x) * stretch, vertex.pos.y + dy);
         }
@@ -398,19 +408,19 @@ fn placed_galley(
         placed.pos = pos2(points(start - block.rect[0]), points(block.rect[3] - row.baseline) - up);
         // Only a break of the text ends a paragraph: the others were put in for egui to end the row there.
         placed.ends_with_newline = row.broken;
+        let frame = RowFrame { at: placed.pos, up, down, pixel };
         let glyphs = Arc::make_mut(&mut placed.row);
+        let shown = shown_chars(row);
         // Characters the page doesn't draw, such as the spaces a row wraps at, take no room.
         let (mut at, mut pen) = (0, 0.0);
         for piece in pieces {
-            let shown = shown_chars(row);
-            let (from, to) = (piece.chars.start.clamp(shown.start, shown.end) - shown.start, piece.chars.end.clamp(shown.start, shown.end) - shown.start);
-            place_glyphs(glyphs, at..from.max(at), [pen, 0.0, 0.0, 1.0], [up, down], pixel);
+            let [from, to] = [piece.chars.start, piece.chars.end].map(|c| (c.clamp(shown.start, shown.end) - shown.start).max(at));
+            place_glyphs(glyphs, &frame, at..from, [pen, 0.0, 0.0, 1.0]);
             let (left, width) = (points(piece.start - start), points(piece.width));
-            place_glyphs(glyphs, from.max(at)..to.max(at), [left, width, points(piece.raised), piece.scale as f32], [up, down], pixel);
-            (at, pen) = (to.max(at), left + width);
+            place_glyphs(glyphs, &frame, from..to, [left, width, points(piece.raised), piece.scale as f32]);
+            (at, pen) = (to, left + width);
         }
-        let len = glyphs.glyphs.len();
-        place_glyphs(glyphs, at..len, [pen, 0.0, 0.0, 1.0], [up, down], pixel);
+        place_glyphs(glyphs, &frame, at..shown.len(), [pen, 0.0, 0.0, 1.0]);
         glyphs.size = egui::vec2(pen.max(0.0), (up + down).max(1.0));
     }
     fit_bounds(g);

@@ -332,7 +332,8 @@ impl Builder<'_> {
     }
 
     /// Whether the spaces typed read back as they were. Where the font has none, a gap or another font's space reads
-    /// as one space between words, but spaces side by side, or at the start or the end of the text, get lost.
+    /// as one space between words, but spaces side by side, or at the start or the end of the text, get lost, and so do
+    /// gaps between single letters, which read as letters set apart.
     fn spaces_read(&self, items: &[Item]) -> bool {
         let shows_text = |item: Option<&Item>| match item {
             Some(Item::Kept(c)) => self.par.clusters.get(*c).is_some_and(|c| !c.blank),
@@ -340,6 +341,11 @@ impl Builder<'_> {
             Some(Item::Soft { .. }) => true,
             Some(Item::Hard { .. }) | None => false,
         };
+        let gap = |item: &Item| matches!(item, Item::Typed(t) if t.blank && t.glyphs.is_empty());
+        let mut words = items.split(gap).map(|word| word.iter().filter(|item| shows_text(Some(item))).count());
+        if items.iter().filter(|item| gap(item)).count() > 2 && words.all(|letters| letters < 2) {
+            return false;
+        }
         items.iter().enumerate().all(|(i, item)| {
             let Item::Typed(t) = item else { return true };
             let alone = || i > 0 && shows_text(items.get(i - 1)) && shows_text(items.get(i + 1));

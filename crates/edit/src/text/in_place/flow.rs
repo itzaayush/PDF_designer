@@ -482,6 +482,9 @@ impl Flow<'_> {
     }
 }
 
+/// The least gap that is written for a space, in sizes of the text: a page is read as having a space from a fifth on.
+const LEAST_GAP: f64 = 0.21;
+
 /// How wide the spaces of a paragraph are when nothing stretches them.
 pub(super) struct Spaces {
     /// As they are drawn, over what their font says; 1 where justification stretched them.
@@ -509,8 +512,8 @@ impl Spaces {
         let typical = match median(&mut naturals) {
             Some(natural) => natural * drawn,
             // Spaces are gaps here: a justified row's are wider than the last row's.
-            None if justified => steps.iter().copied().fold(size * 0.28, f64::min).max(size * 0.2),
-            None => median(&mut steps).unwrap_or(size * 0.27).clamp(size * 0.2, size * 0.6),
+            None if justified => steps.iter().copied().fold(size * 0.28, f64::min).max(size * LEAST_GAP),
+            None => median(&mut steps).unwrap_or(size * 0.27).clamp(size * LEAST_GAP, size * 0.6),
         };
         Self { drawn, typical }
     }

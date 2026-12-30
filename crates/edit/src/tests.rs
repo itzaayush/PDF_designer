@@ -14046,6 +14046,24 @@ fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
     assert_eq!((letters.rows.len(), letters.rows[0].baseline, letters.rows[0].start), (1, 700.0, 72.0), "the caret of an empty paragraph");
 }
 
+/// A space typed in a font without one is a gap, wide enough to be read as the space it is.
+#[test]
+fn a_space_typed_in_a_font_without_one_reads_back() {
+    // Letters of 6 pt, a space of none.
+    let mut doc = text_page("BT /F4 12 Tf 72 700 Td (ab ba) Tj ET");
+    let font = "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+NoSuchFace /FirstChar 97 /LastChar 99 /Widths [500 520 0] /Encoding /WinAnsiEncoding >>";
+    let font = build(&["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", font]).get(pdfcraft_cos::ObjRef::new(3, 0)).as_ref().clone();
+    let page = pdfcraft_model::pages(&doc).remove(0).obj;
+    let fonts = Dict::from_iter([(b"F4".to_vec(), font)]);
+    doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
+    assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].text, "ab ba");
+    for typed in ["ba ab", "ab ab ba", "a b a b"] {
+        let mut doc = doc.clone();
+        text::replace_block(&mut doc, 0, 0, typed).unwrap();
+        assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].text, typed);
+    }
+}
+
 /// The rows of justified text end at the edge in the draft as on the page, whatever is typed.
 #[test]
 fn a_draft_of_a_justified_paragraph_is_drawn_as_it_shows() {
