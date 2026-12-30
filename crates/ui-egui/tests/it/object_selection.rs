@@ -123,7 +123,7 @@ fn marquee(h: &mut Harness<'static, PdfCraftApp>) {
     h.run_steps(2);
     h.drop_at(b);
     h.run_steps(4);
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(h), 3);
 }
 fn drag(h: &mut Harness<'static, PdfCraftApp>, a: Pos2, b: Pos2) {
     h.hover_at(a);
@@ -151,7 +151,7 @@ fn marquee_and_mixed_group_drag_move_once_and_undo_together() {
             assert!((new.rect[i] - old.rect[i] - shift[i % 2]).abs() < 0.01, "{old:?} -> {new:?}");
         }
     }
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 3);
     let app = h.state();
     assert_eq!(app.session.get(app.views[0].id).unwrap().can_undo(), Some("Move objects"));
     if let Ok(path) = std::env::var("PDFCRAFT_GROUP_SHOT") {
@@ -161,10 +161,7 @@ fn marquee_and_mixed_group_drag_move_once_and_undo_together() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(4);
     assert_eq!(objects(&h), before);
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     h.run_steps(4);
     assert_eq!(objects(&h), after);
@@ -178,21 +175,18 @@ fn modifier_clicks_extend_an_ordinary_selection_and_toggle_objects() {
     assert!(h.state().views[0].session.line_editor.is_some());
     let p = at(&h, 60.0, 145.0);
     click(&mut h, p, Modifiers::SHIFT);
-    h.get_by_label("2 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 2);
     assert!(h.state().views[0].session.line_editor.is_none());
     let p = at(&h, 155.0, 140.0);
     click(&mut h, p, Modifiers::COMMAND);
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 3);
     let p = at(&h, 60.0, 145.0);
     click(&mut h, p, Modifiers::CTRL);
-    h.get_by_label("2 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 2);
     assert!(!h.state().session.get(h.state().views[0].id).unwrap().dirty);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
 }
 
 #[test]
@@ -242,10 +236,7 @@ fn a_document_change_invalidates_old_selection_before_the_next_drag() {
         .apply(id, Edit::AddText { page: 0, text: AddedText { text: "A new item".into(), rect: [40.0, 210.0, 150.0, 240.0], ..Default::default() } })
         .unwrap();
     h.run_steps(4);
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
     assert_eq!(objects(&h).len(), 5);
 }
 
@@ -257,7 +248,7 @@ fn refusing_one_object_keeps_the_whole_group_and_its_selection() {
     let (a, b) = (at(&h, 55.0, 70.0), at(&h, 80.0, 100.0));
     drag(&mut h, a, b);
     assert_eq!(objects(&h), before);
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 3);
     assert!(crate::support::shown_notice(&h).unwrap().contains("Text used as a clipping path cannot be moved with this selection."));
     assert!(!h.state().session.get(h.state().views[0].id).unwrap().dirty);
 }
@@ -284,7 +275,7 @@ fn group_selection_can_be_extended_by_an_additive_marquee() {
     let mut h = harness();
     let p = at(&h, 55.0, 70.0);
     click(&mut h, p, Modifiers::SHIFT);
-    h.get_by_label("1 object selected");
+    assert_eq!(crate::support::objects_selected(&h), 1);
     let (a, b) = (at(&h, 25.0, 120.0), at(&h, 235.0, 175.0));
     h.hover_at(a);
     h.run_steps(2);
@@ -297,7 +288,7 @@ fn group_selection_can_be_extended_by_an_additive_marquee() {
     h.run_steps(2);
     h.drop_at(b);
     h.run_steps(4);
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 3);
     assert!(!h.state().session.get(h.state().views[0].id).unwrap().dirty);
 }
 
@@ -325,7 +316,7 @@ fn group_drag_respects_document_rotation_and_view_rotation() {
             .center();
             click(&mut h, p, Modifiers::SHIFT);
         }
-        h.get_by_label("3 objects selected");
+        assert_eq!(crate::support::objects_selected(&h), 3);
         let app = h.state();
         let doc = app.session.get(app.views[0].id).unwrap();
         let xf = pdfcraft_ui_egui::canvas::PageXform {
@@ -366,6 +357,8 @@ fn group_drags_cancel_on_focus_loss_tab_switch_home_and_modal_dialogs() {
         match case {
             0 => h.input_mut().focused = false,
             1 => {
+                // Documents open in Edit too, so that the mode stays.
+                h.state_mut().default_mode = pdfcraft_ui_egui::Mode::Edit;
                 let ctx_h = h.ctx.clone();
                 h.state_mut().open_bytes(&ctx_h, "other.pdf", None, fixture(false)).unwrap();
             }
@@ -383,7 +376,7 @@ fn group_drags_cancel_on_focus_loss_tab_switch_home_and_modal_dialogs() {
         h.run_steps(4);
         assert_eq!(objects(&h), before, "cancelled gesture case {case}");
         assert!(!h.state().session.get(h.state().views[0].id).unwrap().dirty, "case {case}");
-        h.get_by_label("3 objects selected");
+        assert_eq!(crate::support::objects_selected(&h), 3);
     }
 }
 
@@ -396,7 +389,7 @@ fn modifier_selection_picks_foreground_text_and_added_items_over_background_artw
         let p = at(&h, x, y);
         click(&mut h, p, Modifiers::SHIFT);
     }
-    h.get_by_label("3 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 3);
     let (a, b) = (at(&h, 55.0, 70.0), at(&h, 80.0, 100.0));
     drag(&mut h, a, b);
     let after = objects(&h);
@@ -437,10 +430,7 @@ fn a_shift_click_with_a_changed_paragraph_open_shows_the_notice_and_moves_nothin
     assert_eq!(h.state().views[0].session.line_editor.as_ref().map(|e| e.text.as_str()), Some("A draft still being edited"));
     assert_eq!(objects(&h), before, "nothing moved");
     assert!(h.state().views[0].session.image_selection.is_none() && h.state().views[0].session.content.selected.is_none(), "nothing selected");
-    assert!(
-        h.query_all_by_label_contains("object selected").next().is_none() && h.query_all_by_label_contains("objects selected").next().is_none(),
-        "no objects selected"
-    );
+    assert_eq!(crate::support::objects_selected(&h), 0, "no objects selected");
 }
 
 /// A press beside a picture, within the reach the objects selected together are found in but
@@ -458,7 +448,7 @@ fn a_press_just_outside_a_picture_starts_an_area_selection() {
     h.run_steps(2);
     h.drop_at(b);
     h.run_steps(4);
-    h.get_by_label("2 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 2);
 }
 
 /// A double-click on one of the objects selected together leaves the group and reaches that one:
@@ -513,7 +503,7 @@ fn a_press_counts_the_modifiers_of_its_own_event() {
     h.run_steps(2);
     crate::support::input::one_frame(&mut h, [button(true), button(false)]);
     h.run_steps(4);
-    h.get_by_label("2 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 2);
 }
 
 /// A double-click on a paragraph selected with others opens it for typing (the user's ruling).
@@ -557,14 +547,14 @@ fn command_a_selects_every_object_on_the_page_to_move_and_delete_together() {
     let before = objects(&h);
     assert_eq!(before.len(), 4);
     keys(&mut h, Modifiers::COMMAND, Key::A);
-    h.get_by_label("4 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 4);
     assert!(h.state().views[0].selected_text().is_none_or(|t| t.is_empty()), "objects, not the page's text");
     keys(&mut h, Modifiers::SHIFT, Key::ArrowRight);
     assert_eq!(can_undo(&h, 0).as_deref(), Some("Move objects"));
     for (old, new) in before.iter().zip(objects(&h)) {
         assert!((new.rect[0] - old.rect[0] - 10.0).abs() < 0.01, "{old:?} -> {new:?}");
     }
-    h.get_by_label("4 objects selected");
+    assert_eq!(crate::support::objects_selected(&h), 4);
     keys(&mut h, Modifiers::NONE, Key::Delete);
     assert!(objects(&h).is_empty(), "{:?}", objects(&h));
     assert_eq!(can_undo(&h, 0).as_deref(), Some("Delete content"));
@@ -580,7 +570,7 @@ fn command_a_in_an_open_paragraph_selects_its_text_not_the_objects() {
     click(&mut h, p, Modifiers::NONE);
     assert!(h.state().views[0].session.line_editor.is_some());
     keys(&mut h, Modifiers::COMMAND, Key::A);
-    assert!(h.query_all_by_label_contains("objects selected").next().is_none());
+    assert_eq!(crate::support::objects_selected(&h), 0);
     assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph stays open");
 }
 
@@ -600,7 +590,7 @@ fn objects_copy_cut_and_paste_with_the_keys_on_the_page_and_into_another_documen
     for text in ["Group headline", "Keep here", "Added note"] {
         assert_eq!(pasted.iter().filter(|t| t.contains(text)).count(), 2, "{text}: {pasted:?}");
     }
-    assert!(h.query_all_by_label_contains("objects selected").next().is_some(), "the pasted objects are selected");
+    assert_eq!(crate::support::objects_selected(&h), 4, "the pasted objects are selected");
     let moved = objects(&h).into_iter().filter(|o| o.text.as_deref() == Some("Keep here")).map(|o| o.rect).collect::<Vec<_>>();
     assert!((moved[1][0] - moved[0][0] - 18.0).abs() < 0.01 && (moved[0][1] - moved[1][1] - 18.0).abs() < 0.01, "{moved:?}");
 

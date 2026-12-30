@@ -25,7 +25,7 @@ use crate::canvas::{DocView, PageGeometry, PageSession, PageXform};
 const SNAP_REACH: f64 = 6.0;
 
 #[derive(Default)]
-pub(crate) struct ObjectSelection {
+pub struct ObjectSelection {
     generation: Option<u64>,
     cache: HashMap<usize, Result<Vec<EditableObject>, String>>,
     page: Option<usize>,
