@@ -14128,6 +14128,10 @@ fn a_draft_of_a_table_cell_and_the_page_beneath_it_are_drawn_as_they_show() {
     let moved: Vec<usize> = before.iter().enumerate().filter(|(i, b)| *i != paper && lower(b)).map(|(i, _)| i).collect();
     assert_eq!(letters.moved, moved, "the paragraphs that go down with it");
     assert_eq!(moved.len(), 3);
+    let mut shown = before;
+    text::text_edit_layout(&doc, 0, paper, typed, &text::BlockStyle::default()).unwrap().make_way(&mut shown);
+    let found = |i: usize| text::BlockKey::of(&shown[i]).find(&after, i).is_some();
+    assert!((0..shown.len()).filter(|i| *i != paper).all(found), "every other paragraph is where the layout says");
 
     let mut beneath = doc.clone();
     text::show_beneath(&mut beneath, 0, paper, typed).unwrap();

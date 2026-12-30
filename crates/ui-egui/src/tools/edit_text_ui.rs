@@ -795,13 +795,9 @@ fn paragraph_box(xf: &PageXform, info: &DocInfo, page: usize, block: &pdfcraft_e
 /// Puts the paragraphs of `page` that the open draft moves down where they show: the page beneath it has them there
 /// already, and so will the document once it is applied.
 fn lower_moved(blocks: &mut [pdfcraft_engine::TextBlock], session: &PageSession, doc: &pdfcraft_engine::Document, page: usize) {
-    let open = session.line_editor.as_ref().filter(|e| e.page == page && e.has_changes());
-    let Some(letters) = open.and_then(|ed| draft_letters(doc, ed)).filter(|letters| letters.pushed > 0.0) else { return };
-    for block in letters.moved.iter().copied() {
-        if let Some(block) = blocks.get_mut(block) {
-            block.rect[1] -= letters.pushed;
-            block.rect[3] -= letters.pushed;
-        }
+    let Some(ed) = session.line_editor.as_ref().filter(|e| e.page == page && e.has_changes()) else { return };
+    if let Ok(layout) = doc.text_edit_layout(page, ed.block, &ed.text, &ed.style()) {
+        layout.make_way(blocks);
     }
 }
 
@@ -1084,7 +1080,6 @@ pub(crate) fn paragraph_controls(
     doc: &pdfcraft_engine::Document,
     parts: &PagePartsOutput,
     geo: PageGeometry<'_>,
-    adding_text: bool,
 ) -> Option<Edit> {
     let press = parts.press.as_ref().filter(|p| matches!(p.owner, Owner::Paragraph { .. }));
     let hovered = match parts.hovered {
@@ -1095,8 +1090,7 @@ pub(crate) fn paragraph_controls(
     for placed in body.pages {
         let page = placed.page;
         let xf = geo.xform_of(placed);
-        let mut blocks = page_blocks(session, doc, page);
-        lower_moved(&mut blocks, session, doc, page);
+        let blocks = page_blocks(session, doc, page);
         let boxes: Vec<Rect> = blocks.iter().map(|l| paragraph_box(&xf, &doc.info, page, l)).collect();
         open_waiting(session, doc, page, &blocks, &boxes, geo);
         let clip = xf.rect.intersect(geo.viewport);
@@ -1114,7 +1108,8 @@ pub(crate) fn paragraph_controls(
             .and_then(|(_, block)| blocks.get(block).zip(boxes.get(block).copied()).map(|(l, b)| (block, l, b)));
         let mut clicked = None;
         edit = edit.or_else(|| width_frame(ui, body, session, doc, page, framed, geo, &mut clicked));
-        if adding_text && let Some((block, at)) = clicked {
+        // The end of the widest row lies on a handle: a click there goes on typing at that place.
+        if let Some((block, at)) = clicked {
             edit = edit.or_else(|| open_by_click(session, doc, page, block, at, geo));
         }
     }
@@ -1137,6 +1132,12 @@ fn open_waiting(
 ) {
     let open_here = session.line_editor.as_ref().is_some_and(|e| e.page == page);
     let gate = !session.objects.input_blocked();
+    // The paragraph at a point (user space), the one on top where several are.
+    let xf = session.page_xform(page, geo);
+    let there = |[x, y]: [f64; 2]| {
+        let at = user_to_screen(xf.as_ref()?, &doc.info, page, x, y);
+        boxes.iter().rposition(|b| b.contains(at))
+    };
     // A box a switching click asked for opens now, once the edit queued with that click has
     // applied and `blocks`/`boxes` are the document's new inventory (#2022): this control also runs
     // in the pass that queued it, when a paragraph that edit moves is not where it was clicked yet.
@@ -1146,9 +1147,10 @@ fn open_waiting(
         && let Some((open_page, key, at)) = session.pending_text_open.clone()
         && open_page == page
     {
-        // The edit may have regrouped the page: open the paragraph that was clicked, wherever it
-        // is now, and none if it was merged into another (#2516).
-        match key.find(blocks, 0) {
+        // The edit may have moved paragraphs or regrouped the page: what is at the point clicked opens. With
+        // nothing there, the paragraph that was clicked, wherever it is now, and none if it was merged into
+        // another (#2516).
+        match at.and_then(there).or_else(|| key.find(blocks, 0)) {
             Some(block) => open_editor(session, doc, page, block, at, geo),
             None => session.pending_text_open = None,
         }
@@ -1159,14 +1161,12 @@ fn open_waiting(
     // preparation has run; this control also runs in the pass that queued it.
     let open_here = session.line_editor.as_ref().is_some_and(|e| e.page == page);
     if session.pending_edit.is_none()
-        && let Some((_, [x, y])) = session.grouped_text_click.take_if(|(p, _)| *p == page)
+        && let Some((_, at)) = session.grouped_text_click.take_if(|(p, _)| *p == page)
         && gate
         && !open_here
-        && let Some(xf) = session.page_xform(page, geo)
-        && let at = user_to_screen(&xf, &doc.info, page, x, y)
-        && let Some(block) = boxes.iter().rposition(|b| b.contains(at))
+        && let Some(block) = there(at)
     {
-        open_editor(session, doc, page, block, Some([x, y]), geo);
+        open_editor(session, doc, page, block, Some(at), geo);
     }
 }
 

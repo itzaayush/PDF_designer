@@ -9293,18 +9293,22 @@ fn a_click_on_a_paragraph_released_just_below_it_opens_it() {
 const TWO_PARAGRAPHS: &str = "BT /F1 12 Tf 14 TL 40 400 Td (The first paragraph has) Tj T* (two rows of many words) Tj ET \
      BT /F1 12 Tf 14 TL 40 360 Td (The second one also has) Tj T* (rows and some apples in it) Tj ET";
 
-/// The screen point just inside the left edge of `word`, which is on one line of the first page of `doc`: the page shown,
-/// or a copy of it that has been edited.
-fn word_start(h: &Harness<'static, PdfCraftApp>, doc: &pdfcraft_engine::Document, word: &str) -> egui::Pos2 {
+/// The screen points just inside the left and the right edge of `word`, which is on one line of the first page of `doc`: the
+/// page shown, or a copy of it that has been edited.
+fn word_edges(h: &Harness<'static, PdfCraftApp>, doc: &pdfcraft_engine::Document, word: &str) -> [egui::Pos2; 2] {
     let line = doc.text_lines(0).into_iter().find(|l| l.text.split_whitespace().any(|w| w == word)).expect("a line with the word");
-    let [x0, y0, _, y1] = line.ink[line.text.split_whitespace().position(|w| w == word).unwrap()];
+    let [x0, y0, x1, y1] = line.ink[line.text.split_whitespace().position(|w| w == word).unwrap()];
     let view = &h.state().views[0];
     let shown = h.state().session.get(view.id).unwrap();
     let page = &shown.info.pages[0];
     let xf =
         pdfcraft_ui_egui::canvas::PageXform { rect: view.page_screen_rect(0).unwrap(), rot: view.view.rotation, pw: page.width, ph: page.height };
-    let (x, y) = ((x0 + 0.5) as f32, ((y0 + y1) / 2.0) as f32);
-    xf.user_rect(&shown.info, 0, [x, y, x, y]).center()
+    let y = ((y0 + y1) / 2.0) as f32;
+    [x0 + 0.5, x1 - 0.5].map(|x| xf.user_rect(&shown.info, 0, [x as f32, y, x as f32, y]).center())
+}
+
+fn word_start(h: &Harness<'static, PdfCraftApp>, doc: &pdfcraft_engine::Document, word: &str) -> egui::Pos2 {
+    word_edges(h, doc, word)[0]
 }
 
 /// Typing goes where the paragraph was clicked: in the middle of its second row, and also when the click first applies the
@@ -9338,6 +9342,22 @@ fn a_click_opens_a_paragraph_with_the_caret_where_it_was_clicked() {
     h.event(egui::Event::Text("y".into()));
     h.run_steps(2);
     assert_eq!(open(&h), "The second one also has\nrows and some yapples in it");
+}
+
+/// The end of the widest row, where one goes on typing, lies on the handle that sets the paragraph's width: a click there
+/// opens the paragraph too.
+#[test]
+fn a_click_at_the_end_of_the_widest_row_opens_the_paragraph_there() {
+    let mut h = paragraph_drag_harness(
+        paragraph_drag_fixture("BT /F1 12 Tf 14 TL 40 400 Td (The first row is the wider one) Tj T* (of the two) Tj ET", 0, 1),
+        0,
+    );
+    let [_, at] = word_edges(&h, h.state().session.get(h.state().views[0].id).unwrap(), "one");
+    click_at(&mut h, at);
+    h.event(egui::Event::Text("s".into()));
+    h.run_steps(2);
+    let editor = h.state().views[0].session.line_editor.as_ref().expect("the paragraph opens");
+    assert_eq!(editor.text, "The first row is the wider ones\nof the two");
 }
 
 /// A double click opens the paragraph and selects the word under it, as in any text.
