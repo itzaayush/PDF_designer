@@ -68,6 +68,9 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let system_fonts_off = std::env::var_os("PDFCRAFT_SYSTEM_FONTS").is_some_and(|v| v == "0");
     let mut emoji = Emoji::default();
     emoji.monochrome = noto_emoji();
+    // Every build has a face for Hindi, which the pages use too; craft-fonts brings its own.
+    let has_devanagari = pdfcraft_fonts::CRAFT_FONTS.iter().any(|face| face.has_script("Deva"));
+    let devanagari: Vec<_> = pdfcraft_fonts::ui_devanagari_fonts().into_iter().filter(|_| !has_devanagari).cloned().collect();
     let fonts = UiFonts::new(&SCRIPTS)
         .app_face("JetBrainsMono", own_face(platform, "JetBrainsMono", JETBRAINS_MONO), std::slice::from_ref(&monospace))
         .app_face("Figtree", own_face(platform, "Figtree", FIGTREE), std::slice::from_ref(&proportional))
@@ -92,6 +95,7 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .egui_face("Hack", &[proportional, monospace, medium, semibold, heading, display])
         .emoji(emoji)
         .craft_faces(pdfcraft_fonts::CRAFT_FONTS)
+        .craft_faces(&devanagari)
         .languages(&codes)
         .ui_language(lang.code())
         .cjk_rows(CjkRows::Grow);
