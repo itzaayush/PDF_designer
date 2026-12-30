@@ -540,7 +540,6 @@ impl PdfCraftApp {
             print_preview_pictures: Vec::new(),
             text_style: content_ui::default_style(),
             text_font_page: None,
-            edit_more: false,
             replace_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             document_fonts: None,

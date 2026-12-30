@@ -29,6 +29,7 @@ pub(crate) mod rename_ui;
 pub(crate) mod shortcuts;
 pub(crate) mod signature;
 pub(super) mod standards_ui;
+pub(crate) mod substitute;
 pub(crate) mod summarize;
 pub(super) mod word_count_ui;
 

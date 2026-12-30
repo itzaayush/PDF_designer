@@ -482,11 +482,11 @@ pub(crate) fn object_controls(
         let (offset, guides) = dragged.map_or_else(Default::default, |(by, mods)| lined_up(s, info, page, &xf, by, mods));
         let rects: Vec<Rect> = s.selected.iter().map(|o| screen(&xf, info, page, o)).collect();
         let shown: Vec<BezPath> = rects.iter().map(|r| outline_path(body, r.translate(offset))).collect();
-        SelectionOutline::solid(tl!("Selected object"), &shown).color(accent_ink(ui, 1.0)).show(ui);
+        SelectionOutline::solid(tl!("Selected object"), &shown).color(accent_ink(ui, 1.0)).show_at(ui, body.rect);
         if rects.len() > 1 {
             let union = rects.iter().fold(Rect::NOTHING, |u, r| u.union(*r)).translate(offset).expand(4.0);
             let group = [outline_path(body, union)];
-            SelectionOutline::faint(tl!("Selected objects"), &group).color(accent_ink(ui, 1.0)).show(ui);
+            SelectionOutline::faint(tl!("Selected objects"), &group).color(accent_ink(ui, 1.0)).show_at(ui, body.rect);
         }
         let ink = egui::Stroke::new(1.0, accent_ink(ui, 1.0).0);
         for guide in guides {
@@ -632,10 +632,14 @@ pub(crate) fn move_error(error: &pdfcraft_engine::EditError) -> String {
     }
 }
 
-/// The accent as outline ink: production outlines the selection and the editable paragraphs in blue, not in
-/// the overlay grey the outline component defaults to.
+/// How much of the accent the frame of a paragraph that can be edited shows: a hairline that leaves the page a page.
+/// The one under the pointer and the selected ones show all of it.
+const QUIET: f32 = 0.34;
+
+/// The accent as outline ink. A `share` under 1 is a frame that only says what can be edited.
 pub(crate) fn accent_ink(ui: &egui::Ui, share: f32) -> craft::ui::style::DataColor {
     let [r, g, b, a] = craft::ui::runtime::env::Env::of(ui).tokens.color.accent.indicator.0;
+    let share = if share < 1.0 { QUIET } else { 1.0 };
     craft::ui::style::DataColor::new(egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
 }
 

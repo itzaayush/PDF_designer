@@ -6,7 +6,7 @@ use craft::ui::buttons::{Button, ControlPlace, IconButton};
 use craft::ui::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Divider;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::env::{Env, with_env};
+use craft::ui::runtime::env::{Env, Overrides, with_env};
 use egui::{Align, Align2, Layout, Rect, Response, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::kit::{Board, Brush, Spot, Weight, glide, ink, mix, time};
@@ -35,7 +35,10 @@ fn cluster(ui: &mut Ui, key: &str, rect: Rect, end: bool, body: impl FnOnce(&mut
     let mut child = ui.new_child(UiBuilder::new().id_salt(("deck", key)).max_rect(rect).layout(layout));
     child.spacing_mut().item_spacing = Vec2::splat(Env::of(ui).tokens.space.gap.tight);
     // Bare buttons stand closer than framed ones.
-    with_env(&mut child, |env| drop(env.values.set(ControlPlace::Ribbon)), body);
+    let bare = |env: &mut Overrides| {
+        let _ = env.values.set(ControlPlace::Ribbon);
+    };
+    with_env(&mut child, bare, body);
     child.min_rect()
 }
 

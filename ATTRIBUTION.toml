@@ -394,6 +394,17 @@ usage = "UI icon, embedded via crates/ui-egui/src/icons.rs"
 sha256 = "e2f2969f90b09eba9196fdcb46c7b5c6a37da2852c8dd7dbfa320a2fffac0e96"
 
 [[asset]]
+path = "assets/icons/equal-approximately.svg"
+title = "Lucide icon \"equal-approximately\""
+author = "Lucide Contributors (portions Cole Bemis, Feather)"
+source = "https://github.com/lucide-icons/lucide (icons/equal-approximately.svg)"
+licence = "ISC AND MIT"
+licence_file = "assets/icons/LICENSE-lucide.txt"
+kind = "icon"
+usage = "UI icon, embedded via crates/ui-egui/src/icons.rs"
+sha256 = "afe9bb737d629006dd5efd3efc92cccb7c1343659e088a77741b2ed8de4dfa32"
+
+[[asset]]
 path = "assets/icons/file-check.svg"
 title = "Lucide icon \"file-check\""
 author = "Lucide Contributors (portions Cole Bemis, Feather)"

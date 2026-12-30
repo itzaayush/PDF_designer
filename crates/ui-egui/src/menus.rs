@@ -309,6 +309,23 @@ fn translate(english: &'static str) -> String {
     tl!(english).to_owned()
 }
 
+/// What the button over all the menus is called.
+pub(crate) fn all_menus_title() -> &'static str {
+    tl!("Main menu")
+}
+
+/// Every menu of `bar` as a submenu of one.
+fn under_one_title(bar: MenuBar) -> MenuBar {
+    let menus = bar.menus.into_iter().map(|menu| {
+        let node = Node::submenu(menu.title, menu.children);
+        match menu.english {
+            Some(english) => node.english(english),
+            None => node,
+        }
+    });
+    MenuBar::new(vec![Menu::new(all_menus_title(), menus.collect()).english("Main menu")]).documents(bar.documents)
+}
+
 /// The layouts' own labels (About, Quit, Window…) through the app's translations.
 pub(crate) fn layout_options() -> LayoutOptions<'static> {
     LayoutOptions::new(APP_NAME).label(&translate)
@@ -536,16 +553,20 @@ impl PdfCraftApp {
     }
 
     /// The menu bar drawn in the window (Windows, Linux, the web, and macOS when the native one
-    /// couldn't be installed), where the top bar starts. A chosen command fires through the board.
+    /// couldn't be installed), where the top bar starts: one title that opens every menu, or a title
+    /// for each when the person asked for the full bar. A chosen command fires through the board.
     pub(crate) fn menu_bar_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let target = shell_target(&ctx);
-        let bar = craft::menu::layout(&self.menu_bar(&ctx), target, &layout_options()).bar;
+        let mut bar = craft::menu::layout(&self.menu_bar(&ctx), target, &layout_options()).bar;
+        if !self.full_menu_bar {
+            bar = under_one_title(bar);
+        }
         let modal = gated(self);
         if *self.window_menu_bar != bar {
             *self.window_menu_bar = bar;
         }
-        craft::menu::MenuBarUi::new(&self.window_menu_bar).target(target).keyboard(!modal).icons(false).compact(true).show(ui);
+        craft::menu::MenuBarUi::new(&self.window_menu_bar).target(target).keyboard(!modal).icons(false).show(ui);
     }
 
     /// Install the native menu bar (macOS), once, from the eframe app creator. `false` when

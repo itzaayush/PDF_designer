@@ -34,6 +34,7 @@ const ICONS: &[(&str, &[u8])] = &[
     icon!("columns-3"),
     icon!("copy-plus"),
     icon!("ellipsis-vertical"),
+    icon!("equal-approximately"),
     icon!("file-check"),
     icon!("file-code"),
     icon!("file-down"),
