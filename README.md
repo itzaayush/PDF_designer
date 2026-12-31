@@ -36,9 +36,11 @@ A PDF usually carries only the letters its text used. When you type a new one, m
   <img src="docs/images/app-light.png" alt="PDFount with a paragraph open for typing. The panel beside the page says: Calibri, Exact." width="100%">
 </picture>
 
-What you see while you type is what gets saved. When a paragraph grows, what is below it moves down, tables and pictures included. Nothing is printed over anything else.
+What you see while you type is what gets saved. When a paragraph grows, what is below it moves down, tables and pictures included.
 
-**Measured, not promised.** A script makes real edits to PDFs from Word, Excel and Edge, and a second PDF program checks every saved page: the fonts, each letter, and everything around the edit. In the latest run, 99% of 808 edits left no trace. The editor PDFount is based on scored 48% on the same files. You can [run it yourself](tools/fidelity/score.py).
+**Measured, not promised.** A script makes real edits to PDFs from Word, Excel and Edge, and a second PDF program checks every saved page: the fonts, each letter, and everything around the edit. In the latest run, 99% of 808 edits left no trace. The editor PDFount is based on scored 48% on the same files.
+
+Documents made by others are harder. On pages of 19 public PDFs from LaTeX, InDesign, Google Docs, tax offices and more, 89% of 2,120 edits left no trace. In 8%, PDFount said what stood in the way, such as a letter that is in no font. 3% left a fault you could see, almost half of them after adding a long sentence. You can [run it yourself](tools/fidelity/score.py).
 
 ## What it does
 

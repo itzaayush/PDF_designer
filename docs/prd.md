@@ -161,6 +161,8 @@ A PDF usually carries only the letters its text used, not the whole font. Typing
 | Rows the edit does not reach | Keep their original drawing commands, so kerning and justification stay exactly as they were |
 | Line breaks | Kept when the new text is within 2% of the old width, with the difference spread across the row. Beyond that, the paragraph reflows inside its own box |
 | Alignment, indents, line spacing, bullets and hanging indents | Kept |
+| A sentence with a link, a formula or a footnote mark in it | Stays one paragraph, also when the file draws or tags these pieces apart |
+| Letters and symbols the file gives no meaning for | Stay in their row and move with it |
 | A paragraph that grows | Pushes down what is directly under it in the same column, together with its underlines, highlights and links. It never prints over anything, and says so when the page is full |
 | Everything outside the edited paragraph and what it pushed | Not one pixel changes |
 | Tags, links, bookmarks, form fields and layers | Kept |
@@ -295,7 +297,18 @@ Measured on 30 and 31 December 2026 on the Windows laptop with the scoring tool 
 - With none of these fonts installed, 76% of the edits still use the document's own font. Almost all others use the twin with the same letter widths, and for fonts without a twin (Verdana, Segoe UI, Nirmala UI) the app asks first. Nothing else on the page moves in either case.
 - While you type, no pixel of the paragraph differs from the saved page by more than 4 of 255 steps of grey, when the PDF carries its fonts. For the few that only name Helvetica or Times, the letters stand in the same places and their shapes differ slightly until you leave the paragraph.
 - 306 edits on pages turned by 90, 180 and 270 degrees put every letter exactly where the upright page has it.
-- These files were made for the test. Your own documents are the next check (9.8).
+
+**Documents made by others.** The same tool then edited a page or two from each of 19 public PDFs, made with fourteen programs: LaTeX, InDesign, FrameMaker, Distiller, Adobe's form designer, Word 365, Acrobat's Word plug-in, Google Docs, LibreOffice, OpenOffice, Cairo, Antenna House, Workiva and htmldoc. They are papers, tax forms, a central bank's minutes, a shareholder letter, standards and a UN report.
+
+| Result of an edit | PDFount of 30 December, 2,389 edits | PDFount now, 2,120 edits |
+|---|---|---|
+| A visible fault, such as text over text or a lost letter | 13.7% | 2.9% |
+| No fault | 78.7% | 89.1% |
+| PDFount said what stood in the way: a letter is in no font here, the page is full, or only a close match exists | 7.5% | 8.0% |
+
+- There are fewer edits now because a sentence that used to be several boxes is one.
+- 28 of the 61 faults that are left come from adding a long sentence. Of all other edits, 2% show a fault. An old manual and a mathematics script have almost half of the 61.
+- What these documents showed, and the made-up ones had not, is in the second table of 8.4. Your own documents are the next check (9.8).
 
 ## 8. Technical considerations
 
@@ -365,6 +378,20 @@ To fix:
 | Since 0.23 the interface stutters and is misaligned for many users | [Issue 8908](https://github.com/storytold/pdfcraft/issues/8908), [issue 8829](https://github.com/storytold/pdfcraft/issues/8829) | The app does not feel smooth | Own design, with frame times checked on every build | 3 |
 | Hindi edits are refused or break the joined letters | [Issue 11145](https://github.com/storytold/pdfcraft/issues/11145), [issue 7099](https://github.com/storytold/pdfcraft/issues/7099) | Hindi documents cannot be edited | Shape whole words with the complete font | 5 |
 
+Found later, when public documents were edited, and fixed since:
+
+| Weak point | Where it showed | Effect |
+|---|---|---|
+| The table of letter widths was trusted, though the font holds only the letters in use | Every LaTeX file and most files of Adobe's programs | A new letter was drawn as nothing, or only in some viewers |
+| A link, a formula or a footnote mark cut its sentence into boxes | Cairo, LaTeX, InDesign, and tagged files from Word and form designers | Words printed over each other |
+| Rows of two columns, and bullets of lists side by side, were taken for a table | Tax forms, reports, papers | An edit on the left moved text on the right |
+| Boxes that browsers paint through a clip were measured as large as the page | Cairo | A line of text disappeared, and rules got longer |
+| First rows that stand further in or further out were boxes of their own | Books, forms, minutes | Paragraphs did not reflow as one |
+| Numbered entries ran into each other | Tables of contents | Two entries in one row |
+| The sides of a box that is drawn piece by piece stayed when its bottom moved | Antenna House | An open corner below the text |
+| Rows that end early to make the others even were taken for typed lines | InDesign | One word alone in the middle of a sentence |
+| Symbols without a stated meaning were ignored | Mathematics | A symbol was lost or stayed behind |
+
 Several fixes exist as open proposals in PdfCraft: [installed fonts](https://github.com/storytold/pdfcraft/pull/4456), [keeping the typeface](https://github.com/storytold/pdfcraft/pull/7263), [missing letters](https://github.com/storytold/pdfcraft/pull/6152), [bold stand-ins](https://github.com/storytold/pdfcraft/pull/10353), [whole paragraphs](https://github.com/storytold/pdfcraft/pull/9768), [tagged paragraphs](https://github.com/storytold/pdfcraft/pull/11479), [pushing neighbours](https://github.com/storytold/pdfcraft/pull/10227) and [small fonts on save](https://github.com/storytold/pdfcraft/pull/11548). They overlap, and one author marks his own as not ready. Six of these and two more ([letter widths](https://github.com/storytold/pdfcraft/pull/11075), [font policy](https://github.com/storytold/pdfcraft/pull/7150)) were adapted, with credit in the commit messages. The text layout itself was written anew.
 
 ### 8.5 How PDFelement and Acrobat do it
@@ -393,7 +420,7 @@ This shows where PDFelement's result is better than ours and by how much, which 
 
 ### 8.6 Potential challenges
 
-- **Made-up test files**: The scores come from PDFs made for the test. Real documents will show cases these files do not have.
+- **Documents of other kinds**: Made-up files hid nine kinds of fault that 19 public documents showed (8.4). Other documents will show more, and each one becomes a test.
 - **Young, fast-moving base**: PdfCraft calls itself alpha and about 50% ready for real work, and it changes every day. We pin one commit, change only what we need, and take upstream fixes at phase boundaries.
 - **Overlapping proposals**: The open fixes touch the same functions. Adapting them is real work, not a merge.
 - **Paragraphs do not exist in a PDF**: The file stores positioned letters, so paragraphs are always a guess. The guess can be made very good, never perfect.
@@ -449,7 +476,7 @@ The core came first: exact text editing, then the new design, then the installer
 | 3. Safety | Restore original, recovery within 10 seconds, 200 undo steps, the signature notice, no connection of its own | Done |
 | 4. Arranging | Snap guides, align and distribute | Done |
 | 5. Installers | Windows installer, portable zip and Mac disk image, with tests and scores on every push | Done. GitHub also installs and uses the Windows app on every push, and the Mac app when it has an Apple Silicon Mac free |
-| 6. Final checks | The finished app used by a script like a person: open, edit, save, undo, recover, sign, scan | Done on Windows. Open: your own PDFs, and how it feels on your MacBook |
+| 6. Final checks | The finished app used by a script like a person: open, edit, save, undo, recover, sign, scan. Public documents from fourteen programs edited and scored | Done on Windows. Open: your own PDFs, and how it feels on your MacBook |
 
 | Stories of section 10 | State |
 |---|---|
@@ -491,7 +518,7 @@ The scoring tool ([score.py](https://github.com/itzaayush/PDF_designer/blob/main
 | Check | Proves | When |
 |---|---|---|
 | Tests | Every fix has a test that fails without it | Every push, on Windows and Mac |
-| Scores | The rules of 4.1 and 4.2, with 95% as the least | Every push, on PDFs made with Edge. On the laptop also Word and Excel |
+| Scores | The rules of 4.1 and 4.2, with 95% as the least | Every push, on PDFs made with Edge. On the laptop also Word and Excel, and public documents from other programs |
 | Installed and used | The installer and the disk image work: open, edit, save, and a second program reads the result | Every push on Windows. On the Mac when GitHub has one free |
 | Real use | The finished app, driven with clicks and keys through the stories | Before a version, on the laptop |
 | Real timings | The speed rows of 7.3 | Before a version, on the laptop |
