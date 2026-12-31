@@ -348,7 +348,7 @@ fn heading_over_body(above: &[usize], row: &[usize], next: Option<&Vec<usize>>, 
 }
 
 /// Whether the first word of `row` had room in the row `above` it: the rows around `row_at` that start where one of them does
-/// say how far a row of the column goes.
+/// say how far a row of the column goes. A row of a word or two is no full one.
 fn room_for(row: &[usize], above: [f64; 4], row_at: usize, rows: &[Vec<usize>], lines: &[TextLine]) -> bool {
     const AROUND: usize = 12;
     let left = frame_row_rect(row, lines).map_or(above[0], |r| r[0]);
@@ -362,7 +362,7 @@ fn room_for(row: &[usize], above: [f64; 4], row_at: usize, rows: &[Vec<usize>], 
     let [start, _, stop, _] = first.frame_rect();
     let letters = first.text.trim_end().chars().count().max(1) as f64;
     let word = first.text.split_whitespace().next().map_or(0.0, |word| word.chars().count() as f64 / letters * (stop - start));
-    end + first.size * 0.25 + word < edge
+    above[2] - above[0] < first.size * 8.0 || end + first.size * 0.25 + word < edge
 }
 
 /// Whether two pieces of a row that touch are one text, not two labels. Word draws every word as a text object of its own,

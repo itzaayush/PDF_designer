@@ -587,6 +587,8 @@ fn an_indented_first_row_belongs_to_the_rows_below_it() {
 fn a_short_row_further_in_stays_apart_from_the_text_below_it() {
     let rows = [(120.0, "A short title"), (72.0, "The text below it goes over the width of"), (72.0, "the column.")];
     assert_eq!(editor_texts(&typed_rows("F2", 700.0, &rows)), ["A short title", "The text below it goes over the width of\nthe column."]);
+    // A word is no full row, though the next one has no room beside it.
+    assert_eq!(editor_texts(&typed_rows("F2", 700.0, &[(72.0, "Head"), (100.0, "Jane")])), ["Head", "Jane"]);
 }
 
 /// A heading that runs into its text, in another cut of the font: whether it is the longer part of the row or not.
