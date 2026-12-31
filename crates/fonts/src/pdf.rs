@@ -2710,6 +2710,8 @@ mod encoding_tests {
 }
 
 mod named;
+mod shown;
 mod thai;
+pub use shown::{coded, shown_instead, shown_sfnt};
 use thai::composite_glyph_maps;
 pub use thai::{ExistingThaiRun, LegacyThaiFont, recovered_thai_map};

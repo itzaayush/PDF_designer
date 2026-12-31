@@ -150,7 +150,7 @@ pub(crate) fn complete_choices(cos: &Document, page: usize, kept: &[Kept], fonts
             && let Some(bytes) = find(&source)
         {
             total = total - font.bytes.len() + bytes.len();
-            font.bytes = bytes.as_ref().clone();
+            (font.bytes, font.shown) = (bytes.clone(), bytes);
         }
     }
     if kept.is_empty() {
@@ -163,7 +163,7 @@ pub(crate) fn complete_choices(cos: &Document, page: usize, kept: &[Kept], fonts
             && let Ok((_, face)) = pdfcraft_fonts::embedding::names(&k.bytes)
         {
             total += k.bytes.len();
-            fonts.push(TextEditorFont { resource: k.resource.clone(), face, bytes: k.bytes.as_ref().clone(), choice_only: false });
+            fonts.push(TextEditorFont { resource: k.resource.clone(), face, bytes: k.bytes.clone(), shown: k.bytes.clone(), choice_only: false });
         }
     }
 }

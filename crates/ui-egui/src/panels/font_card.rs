@@ -288,7 +288,7 @@ impl<'a> Specimen<'a> {
         let face = pdfcraft_fonts::embedding::face_key(&self.card.base_font);
         let fonts = self.doc.text_editor_fonts(self.card.page).into_iter();
         let own = fonts.filter(|font| !font.choice_only && pdfcraft_fonts::embedding::face_key(&font.face) == face);
-        own.map(|font| Arc::from(font.bytes)).collect()
+        own.map(|font| Arc::from(font.shown.as_slice())).collect()
     }
 }
 

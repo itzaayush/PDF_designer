@@ -12,6 +12,8 @@ pub struct Letters<'a> {
     /// The font file.
     pub font: &'a [u8],
     pub text: &'a [char],
+    /// The character that has the one glyph all of `text` is drawn as, for a font that has it.
+    pub glyph: Option<char>,
     pub size: f64,
     /// Where they start, and where their baseline is.
     pub start: [f64; 2],
@@ -23,26 +25,34 @@ pub struct Letters<'a> {
 }
 
 /// `letters` on a clear picture of `width` by `height` pixels, as premultiplied RGBA. `None` when a font can't be read or
-/// lacks a letter.
+/// lacks a letter, or when letters would have to join.
 pub fn draw_letters<'a>(width: u16, height: u16, letters: impl IntoIterator<Item = Letters<'a>>) -> Option<Vec<u8>> {
     let mut scene = RenderContext::new(width, height);
-    for Letters { font, text, size, start, width, stretch, color: [r, g, b] } in letters {
+    for Letters { font, text, glyph, size, start, width, stretch, color: [r, g, b] } in letters {
         let font = FontRef::from_index(font, 0).ok()?;
         let (outlines, characters) = (font.outline_glyphs(), font.charmap());
-        let size = Size::new(size as f32);
-        let metrics = font.glyph_metrics(size, LocationRef::default());
-        let glyphs = text.iter().map(|c| characters.map(*c)).collect::<Option<Vec<_>>>()?;
+        // A page draws its letters in this size and then makes them smaller. Drawn in the size they have, their points are
+        // rounded to parts of a pixel.
+        let units = Size::new(1000.0);
+        let scale = size / 1000.0;
+        let metrics = font.glyph_metrics(units, LocationRef::default());
+        let glyphs = match glyph.and_then(|c| characters.map(c)) {
+            Some(glyph) => vec![glyph],
+            // Several characters are a ligature, or a word of a script whose letters join.
+            None if text.len() > 1 && !text.iter().all(char::is_ascii_alphabetic) => return None,
+            None => text.iter().map(|c| characters.map(*c)).collect::<Option<Vec<_>>>()?,
+        };
         let advance = |glyph| metrics.advance_width(glyph).map_or(0.0, f64::from);
         let natural: f64 = glyphs.iter().map(|glyph| advance(*glyph)).sum();
-        let fit = if natural > 0.01 { width / natural } else { 0.0 };
+        let fit = if natural * scale > 0.01 { width / natural } else { 0.0 };
         scene.set_paint(AlphaColor::<Srgb>::from_rgba8(r, g, b, 255));
         let mut x = start[0];
         for glyph in glyphs {
             let mut path = Path::default();
             if let Some(outline) = outlines.get(glyph) {
-                outline.draw(DrawSettings::unhinted(size, LocationRef::default()), &mut path).ok()?;
+                outline.draw(DrawSettings::unhinted(units, LocationRef::default()), &mut path).ok()?;
             }
-            path.0.apply_affine(Affine::new([stretch, 0.0, 0.0, -1.0, x, start[1]]));
+            path.0.apply_affine(Affine::new([stretch * scale, 0.0, 0.0, -scale, x, start[1]]));
             scene.fill_path(&path.0);
             x += advance(glyph) * fit;
         }
@@ -85,7 +95,7 @@ mod tests {
     use super::*;
 
     fn letters(text: &[char], start: [f64; 2]) -> Letters<'_> {
-        Letters { font: pdfcraft_fonts::INTER_REGULAR, text, size: 20.0, start, width: 30.0, stretch: 1.0, color: [0, 0, 0] }
+        Letters { font: pdfcraft_fonts::INTER_REGULAR, text, glyph: None, size: 20.0, start, width: 30.0, stretch: 1.0, color: [0, 0, 0] }
     }
 
     /// Where the middle of the upright stroke in a 60 by 30 picture is, in pixels from the left, and how much ink there
@@ -113,5 +123,15 @@ mod tests {
     #[test]
     fn a_letter_the_font_lacks_is_not_left_out_silently() {
         assert!(draw_letters(60, 30, [letters(&['\u{0915}'], [10.0, 22.0])]).is_none());
+    }
+
+    /// Two letters that one glyph shows are drawn as that glyph, where the font has it.
+    #[test]
+    fn a_glyph_of_its_own_is_drawn_for_its_text() {
+        let draw = |text: &[char], glyph| draw_letters(60, 30, [Letters { glyph, ..letters(text, [10.0, 22.0]) }]);
+        assert_eq!(draw(&['f', 'i'], Some('l')), draw(&['l'], None));
+        assert_eq!(draw(&['f', 'i'], Some('\u{10_0002}')), draw(&['f', 'i'], None), "a font without it draws the letters");
+        assert_ne!(draw(&['f', 'i'], None), draw(&['l'], None));
+        assert!(draw(&['f', 'ï'], None).is_none(), "letters that may join are not for this");
     }
 }

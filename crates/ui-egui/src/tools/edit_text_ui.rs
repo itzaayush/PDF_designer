@@ -1615,21 +1615,87 @@ mod tests {
 
     /// [`two_paragraphs`] with the first in a font that is in the file, as nearly every program writes them.
     fn two_paragraphs_with_their_font() -> Vec<u8> {
+        two_paragraphs_in_inter("Inter", "TrueType", "/FontFile2", pdfcraft_fonts::INTER_REGULAR)
+    }
+
+    /// The first of [`two_paragraphs`] in Inter's letters, which the file has as `program` and calls `name`.
+    fn two_paragraphs_in_inter(name: &str, kind: &str, key: &str, program: &[u8]) -> Vec<u8> {
         use skrifa::MetadataProvider as _;
-        let program = pdfcraft_fonts::INTER_REGULAR;
-        let face = skrifa::FontRef::new(program).unwrap();
+        let face = skrifa::FontRef::new(pdfcraft_fonts::INTER_REGULAR).unwrap();
         let (size, at) = (skrifa::instance::Size::new(1000.0), skrifa::instance::LocationRef::default());
         let width = |c: u8| face.glyph_metrics(size, at).advance_width(face.charmap().map(char::from(c)).unwrap()).unwrap();
         let widths: Vec<String> = (32..=126).map(|c| width(c).to_string()).collect();
         let font = format!(
-            "<< /Type /Font /Subtype /TrueType /BaseFont /Inter /FirstChar 32 /LastChar 126 /Widths [{}] /Encoding /WinAnsiEncoding \
+            "<< /Type /Font /Subtype /{kind} /BaseFont /{name} /FirstChar 32 /LastChar 126 /Widths [{}] /Encoding /WinAnsiEncoding \
              /FontDescriptor 7 0 R >>",
             widths.join(" ")
         );
-        let descriptor = "<< /Type /FontDescriptor /FontName /Inter /Flags 32 /FontBBox [-740 -275 2583 1120] /ItalicAngle 0 /Ascent 969 \
-                          /Descent -241 /CapHeight 727 /StemV 80 /FontFile2 8 0 R >>";
-        let file = [format!("<< /Length {0} /Length1 {0} >>\nstream\n", program.len()).as_bytes(), program, b"\nendstream"].concat();
+        let descriptor = format!(
+            "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [-740 -275 2583 1120] /ItalicAngle 0 /Ascent 969 \
+             /Descent -241 /CapHeight 727 /StemV 80 {key} 8 0 R >>"
+        );
+        let file = [format!("<< /Length {0} /Length1 {0} /Subtype /Type1C >>\nstream\n", program.len()).as_bytes(), program, b"\nendstream"].concat();
         two_paragraphs_in(&font, vec![descriptor.into(), file])
+    }
+
+    /// Inter's letters as a bare CFF program, as InDesign and other programs of Adobe put fonts into a file.
+    fn inter_as_cff() -> Vec<u8> {
+        use skrifa::MetadataProvider as _;
+        #[derive(Default)]
+        struct Glyph(Vec<u8>, [f32; 2]);
+        impl Glyph {
+            fn to(&mut self, points: &[f32]) {
+                for (i, v) in points.iter().enumerate() {
+                    self.0.push(255);
+                    self.0.extend((((v - self.1[i % 2]) * 65_536.0) as i32).to_be_bytes());
+                    self.1[i % 2] = *v;
+                }
+            }
+        }
+        impl skrifa::outline::OutlinePen for Glyph {
+            fn move_to(&mut self, x: f32, y: f32) {
+                self.to(&[x, y]);
+                self.0.push(21);
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                self.to(&[x, y]);
+                self.0.push(5);
+            }
+            fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+                let [x0, y0] = self.1;
+                let near = |end: f32, control: f32| end + (control - end) * 2.0 / 3.0;
+                self.curve_to(near(x0, cx), near(y0, cy), near(x, cx), near(y, cy), x, y);
+            }
+            fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+                self.to(&[ax, ay, bx, by, x, y]);
+                self.0.push(8);
+            }
+            fn close(&mut self) {}
+        }
+        let face = skrifa::FontRef::new(pdfcraft_fonts::INTER_REGULAR).unwrap();
+        let settings = || skrifa::outline::DrawSettings::unhinted(skrifa::instance::Size::new(1000.0), skrifa::instance::LocationRef::default());
+        let glyph = |c: u8| {
+            let mut glyph = Glyph::default();
+            face.outline_glyphs().get(face.charmap().map(char::from(c)).unwrap()).unwrap().draw(settings(), &mut glyph).unwrap();
+            [glyph.0, vec![14]].concat()
+        };
+        let index = |items: Vec<Vec<u8>>| {
+            let ends = std::iter::once(1).chain(items.iter().scan(1, |at, item| {
+                *at += item.len();
+                Some(*at)
+            }));
+            let ends: Vec<u8> = ends.flat_map(|at| (at as u32).to_be_bytes()).collect();
+            [(items.len() as u16).to_be_bytes().to_vec(), vec![4], ends, items.concat()].concat()
+        };
+        let number = |n: usize| [vec![29], (n as u32).to_be_bytes().to_vec()].concat();
+        // The names 1 to 95 every CFF program knows are those of the characters 32 to 126.
+        let charset = vec![1, 0, 1, 94];
+        let head = |charset: usize, glyphs: usize| {
+            let top = [number(charset), vec![15], number(glyphs), vec![17]].concat();
+            [vec![1, 0, 4, 4], index(vec![b"House".to_vec()]), index(vec![top]), vec![0; 4]].concat()
+        };
+        let at = head(0, 0).len();
+        [head(at, at + charset.len()), charset, index(std::iter::once(vec![14]).chain((32..=126).map(glyph)).collect())].concat()
     }
 
     fn two_paragraphs_in(font: &str, more: Vec<Vec<u8>>) -> Vec<u8> {
@@ -1751,7 +1817,17 @@ mod tests {
     /// While it is typed in, a paragraph looks as the saved page will: no pixel is off by more than an eye can tell.
     #[test]
     fn a_draft_looks_as_the_saved_page_does() {
-        let (mut app, mut ed) = paragraphs_app(two_paragraphs_with_their_font());
+        assert_draft_looks_saved(two_paragraphs_with_their_font());
+    }
+
+    /// Also in a font of a kind that only pages use, and that nobody has installed.
+    #[test]
+    fn a_draft_in_a_cff_font_looks_as_the_saved_page_does() {
+        assert_draft_looks_saved(two_paragraphs_in_inter("QWERTY+House", "Type1", "/FontFile3", &inter_as_cff()));
+    }
+
+    fn assert_draft_looks_saved(pdf: Vec<u8>) {
+        let (mut app, mut ed) = paragraphs_app(pdf);
         ed.text.push_str(MORE);
         let (id, scale) = (app.views[0].id, 2.0);
         let doc = app.session.get(id).unwrap();

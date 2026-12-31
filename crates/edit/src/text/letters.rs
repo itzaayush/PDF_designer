@@ -382,7 +382,7 @@ impl FontLetters {
             return known.clone();
         }
         let dict = self.fonts.get(resource.as_bytes()).and_then(|f| self.doc.dict(f));
-        let readable = dict.is_some_and(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f).is_some());
+        let readable = dict.is_some_and(|f| pdfcraft_fonts::pdf::shown_sfnt(&self.doc, &f).is_some());
         let complete =
             || self.complete(font).map(|bytes| Used { bytes: FaceProgram::Outside(bytes), name: font.base_font.clone(), stands_in_for: None });
         let widths = |c: char| self.own(font).find_map(|(_, m)| encode_typed(m, c.encode_utf8(&mut [0; 4])).map(|code| width(m, &code)));
@@ -404,7 +404,7 @@ impl FontLetters {
                 if let Some(known) = self.shown.borrow().get(&key) {
                     return known.clone();
                 }
-                let readable = self.doc.dict(&Object::Ref(*object)).and_then(|f| pdfcraft_fonts::pdf::embedded_sfnt(&self.doc, &f));
+                let readable = self.doc.dict(&Object::Ref(*object)).and_then(|f| pdfcraft_fonts::pdf::shown_sfnt(&self.doc, &f));
                 let program =
                     readable.map(|bytes| Used { bytes: FaceProgram::Shown(Arc::new(bytes)), name: font.base_font.clone(), stands_in_for: None });
                 let shown = program.map_or_else(|| self.shown_in(&font.resource, font), |used| DraftFont::Face(self.program(used)));
