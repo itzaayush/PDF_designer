@@ -112,6 +112,9 @@ pub struct TextLine {
     slanted: bool,
     /// The current fill colour as RGB.
     pub color: [f64; 3],
+    /// How much of the four inks of a printer that colour has, from 0 to 1, when it is given in them. `color` is only near
+    /// to what a page shows for them.
+    pub inks: Option<[f64; 4]>,
     /// Whether new text in this font can only be shown by substituting another font (no
     /// Unicode mapping for the line, so nothing could be reused).
     pub decodable: bool,

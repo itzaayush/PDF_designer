@@ -1335,6 +1335,7 @@ fn apply_range_styles<'a>(
                 }
                 if let Some(color) = range.color {
                     line.color = color;
+                    line.inks = None;
                     line.origin.state.fill = vec![Op::new("rg", color.map(Object::Real).to_vec())];
                 }
                 // A range's scale and spacing are left out of the clone: calibration measures it

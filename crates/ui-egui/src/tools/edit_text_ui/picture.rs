@@ -43,9 +43,13 @@ pub(super) fn letter_pixels(doc: &Document, ed: &LineEditor, origin: [f64; 2], s
             let x = origin[0] + (piece.start - block.rect[0]) * scale;
             let y = origin[1] + (block.rect[3] - row.baseline - piece.raised) * scale;
             ink = [ink[0].min(x - size), ink[1].min(y - 1.5 * size), ink[2].max(x + width + size), ink[3].max(y + 0.8 * size)];
-            let [r, g, b, _] = color32(line.color).to_array();
+            // As the page shows it: the black of printers is a dark grey there.
+            let color = line.inks.and_then(pdfcraft_render::ink_color).unwrap_or_else(|| {
+                let [r, g, b, _] = color32(line.color).to_array();
+                [r, g, b]
+            });
             let glyph = piece.code.and_then(pdfcraft_fonts::pdf::coded);
-            runs.push(Letters { font, text, glyph, size, start: [x, y], width, stretch: piece.scale, color: [r, g, b] });
+            runs.push(Letters { font, text, glyph, size, start: [x, y], width, stretch: piece.scale, color });
         }
     }
     let corner = [ink[0].floor(), ink[1].floor()];

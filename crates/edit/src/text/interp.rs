@@ -411,6 +411,8 @@ pub(super) struct Ts {
     pub(super) clip: Option<Clip>,
     /// The operators that set the current fill colour (`g`, `rg`, `k`, or `cs` + `sc`/`scn`).
     pub(super) fill: Vec<Op>,
+    /// That colour.
+    pub(super) colour: crate::colour::Fill,
     pub(super) font: Option<(Vec<u8>, Arc<Metrics>)>,
     /// Which font object `font` is (see [`FontId`]).
     pub(super) font_id: Option<FontId>,
@@ -736,6 +738,7 @@ impl Carry {
             clip: None,
             shape: Arc::default(),
             fill: Vec::new(),
+            colour: crate::colour::Fill::default(),
             font: None,
             font_id: None,
             face: None,
@@ -1206,6 +1209,8 @@ pub(super) fn interpret(
     let (mut held_fonts, mut held_states, none) = (None, None, Dict::new());
     let fonts_res = super::resource_dict(doc, resources, b"Font", &mut held_fonts).unwrap_or(&none);
     let states = super::resource_dict(doc, resources, b"ExtGState", &mut held_states).unwrap_or(&none);
+    let mut held_spaces = None;
+    let mut fills = crate::colour::Fills::new(doc, super::resource_dict(doc, resources, b"ColorSpace", &mut held_spaces).unwrap_or(&none));
     let mut out: Vec<Shown> = Vec::new();
     let mut by_font: HashMap<pdfcraft_cos::ObjRef, CachedFont> = HashMap::new();
     let mut ts = carry.ts.clone();
@@ -1349,10 +1354,14 @@ pub(super) fn interpret(
                 bt += 1;
                 at_bt = (i, ts.clone());
             }
-            b"g" | b"rg" | b"k" | b"cs" => ts.fill = vec![op.clone()],
+            b"g" | b"rg" | b"k" | b"cs" => {
+                ts.fill = vec![op.clone()];
+                ts.colour = fills.of(&ts.fill);
+            }
             b"sc" | b"scn" => {
                 ts.fill.retain(|o| o.is("cs"));
                 ts.fill.push(op.clone());
+                ts.colour = fills.of(&ts.fill);
             }
             b"G" | b"RG" | b"K" | b"CS" => ts.stroke = vec![op.clone()],
             b"SC" | b"SCN" => {

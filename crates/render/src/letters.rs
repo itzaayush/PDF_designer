@@ -7,6 +7,13 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
+/// The colour a page shows for the four inks of a printer, each from 0 to 1.
+pub fn ink_color(inks: [f64; 4]) -> Option<[u8; 3]> {
+    let mut rgb = [0; 3];
+    hayro::hayro_interpret::color::cmyk_to_srgb8(&inks.map(|ink| (ink.clamp(0.0, 1.0) * 255.0).round() as u8), &mut rgb)?;
+    Some(rgb)
+}
+
 /// Letters of one font beside each other. Lengths are in pixels, from the picture's top left.
 pub struct Letters<'a> {
     /// The font file.
