@@ -390,6 +390,7 @@ Found later, when public documents were edited, and fixed since:
 | Numbered entries ran into each other | Tables of contents | Two entries in one row |
 | The sides of a box that is drawn piece by piece stayed when its bottom moved | Antenna House | An open corner below the text |
 | Rows that end early to make the others even were taken for typed lines | InDesign | One word alone in the middle of a sentence |
+| The editor could draw only some kinds of fonts | LaTeX, InDesign, Distiller, form designers | While typing, the paragraph looked like another font. The saved page was right |
 | Symbols without a stated meaning were ignored | Mathematics | A symbol was lost or stayed behind |
 
 Several fixes exist as open proposals in PdfCraft: [installed fonts](https://github.com/storytold/pdfcraft/pull/4456), [keeping the typeface](https://github.com/storytold/pdfcraft/pull/7263), [missing letters](https://github.com/storytold/pdfcraft/pull/6152), [bold stand-ins](https://github.com/storytold/pdfcraft/pull/10353), [whole paragraphs](https://github.com/storytold/pdfcraft/pull/9768), [tagged paragraphs](https://github.com/storytold/pdfcraft/pull/11479), [pushing neighbours](https://github.com/storytold/pdfcraft/pull/10227) and [small fonts on save](https://github.com/storytold/pdfcraft/pull/11548). They overlap, and one author marks his own as not ready. Six of these and two more ([letter widths](https://github.com/storytold/pdfcraft/pull/11075), [font policy](https://github.com/storytold/pdfcraft/pull/7150)) were adapted, with credit in the commit messages. The text layout itself was written anew.
@@ -420,7 +421,7 @@ This shows where PDFelement's result is better than ours and by how much, which 
 
 ### 8.6 Potential challenges
 
-- **Documents of other kinds**: Made-up files hid nine kinds of fault that 19 public documents showed (8.4). Other documents will show more, and each one becomes a test.
+- **Documents of other kinds**: Made-up files hid ten kinds of fault that 19 public documents showed (8.4). Other documents will show more, and each one becomes a test.
 - **Young, fast-moving base**: PdfCraft calls itself alpha and about 50% ready for real work, and it changes every day. We pin one commit, change only what we need, and take upstream fixes at phase boundaries.
 - **Overlapping proposals**: The open fixes touch the same functions. Adapting them is real work, not a merge.
 - **Paragraphs do not exist in a PDF**: The file stores positioned letters, so paragraphs are always a guess. The guess can be made very good, never perfect.
