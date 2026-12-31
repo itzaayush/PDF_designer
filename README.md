@@ -40,7 +40,7 @@ What you see while you type is what gets saved. When a paragraph grows, what is 
 
 **Measured, not promised.** A script makes real edits to PDFs from Word, Excel and Edge, and a second PDF program checks every saved page: the fonts, each letter, and everything around the edit. In the latest run, 99% of 808 edits left no trace. The editor PDFount is based on scored 48% on the same files.
 
-Documents made by others are harder. On pages of 19 public PDFs from LaTeX, InDesign, Google Docs, tax offices and more, 89% of 2,120 edits left no trace. In 8%, PDFount said what stood in the way, such as a letter that is in no font. 3% left a fault you could see, almost half of them after adding a long sentence. You can [run it yourself](tools/fidelity/score.py).
+Documents made by others are harder. On pages of 19 public PDFs from LaTeX, InDesign, Google Docs, tax offices and more, 89% of 2,122 edits left no trace. In 8%, PDFount said what stood in the way, such as a letter that is in no font. 3% left a fault you could see, almost half of them after adding a long sentence. You can [run it yourself](tools/fidelity/score.py).
 
 ## What it does
 

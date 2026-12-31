@@ -300,14 +300,14 @@ Measured on 30 and 31 December 2026 on the Windows laptop with the scoring tool 
 
 **Documents made by others.** The same tool then edited a page or two from each of 19 public PDFs, made with fourteen programs: LaTeX, InDesign, FrameMaker, Distiller, Adobe's form designer, Word 365, Acrobat's Word plug-in, Google Docs, LibreOffice, OpenOffice, Cairo, Antenna House, Workiva and htmldoc. They are papers, tax forms, a central bank's minutes, a shareholder letter, standards and a UN report.
 
-| Result of an edit | PDFount of 30 December, 2,389 edits | PDFount now, 2,120 edits |
+| Result of an edit | PDFount of 30 December, 2,389 edits | PDFount now, 2,122 edits |
 |---|---|---|
-| A visible fault, such as text over text or a lost letter | 13.7% | 2.9% |
-| No fault | 78.7% | 89.1% |
+| A visible fault, such as text over text or a lost letter | 13.7% | 2.8% |
+| No fault | 78.7% | 89.2% |
 | PDFount said what stood in the way: a letter is in no font here, the page is full, or only a close match exists | 7.5% | 8.0% |
 
 - There are fewer edits now because a sentence that used to be several boxes is one.
-- 28 of the 61 faults that are left come from adding a long sentence. Of all other edits, 2% show a fault. An old manual and a mathematics script have almost half of the 61.
+- 28 of the 59 faults that are left come from adding a long sentence. Of all other edits, 2% show a fault. An old manual and a mathematics script have almost half of the 59.
 - What these documents showed, and the made-up ones had not, is in the second table of 8.4. Your own documents are the next check (9.8).
 
 ## 8. Technical considerations
@@ -391,6 +391,7 @@ Found later, when public documents were edited, and fixed since:
 | The sides of a box that is drawn piece by piece stayed when its bottom moved | Antenna House | An open corner below the text |
 | Rows that end early to make the others even were taken for typed lines | InDesign | One word alone in the middle of a sentence |
 | The editor could draw only some kinds of fonts | LaTeX, InDesign, Distiller, form designers | While typing, the paragraph looked like another font. The saved page was right |
+| Colours for printing were only estimated | Distiller, Antenna House, spot colours in general | While typing, print black was too dark, and a spot colour could turn white |
 | Symbols without a stated meaning were ignored | Mathematics | A symbol was lost or stayed behind |
 
 Several fixes exist as open proposals in PdfCraft: [installed fonts](https://github.com/storytold/pdfcraft/pull/4456), [keeping the typeface](https://github.com/storytold/pdfcraft/pull/7263), [missing letters](https://github.com/storytold/pdfcraft/pull/6152), [bold stand-ins](https://github.com/storytold/pdfcraft/pull/10353), [whole paragraphs](https://github.com/storytold/pdfcraft/pull/9768), [tagged paragraphs](https://github.com/storytold/pdfcraft/pull/11479), [pushing neighbours](https://github.com/storytold/pdfcraft/pull/10227) and [small fonts on save](https://github.com/storytold/pdfcraft/pull/11548). They overlap, and one author marks his own as not ready. Six of these and two more ([letter widths](https://github.com/storytold/pdfcraft/pull/11075), [font policy](https://github.com/storytold/pdfcraft/pull/7150)) were adapted, with credit in the commit messages. The text layout itself was written anew.
@@ -421,7 +422,7 @@ This shows where PDFelement's result is better than ours and by how much, which 
 
 ### 8.6 Potential challenges
 
-- **Documents of other kinds**: Made-up files hid ten kinds of fault that 19 public documents showed (8.4). Other documents will show more, and each one becomes a test.
+- **Documents of other kinds**: Made-up files hid eleven kinds of fault that 19 public documents showed (8.4). Other documents will show more, and each one becomes a test.
 - **Young, fast-moving base**: PdfCraft calls itself alpha and about 50% ready for real work, and it changes every day. We pin one commit, change only what we need, and take upstream fixes at phase boundaries.
 - **Overlapping proposals**: The open fixes touch the same functions. Adapting them is real work, not a merge.
 - **Paragraphs do not exist in a PDF**: The file stores positioned letters, so paragraphs are always a guess. The guess can be made very good, never perfect.
@@ -476,7 +477,7 @@ The core came first: exact text editing, then the new design, then the installer
 | 2. Look | A new window and a new look, light and dark, with the font card in the side panel | Done |
 | 3. Safety | Restore original, recovery within 10 seconds, 200 undo steps, the signature notice, no connection of its own | Done |
 | 4. Arranging | Snap guides, align and distribute | Done |
-| 5. Installers | Windows installer, portable zip and Mac disk image, with tests and scores on every push | Done. GitHub also installs and uses the Windows app on every push, and the Mac app when it has an Apple Silicon Mac free |
+| 5. Installers | Windows installer, portable zip and Mac disk image, with tests and scores on every push | Done. GitHub also installs and uses the Windows app on every push, and the Mac app when it has an Apple Silicon Mac free. The first time was on 31 December: it opened, edited and saved a PDF there |
 | 6. Final checks | The finished app used by a script like a person: open, edit, save, undo, recover, sign, scan. Public documents from fourteen programs edited and scored | Done on Windows. Open: your own PDFs, and how it feels on your MacBook |
 
 | Stories of section 10 | State |
