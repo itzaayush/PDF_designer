@@ -4,14 +4,28 @@
 
 Every font, icon, picture and model in PDFount, with its author, source and licence. The machine-readable list, with the SHA-256 of each file, is [ATTRIBUTION.toml](ATTRIBUTION.toml). Licence texts are kept beside the assets and summarised in [NOTICE](NOTICE).
 
-## In this repository (140)
+## In this repository (154)
 
 | Asset | Title | Author | Licence | Source | Used for |
 |---|---|---|---|---|---|
 | `docs/images/banner.svg` | PDFount banner; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1) | Ayush Sharma | MIT OR Apache-2.0 | this repository | Top of the README |
 | `docs/images/before-after.png` | A page before and after an edit in PDFount | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
-| `docs/images/app-light.png` | PDFount with a paragraph open for typing, light look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
-| `docs/images/app-dark.png` | PDFount with a paragraph open for typing, dark look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/banner-dark.svg` | PDFount banner for dark pages; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1) | Ayush Sharma | MIT OR Apache-2.0 | this repository | Top of the README |
+| `docs/images/facts-light.svg` | Four facts about PDFount as chips, light look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/facts-dark.svg` | Four facts about PDFount as chips, dark look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/edit-light.gif` | PDFount retyping two places in a paragraph and saving, recorded from the app, light look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/edit-dark.gif` | PDFount retyping two places in a paragraph and saving, recorded from the app, dark look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/exact-light.svg` | The chip that says Exact, light look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/exact-dark.svg` | The chip that says Exact, dark look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/close-light.svg` | The chip that says Close match, light look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/close-dark.svg` | The chip that says Close match, dark look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/substitute-light.svg` | The chip that says Substitute, light look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/substitute-dark.svg` | The chip that says Substitute, dark look; letters drawn from Figtree (OFL-1.1), icon from Lucide (ISC) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/scores-light.svg` | Chart of the editing scores, light look; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/scores-dark.svg` | Chart of the editing scores, dark look; letters drawn from Bricolage Grotesque and Figtree (OFL-1.1) | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/tour-light.gif` | PDFount highlighting, redacting, turning a page and finding a tool, recorded from the app, light look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/tour-dark.gif` | PDFount highlighting, redacting, turning a page and finding a tool, recorded from the app, dark look | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
+| `docs/images/looks.gif` | PDFount's start page in its six accents, light and dark, recorded from the app | Ayush Sharma | MIT OR Apache-2.0 | this repository | README picture |
 | `assets/app-icon/pdfount-1024.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |
 | `assets/app-icon/pdfount-128.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |
 | `assets/app-icon/pdfount-256.png` | PDFount app icon | Ayush Sharma | MIT OR Apache-2.0 | this repository | Icon of the app, rendered from the SVG beside it |

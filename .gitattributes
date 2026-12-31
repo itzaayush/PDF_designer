@@ -12,4 +12,5 @@
 *.icns binary
 *.ico binary
 *.png binary
+*.gif binary
 *.brotli binary

@@ -1,5 +1,4 @@
-//! Pictures of every screen of the real window, made without a window. The README's pictures come from here, and so do
-//! the ones a change of the interface is judged by.
+//! Pictures of every screen of the real window, made without a window: the ones a change of the interface is judged by.
 //!
 //! ```text
 //! cargo run -p pdfcraft-ui-egui --example shots -- <out folder> <folder of sample PDFs> [name…]
