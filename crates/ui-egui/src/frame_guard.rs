@@ -305,6 +305,8 @@ mod tests {
         assert!(ended.is_err(), "panics in every hidden frame still reach the limit");
     }
 
+    // On a Mac closing the window has steps of its own, which come before this one.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn windows_hides_a_visible_window_on_an_uncancelled_close() {
         let close_input = |minimized: Option<bool>| {
