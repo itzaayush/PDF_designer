@@ -44,6 +44,8 @@ struct Draft {
     face: Option<String>,
     /// The letters another font draws, each with the text's own.
     missing: Vec<(RunFont, char)>,
+    /// All letters that are drawn anew, each with the font it is wanted in.
+    typed: Vec<(RunFont, char)>,
 }
 
 impl Draft {
@@ -244,6 +246,16 @@ impl Reading {
         Ok(Some(LineEdit { substituted: text.face, matches: text.matches }))
     }
 
+    /// The letters `draft` has drawn anew, each with the font it is wanted in. `None`: it would be written the other way.
+    pub(super) fn typed(&self, of: Source<'_>, draft: &str) -> Option<Vec<(RunFont, char)>> {
+        let draft = characters(draft);
+        if draft == self.par.text {
+            return Some(Vec::new());
+        }
+        let (text, _) = self.set(of.lines, &draft, (&BlockStyle::default(), &[])).ok().flatten().filter(|_| !self.covered)?;
+        Some(text.typed)
+    }
+
     /// Writes the page as it is beneath `draft`: without the paragraph's text, and with all that follows the text, or
     /// makes way for it, where it goes. `false`: the draft would be written the other way.
     pub(super) fn write_beneath(&self, doc: &mut Document, of: Source<'_>, draft: &str) -> Result<bool, EditError> {
@@ -291,7 +303,8 @@ impl Reading {
             return Some(None);
         }
         let own = self.own.iter().map(|(s, _)| *s).collect();
-        let room = room::Room { around, layout, notes: &self.notes, own: &own, lead: self.setting.lead, right: self.setting.right };
+        let room =
+            room::Room { around, stands: &self.stands, layout, notes: &self.notes, own: &own, lead: self.setting.lead, right: self.setting.right };
         room.find(grown).map(Some)
     }
 
@@ -376,7 +389,7 @@ impl Builder<'_> {
         };
         let wrapped = |p: usize| wraps(p) && (keeps(row_at(p)) || keeps(row_at(p).saturating_sub(1)));
         let spaces = Spaces::of(par, self.setting.align == Align::Justify);
-        let mut out = Draft { items: Vec::new(), chars: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new() };
+        let mut out = Draft { items: Vec::new(), chars: Vec::new(), matches: FontMatch::Exact, face: None, missing: Vec::new(), typed: Vec::new() };
         let mut i = 0;
         while let Some(ch) = self.draft.get(i) {
             let source = from.get(i).copied().flatten();
@@ -587,6 +600,7 @@ impl Builder<'_> {
         let font = weight.of(self.font(face)?);
         let letter = self.letters.letter(&font, ch).filter(|l| l.place != Place::Outlines)?;
         self.note(&letter, out);
+        out.typed.push((font.clone(), ch));
         if letter.matches != FontMatch::Exact {
             out.missing.push((font, ch));
         }
@@ -606,8 +620,10 @@ impl Builder<'_> {
 
     /// A word whose letters depend on their neighbours, shaped as a whole.
     fn word(&self, text: &str, (show, face): (usize, usize), weight: Weight, out: &mut Draft) -> Option<Typed> {
-        let shaper = self.letters.shaper(&weight.of(self.font(face)?), text)?;
+        let font = weight.of(self.font(face)?);
+        let shaper = self.letters.shaper(&font, text)?;
         let run = pdfcraft_fonts::source_shaping::shape(shaper.bytes, text).ok()?;
+        out.typed.extend(text.chars().map(|ch| (font.clone(), ch)));
         let (em, _) = self.scale(show);
         let glyphs = run.glyphs.iter().map(|g| {
             let id = u16::try_from(g.id.to_u32()).ok()?;

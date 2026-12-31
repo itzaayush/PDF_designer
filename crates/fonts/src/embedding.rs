@@ -376,7 +376,8 @@ pub fn embed_cut(
     if wanted.iter().any(|(text, _)| text.len() > 4096) {
         return Err("shaped font mapping exceeds its budget".into());
     }
-    let on_page = fonts.iter().filter(|(key, _)| key.starts_with(b"PC")).take(256).find_map(|(key, f)| Some((key.clone(), written_cut(doc, f, cut)?)));
+    let on_page =
+        fonts.iter().filter(|(key, _)| key.starts_with(b"PC")).take(256).find_map(|(key, f)| Some((key.clone(), written_cut(doc, f, cut)?)));
     let known = match on_page {
         Some((key, known)) => Some((Some(key), known)),
         None => elsewhere.iter().find_map(|r| written_cut(doc, &Object::Ref(*r), cut)).map(|known| (None, known)),
@@ -558,7 +559,8 @@ pub fn letter_glyphs(program: &[u8], letters: impl IntoIterator<Item = char>) ->
     letters
         .into_iter()
         .map(|c| {
-            let glyph = charmap.map(c).filter(|g| g.to_u32() != 0).ok_or_else(|| format!("the font has no glyph for {c} (U+{:04X})", u32::from(c)))?;
+            let glyph =
+                charmap.map(c).filter(|g| g.to_u32() != 0).ok_or_else(|| format!("the font has no glyph for {c} (U+{:04X})", u32::from(c)))?;
             Ok((c.to_string(), glyph))
         })
         .collect()
@@ -814,7 +816,9 @@ mod tests {
         assert_eq!((m.decode(&[0, 1, 0, 2, 0, 3]), m.encode("Q")), ("Zoë".into(), None));
         assert!(m.subset && m.base_font.ends_with("+LiberationSerif"), "{}", m.base_font);
         // A word costs a few kilobytes, not the 390 KB of the face.
-        let size = |doc: &Document| doc.scan_objects().filter_map(|(_, o)| if let Object::Stream(s) = o.as_ref() { Some(s.raw.len()) } else { None }).sum::<usize>();
+        let size = |doc: &Document| {
+            doc.scan_objects().filter_map(|(_, o)| if let Object::Stream(s) = o.as_ref() { Some(s.raw.len()) } else { None }).sum::<usize>()
+        };
         assert!(size(&doc) < 40_000, "{} bytes", size(&doc));
         // The same letters again are the same font, and new ones join it.
         let objects = doc.scan_objects().count();

@@ -9,7 +9,7 @@ use super::super::interp::to_frame;
 use super::super::{HashMap, Object, Op};
 use super::flow::Layout;
 use super::marks::Note;
-use super::scene::{Box4, NOTHING, join, meet};
+use super::scene::{Box4, MITRE, NOTHING, join, meet};
 use super::setting::Around;
 use super::write::{Changes, Move, number};
 
@@ -25,13 +25,17 @@ pub(super) struct Shift {
     pub(super) shapes: BTreeSet<usize>,
     /// Shapes and clips whose points below this place go: they get taller.
     pub(super) taller: HashMap<usize, f64>,
+    /// Operators that show glyphs nobody can read, beside text that moves.
+    pub(super) unread: BTreeSet<usize>,
+    /// White nobody sees that would hide what comes to stand there: it is no longer painted.
+    pub(super) bared: BTreeSet<usize>,
 }
 
 impl Shift {
     /// Whether anything goes anywhere: a paragraph can also grow into room it has.
     pub(super) fn moves(&self) -> bool {
-        self.down > 0.0
-            && !(self.blocks.is_empty() && self.pictures.is_empty() && self.notes.is_empty() && self.shapes.is_empty() && self.taller.is_empty())
+        let still = self.blocks.is_empty() && self.pictures.is_empty() && self.notes.is_empty() && self.shapes.is_empty() && self.taller.is_empty();
+        (self.down > 0.0 && !still) || !self.bared.is_empty()
     }
 }
 
@@ -76,6 +80,8 @@ enum Thing {
 
 pub(super) struct Room<'a> {
     pub(super) around: &'a Around<'a>,
+    /// Where each operator of the page that shows text stands.
+    pub(super) stands: &'a HashMap<usize, super::write::Stand>,
     pub(super) layout: &'a Layout,
     pub(super) notes: &'a [Note],
     /// Shapes that belong to the paragraph's own text: its underlines and highlights.
@@ -124,20 +130,25 @@ fn holds(outer: Box4, inner: Box4, slack: f64) -> bool {
 impl Room<'_> {
     /// What moves down by `down` so the paragraph fits. `None` when the page has no room.
     pub(super) fn find(&self, down: f64) -> Option<Shift> {
-        let units = self.units();
+        let unseen = self.unseen();
+        let units = self.units(&unseen);
         let down = down - self.spare_height(&units);
         if down < 0.2 {
-            return Some(Shift::default());
+            return Some(Shift { bared: self.hiding(&unseen, &[]), ..Shift::default() });
         }
         // The widest gap that is still filled is tried last: the less moves together, the more shows.
-        [2.2, 1.3, 0.6, 0.3].into_iter().find_map(|spare| self.push(&units, down, self.lead * spare)).map(|moved| {
+        [2.2, 1.3, 0.6, 0.3].into_iter().find_map(|spare| self.push(&units, down, self.lead * spare)).map(|mut moved| {
+            self.sides(&units, &mut moved);
             let mut shift = Shift { down, ..Shift::default() };
-            for unit in moved.into_iter().filter_map(|u| units.get(u)) {
+            let moved: Vec<&Unit> = moved.into_iter().filter_map(|u| units.get(u)).collect();
+            let lands: Vec<Box4> = moved.iter().map(|u| u.bounds).map(|b| [b[0], b[1] - down, b[2], b[3] - down]).collect();
+            shift.bared = self.hiding(&unseen, &lands);
+            for unit in moved {
                 shift.blocks.extend(&unit.blocks);
                 shift.pictures.extend(&unit.pictures);
                 shift.notes.extend(&unit.notes);
                 for s in &unit.shapes {
-                    let below = self.around.scene.shapes.get(*s).is_some_and(|s| s.bounds[3] <= self.cut() + 0.01);
+                    let below = self.around.scene.shapes.get(*s).is_some_and(|s| s.covers()[3] <= self.cut() + 0.01);
                     if unit.around && !below {
                         shift.taller.insert(*s, self.cut());
                     } else {
@@ -145,9 +156,39 @@ impl Room<'_> {
                     }
                 }
             }
-            self.clips(&mut shift);
+            self.clips(&unseen, &mut shift);
+            shift.unread = self.unread_beside(&shift.blocks);
             shift
         })
+    }
+
+    /// The white shapes on the white page: with nothing under them, they show nothing and hide nothing.
+    fn unseen(&self) -> BTreeSet<usize> {
+        let (scene, dir) = (self.around.scene, self.around.par.dir);
+        let mut unseen = BTreeSet::new();
+        for (i, shape) in scene.shapes.iter().enumerate().take(MAX_THINGS).filter(|(_, s)| s.white && s.filled && !s.stroked) {
+            let (at, place) = (shape.ops.start, shape.covers());
+            let on = |b: Box4| meet(b, place, 1.0);
+            let shapes = scene.shapes.iter().take(i).enumerate().any(|(k, s)| s.painted() && !unseen.contains(&k) && on(s.covers()));
+            let pictures = || scene.pictures.iter().any(|p| p.op < at && on(p.bounds));
+            let text = || self.around.lines.iter().any(|l| l.ops.iter().any(|op| *op < at) && on(super::setting::line_box(l, dir)));
+            if !shapes && !pictures() && !text() {
+                unseen.insert(i);
+            }
+        }
+        unseen
+    }
+
+    /// Those of `unseen` that are painted over the paragraph's new rows, or over what comes to stand at `lands`.
+    fn hiding(&self, unseen: &BTreeSet<usize>, lands: &[Box4]) -> BTreeSet<usize> {
+        let first = self.around.par.shows.iter().map(|s| s.op).min().unwrap_or(0);
+        let size = self.last().1;
+        let rows: Vec<Box4> = self.layout.rows.iter().map(|r| [r.start, r.across - size * 0.22, r.end, r.across + size * 0.74]).collect();
+        let hides = |s: &usize| {
+            let shape = self.around.scene.shapes.get(*s);
+            shape.is_some_and(|s| s.ops.start > first && rows.iter().chain(lands).any(|b| meet(*b, s.covers(), 0.0)))
+        };
+        unseen.iter().copied().filter(hides).collect()
     }
 
     /// How much taller the paragraph can get before the row of its table has to: another cell of the row is taller.
@@ -192,13 +233,13 @@ impl Room<'_> {
         b[2] - b[0] > (page[2] - page[0]) * 0.9 && b[3] - b[1] > (page[3] - page[1]) * 0.8
     }
 
-    fn units(&self) -> Vec<Unit> {
+    fn units(&self, unseen: &BTreeSet<usize>) -> Vec<Unit> {
         let (scene, rows) = (self.around.scene, self.around.rows);
         let own = self.own();
         let mut things: Vec<Thing> = (0..self.around.blocks.len()).map(Thing::Block).collect();
         things.extend(
             (0..scene.shapes.len())
-                .filter(|s| scene.shapes.get(*s).is_some_and(super::scene::Shape::painted) && !self.own.contains(s))
+                .filter(|s| scene.shapes.get(*s).is_some_and(super::scene::Shape::painted) && !self.own.contains(s) && !unseen.contains(s))
                 .map(Thing::Shape),
         );
         things.extend((0..scene.pictures.len()).map(Thing::Picture));
@@ -280,6 +321,12 @@ impl Room<'_> {
                 }
             }
         }
+        for (label, text) in self.labels() {
+            let number = |block: usize| all.iter().copied().find(|i| kind(*i) == Thing::Block(block));
+            if let (Some(label), Some(text)) = (number(label), number(text)) {
+                sets.join(label, text);
+            }
+        }
         let table = self.columns(&all, &kind, &mut sets);
         if home.is_none() && table {
             home = all.iter().copied().find(|i| kind(*i) == Thing::Block(self.around.block));
@@ -337,6 +384,43 @@ impl Room<'_> {
         units
     }
 
+    /// The operators whose glyphs read as nothing, and which are in no paragraph for that, where the text nearest to them in
+    /// their row is of one of `blocks`: icons, and symbols of fonts that don't say what they show.
+    fn unread_beside(&self, blocks: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let read: HashSet<usize> = self.around.lines.iter().flat_map(|l| l.ops.iter().copied()).collect();
+        let dir = self.around.par.dir;
+        let beside = |(op, stand): (&usize, &super::write::Stand)| {
+            let (along, across) = to_frame(dir, stand.tm.then(&stand.ctm).apply(0.0, 0.0));
+            let away = |r: &super::setting::TextRow| (r.start - along).max(along - r.end).max(0.0);
+            let near = self.around.rows.iter().filter(|r| r.along && (r.across - across).abs() < r.size * 0.8 && away(r) < r.size * 5.0);
+            let row = near.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+            blocks.contains(&row.block).then_some(*op)
+        };
+        self.stands.iter().filter(|(op, _)| !read.contains(op)).filter_map(beside).collect()
+    }
+
+    /// The numbers and bullets that stand by themselves, each with the text it belongs to: what starts in its row, right
+    /// after it.
+    fn labels(&self) -> Vec<(usize, usize)> {
+        let rows = self.around.rows;
+        let short = |r: &&super::setting::TextRow| {
+            let block = self.around.blocks.get(r.block);
+            r.along && block.is_some_and(|b| b.rows.len() == 1 && (1..=6).contains(&b.text.trim().chars().count()))
+        };
+        let text_of = |label: &super::setting::TextRow| {
+            let after = |r: &&super::setting::TextRow| {
+                r.along
+                    && r.row == 0
+                    && r.block != label.block
+                    && (r.across - label.across).abs() < 1.5
+                    && r.start > label.end - 0.5
+                    && r.start - label.end < label.size * 5.0
+            };
+            rows.iter().filter(after).min_by(|a, b| a.start.total_cmp(&b.start))
+        };
+        rows.iter().filter(short).filter_map(|label| Some((label.block, text_of(label)?.block))).collect()
+    }
+
     /// Whether shapes with these bounds divide an area into rows or columns.
     fn ruled(&self, boxes: impl Iterator<Item = Box4>) -> bool {
         let (mut xs, mut ys): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
@@ -363,13 +447,37 @@ impl Room<'_> {
         let number = |block: usize| all.iter().copied().find(|i| kind(*i) == Thing::Block(block));
         let single = |r: &&super::setting::TextRow| r.along && r.row == 0 && !rows.iter().any(|other| other.block == r.block && other.row == 1);
         let mut lines: Vec<Vec<&super::setting::TextRow>> = Vec::new();
-        let mut singles: Vec<_> = rows.iter().filter(single).collect();
+        // A bullet or a number goes with its text, and is no cell of its own.
+        let labels: HashSet<usize> = self.labels().into_iter().map(|(label, _)| label).collect();
+        let mut singles: Vec<_> = rows.iter().filter(single).filter(|r| !labels.contains(&r.block)).collect();
         singles.sort_by(|a, b| b.across.total_cmp(&a.across));
         for row in singles {
             match lines.last_mut().filter(|line| line.first().is_some_and(|first| (first.across - row.across).abs() < 1.0)) {
                 Some(line) => line.push(row),
                 None => lines.push(vec![row]),
             }
+        }
+        // What stands at the edge of running text is a row of its column, not a cell. Two columns have rows at one height
+        // too. A table in a column can start at its edge.
+        let wide = (self.around.page[2] - self.around.page[0]) * 0.25;
+        let mut edges: HashMap<i64, (usize, usize)> = HashMap::new();
+        for row in rows.iter().filter(|r| r.along && r.start.is_finite()) {
+            let edge = edges.entry(row.start.round() as i64).or_default();
+            *edge = (edge.0 + 1, edge.1 + usize::from(row.end - row.start > wide));
+        }
+        let long = (0..self.around.blocks.len()).filter(|b| self.around.blocks.get(*b).is_some_and(|b| b.rows.len() >= 4));
+        let long: Vec<f64> = long.map(|b| self.bounds(Thing::Block(b))).filter(|b| b[2] - b[0] > wide).map(|b| b[0]).collect();
+        // A wide paragraph of four rows, or six rows at one edge, most of them wide.
+        let cell = |r: &&super::setting::TextRow| {
+            let at = r.start.round() as i64;
+            let (all, wide) = (at - 1..=at + 1).filter_map(|x| edges.get(&x)).fold((0, 0), |sum, edge| (sum.0 + edge.0, sum.1 + edge.1));
+            !long.iter().any(|left| (left - r.start).abs() < 1.5) && (all < 6 || wide * 2 < all)
+        };
+        for line in &mut lines {
+            line.sort_by(|a, b| a.start.total_cmp(&b.start));
+            let first = line.iter().position(cell).unwrap_or(line.len());
+            let mut at = 1..;
+            line.retain(|r| at.next() == Some(first) || cell(r));
         }
         lines.retain(|line| line.len() > 1);
         let mut ours = false;
@@ -396,7 +504,10 @@ impl Room<'_> {
     fn foot(&self, units: &mut [Unit]) {
         let page = self.around.page;
         let height = page[3] - page[1];
-        let tops: Vec<(Box4, bool)> = units.iter().map(|u| (u.bounds, u.blocks.is_empty())).collect();
+        // A rule over the foot is part of it.
+        let rule = |u: &Unit| u.blocks.is_empty() && u.pictures.is_empty() && u.bounds[3] - u.bounds[1] < 3.0;
+        let tops: Vec<Box4> = units.iter().filter(|u| !rule(u)).map(|u| u.bounds).collect();
+        let rules: Vec<Box4> = units.iter().filter(|u| rule(u) && u.bounds[2] - u.bounds[0] > (page[2] - page[0]) * 0.25).map(|u| u.bounds).collect();
         let own = self.own();
         for unit in units.iter_mut().filter(|u| !u.around) {
             let shown = |b: &usize| {
@@ -404,12 +515,44 @@ impl Room<'_> {
             };
             let marked = unit.blocks.iter().any(|b| shown(b).any(|op| self.around.scene.running.contains(op)));
             // Little text near the bottom edge, apart from what is above it.
-            let above =
-                tops.iter().map(|(b, _)| *b).chain([own]).filter(|b| b[1] >= unit.bounds[3] - 0.5 && b[0] < unit.bounds[2] && b[2] > unit.bounds[0]);
+            let above = tops.iter().copied().chain([own]).filter(|b| b[1] >= unit.bounds[3] - 0.5 && b[0] < unit.bounds[2] && b[2] > unit.bounds[0]);
             let gap = above.map(|b| b[1] - unit.bounds[3]).fold(f64::INFINITY, f64::min);
-            let low = unit.bounds[3] < page[1] + height * 0.09 && unit.bounds[3] - unit.bounds[1] < self.lead * 2.4 && gap > self.lead * 1.3;
-            unit.fixed = marked || low;
+            let apart = unit.bounds[3] - unit.bounds[1] < self.lead * 2.4 && gap > self.lead * 1.3;
+            // Further up it takes more to tell: a rule over it, other text in its line, or a page number.
+            let top = unit.bounds[3] - page[1];
+            let ruled = || {
+                rules
+                    .iter()
+                    .any(|r| r[1] > unit.bounds[3] - 0.5 && r[1] < unit.bounds[3] + self.lead * 2.0 && r[0] < unit.bounds[2] && r[2] > unit.bounds[0])
+            };
+            let told = || ruled() || unit.blocks.iter().any(|b| self.in_line(*b) || self.numbers_page(*b));
+            unit.fixed = marked || (apart && (top < height * 0.09 || (top < height * 0.16 && !unit.blocks.is_empty() && told())));
         }
+        let feet: Vec<Box4> = units.iter().filter(|u| u.fixed).map(|u| u.bounds).collect();
+        for unit in units.iter_mut().filter(|u| !u.around && rule(u)) {
+            unit.fixed |= feet
+                .iter()
+                .any(|f| unit.bounds[1] > f[3] - 0.5 && unit.bounds[1] < f[3] + self.lead * 2.0 && f[0] < unit.bounds[2] && f[2] > unit.bounds[0]);
+        }
+    }
+
+    /// Whether `block` is a row with other text in its line, well apart from it.
+    fn in_line(&self, block: usize) -> bool {
+        let rows = || self.around.rows.iter().filter(|r| r.along);
+        let own = rows().find(|r| r.block == block).filter(|_| rows().filter(|r| r.block == block).count() == 1);
+        let far = |a: &super::setting::TextRow, b: &super::setting::TextRow| b.start > a.end + a.size * 2.0 || b.end < a.start - a.size * 2.0;
+        own.is_some_and(|own| rows().any(|r| r.block != block && (r.across - own.across).abs() < 1.0 && far(own, r)))
+    }
+
+    /// Whether `block` says nothing but the number of the page: `7`, `- 7 -`, `Page 7 of 12`.
+    fn numbers_page(&self, block: usize) -> bool {
+        let Some(text) = self.around.blocks.get(block).map(|b| b.text.to_lowercase()) else { return false };
+        let mut words = text.split(|c: char| c.is_whitespace() || matches!(c, '-' | '\u{2013}' | '\u{2014}' | '/' | '|')).filter(|w| !w.is_empty());
+        let number = |w: &str| w.len() <= 4 && w.chars().all(|c| c.is_ascii_digit() || matches!(c, 'i' | 'v' | 'x'));
+        text.chars().any(|c| c.is_alphanumeric())
+            && words.clone().count() <= 4
+            && words.clone().any(number)
+            && words.all(|w| number(w) || matches!(w, "page" | "of" | "p."))
     }
 
     /// The units that move when the paragraph grows by `down` and gaps wider than that and `spare` stay.
@@ -462,19 +605,42 @@ impl Room<'_> {
         clear.then_some(moved)
     }
 
+    /// Adds to `moved` the upright sides of boxes that are drawn line by line, or row by row: they go with the edge, or with
+    /// the piece of the side, that they end at.
+    fn sides(&self, units: &[Unit], moved: &mut BTreeSet<usize>) {
+        let place = |unit: &Unit| {
+            let shape = unit.shapes.first().filter(|_| unit.around && !unit.table)?;
+            self.around.scene.shapes.get(*shape).map(super::scene::Shape::covers)
+        };
+        let mut ends: Vec<Box4> = moved.iter().filter_map(|i| place(units.get(*i)?)).collect();
+        while let Some(end) = ends.pop() {
+            for (i, side) in units.iter().enumerate().filter_map(|(i, unit)| Some((i, place(unit)?))) {
+                let meets = side[2] - side[0] < TOUCH && (side[1] - end[3]).abs() < TOUCH && side[0] > end[0] - TOUCH && side[2] < end[2] + TOUCH;
+                if meets && moved.insert(i) {
+                    ends.push(side);
+                }
+            }
+        }
+    }
+
     /// The clips that go with what they show, or get taller for it.
-    fn clips(&self, shift: &mut Shift) {
+    fn clips(&self, unseen: &BTreeSet<usize>, shift: &mut Shift) {
         let (scene, down) = (self.around.scene, shift.down);
         let shown = |b: usize| {
             self.around.blocks.get(b).into_iter().flat_map(|b| &b.lines).filter_map(|i| self.around.lines.get(*i)).flat_map(|l| l.ops.iter().copied())
         };
         let moving: HashSet<usize> = shift.blocks.iter().flat_map(|b| shown(*b)).collect();
-        // What each clip shows: how far down it goes after the edit, and whether all of it moves.
+        // What each clip shows: how far down that ends which goes down, and whether all of it moves.
         let mut users: HashMap<usize, (f64, bool)> = HashMap::new();
-        let mut note = |clips: &[usize], bottom: f64, moves: bool| {
+        let slack = self.last().1 * 0.3;
+        let mut note = |clips: &[usize], bottom: f64, goes: bool, moves: bool| {
             for c in clips {
                 let user = users.entry(*c).or_insert((f64::INFINITY, true));
-                *user = (user.0.min(bottom), user.1 && moves);
+                user.1 &= moves;
+                // What the clip cut off before stays cut off.
+                if goes && scene.shapes.get(*c).is_some_and(|clip| bottom > clip.bounds[1] - slack) {
+                    user.0 = user.0.min(bottom - down);
+                }
             }
         };
         let bottoms: HashMap<usize, f64> = self
@@ -491,15 +657,18 @@ impl Room<'_> {
             let moves = moving.contains(op);
             let bottom = bottoms.get(op).copied().unwrap_or(f64::INFINITY);
             let ours = shown(self.around.block).any(|own| own == *op);
-            note(clips, bottom - if moves || ours { down } else { 0.0 }, moves);
+            note(clips, bottom, moves || ours, moves);
         }
         for (i, shape) in scene.shapes.iter().enumerate().filter(|(_, s)| s.painted()) {
             let (whole, taller) = (shift.shapes.contains(&i), shift.taller.contains_key(&i));
-            note(&shape.under, shape.covers()[1] - if whole || taller { down } else { 0.0 }, whole);
+            // White nobody sees is no reason to keep a clip where it is.
+            if !unseen.contains(&i) {
+                note(&shape.under, shape.covers()[1], whole || taller, whole);
+            }
         }
         for (i, picture) in scene.pictures.iter().enumerate() {
             let moves = shift.pictures.contains(&i);
-            note(&picture.under, picture.bounds[1] - if moves { down } else { 0.0 }, moves);
+            note(&picture.under, picture.bounds[1], moves, moves);
         }
         for (clip, (bottom, moves)) in users {
             let Some(shape) = scene.shapes.get(clip).filter(|s| !shift.shapes.contains(&clip) && !shift.taller.contains_key(&clip) && !s.painted())
@@ -510,8 +679,8 @@ impl Room<'_> {
             if moves && own[3] <= self.cut() + self.last().1 * 0.35 {
                 shift.shapes.insert(clip);
             } else if own[1] > bottom - 0.5 && shape.square {
-                // Its bottom edge alone goes down.
-                shift.taller.insert(clip, own[1] + 0.01);
+                // Its bottom edge alone goes down, corners cut off it included.
+                shift.taller.insert(clip, own[1] + ((own[3] - own[1]) / 2.0).min(MITRE));
             }
         }
     }
@@ -525,6 +694,7 @@ pub(super) fn apply(shift: &Shift, by: Move, around: &Around, ops: &[Op], change
             changes.moved.insert(op, by);
         }
     }
+    changes.moved.extend(shift.unread.iter().filter(|op| shows(op)).map(|op| (*op, by)));
     let dir = around.par.dir;
     let taller = shift.taller.iter().map(|(s, below)| (*s, *below));
     for (s, below) in shift.shapes.iter().map(|s| (*s, f64::INFINITY)).chain(taller) {
@@ -540,6 +710,10 @@ pub(super) fn apply(shift: &Shift, by: Move, around: &Around, ops: &[Op], change
                 changes.replaced.insert(i, vec![op]);
             }
         }
+    }
+    for s in &shift.bared {
+        let paints = around.scene.shapes.get(*s)?.ops.end.checked_sub(1)?;
+        changes.replaced.insert(paints, vec![Op::new("n", Vec::new())]);
     }
     for p in &shift.pictures {
         let picture = around.scene.pictures.get(*p)?;
@@ -577,3 +751,7 @@ pub(super) fn reshaped(op: &Op, to: &dyn Fn(f64, f64) -> (f64, f64)) -> Option<O
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "room_tests.rs"]
+mod tests;

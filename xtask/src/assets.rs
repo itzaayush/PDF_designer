@@ -555,7 +555,6 @@ mod tests {
         assert!(p.iter().any(|p| p.contains("SHA-256 does not match")), "{p:?}");
     }
 
-
     #[test]
     fn adobe_data_only_on_the_closed_list() {
         let l = lock(&[("hayro-cmap", "1.0.0"), ("other", "1.0.0")]);

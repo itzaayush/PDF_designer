@@ -2044,7 +2044,6 @@ fn assign_subset_space_fonts(row: &mut [(char, usize, String)], metrics: &std::c
     underline_style
 }
 
-
 /// The scope shared by every line of the paragraph, when each one is in the same marked region.
 fn shared_scope(block: &TextBlock, lines: &[TextLine]) -> Option<usize> {
     let mut scopes = block.lines.iter().filter_map(|i| lines.get(*i)).map(|line| line.scope);

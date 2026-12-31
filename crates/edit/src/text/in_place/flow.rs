@@ -360,7 +360,15 @@ impl Flow<'_> {
             }
         }
         let spare = if self.setting.align == Align::Center { self.setting.spare * 2.0 } else { self.setting.spare };
-        if self.setting.one_line || (self.par.rows.len() == 1 && self.width(i..stop) <= room + spare) {
+        let width = self.width(i..stop);
+        // The last row takes a small change as those that wrap do.
+        let ends = old.filter(|r| r + 1 == self.par.rows.len()).and_then(|r| Some((self.par.rows.get(r)?, self.source_width(r))));
+        let small = ends.is_some_and(|(row, was)| {
+            (width - was).abs() <= width.max(was) * SMALL_CHANGE
+                && width <= room.max(was) + (room * SMALL_CHANGE).min(row.size * OVERHANG)
+                && row.end + width - was <= self.setting.wall.max(row.end) + CLOSE
+        });
+        if self.setting.one_line || small || (self.par.rows.len() == 1 && width <= room + spare) {
             return (stop, last, true);
         }
         match self.fill(i..stop, room, spare) {

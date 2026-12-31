@@ -715,6 +715,8 @@ pub(super) struct Carry {
     /// Bytes of glyph text the rest of the page may still produce (see [`MAX_PAGE_TEXT`]).
     pub(super) text_left: usize,
     pub(super) containers: Arc<super::containers::Containers>,
+    /// The paragraph of the structure tree each `/MCID` of the page belongs to.
+    pub(super) paragraphs: Arc<HashMap<i64, usize>>,
     /// The operator indices of the `Do`s, from the page down, that draw these operators.
     pub(super) at: Vec<usize>,
     /// Whether the last run ended in a space read from a gap, with the next operator a `Tj` or
@@ -760,6 +762,7 @@ impl Carry {
             layers: Vec::new(),
             text_left: MAX_PAGE_TEXT,
             containers: Arc::default(),
+            paragraphs: Arc::default(),
             at: Vec::new(),
             gap_space: false,
         }
@@ -820,11 +823,11 @@ struct MarkedContent {
 }
 
 impl MarkedContent {
-    fn begin(&mut self, doc: &Document, op: &Op, index: usize, logical_text: Option<&Dict>, shown_count: usize) {
+    fn begin(&mut self, doc: &Document, op: &Op, index: usize, logical_text: Option<&Dict>, shown_count: usize, paragraphs: &HashMap<i64, usize>) {
         // Marked text paragraphs/headings are authoritative boundaries. Ignore artifacts and
         // inner spans, which inherit their enclosing region.
         let region = matches!(op.name(0), Some(b"P" | b"H" | b"H1" | b"H2" | b"H3" | b"H4" | b"H5" | b"H6" | b"LI" | b"TD" | b"TH"));
-        self.regions.push(if region { Some(index) } else { self.regions.last().copied().flatten() });
+
         // A layer named in the resources is told apart by its name, an inline one by where it opens.
         let layer = op.is("BDC") && op.name(0) == Some(b"OC".as_slice());
         self.layers
@@ -835,6 +838,9 @@ impl MarkedContent {
             Some(Object::Name(name)) => properties.get(name).and_then(|object| doc.dict(object)),
             other => other.and_then(Object::as_dict).cloned(),
         });
+        // The structure tree knows better than a tag, which every piece of a paragraph has.
+        let paragraph = list.as_ref().and_then(|dict| paragraphs.get(&dict.int(b"MCID")?)).copied();
+        self.regions.push(paragraph.or(region.then_some(index)).or_else(|| self.regions.last().copied().flatten()));
         let tagged = list.as_ref().is_some_and(|dict| dict.contains(b"MCID"));
         self.tagged.push(if tagged { Some(index) } else { self.tagged.last().copied().flatten() });
         let logical = list.as_ref().and_then(|dict| dict.get(b"ActualText")).and_then(|value| match value {
@@ -863,8 +869,18 @@ impl MarkedContent {
             };
             let indic_visual = one_font && (marked || shows_order());
             if tail.iter().any(|s| s.glyph_count > 0) {
-                let mut items = tail.into_iter();
+                // A gap without glyphs shows something of the text when it goes on from a glyph or leads to one. A step back
+                // to where other text goes on shows nothing.
+                let touches = |a: &Shown, b: &Shown| (a.end_x - b.start_x).abs().max((a.end_y - b.baseline).abs()) < a.size.max(b.size) * 0.3;
+                let shows = |k: usize| {
+                    let (before, after) = (k.checked_sub(1).and_then(|k| tail.get(k)), tail.get(k.saturating_add(1)));
+                    tail.get(k).is_some_and(|s| s.glyph_count > 0 || before.is_some_and(|b| touches(b, s)) || after.is_some_and(|a| touches(s, a)))
+                };
+                let shown_of: Vec<bool> = (0..tail.len()).map(shows).collect();
+                let steps: Vec<usize> = tail.iter().zip(&shown_of).filter(|(_, shows)| !**shows).map(|(s, _)| s.op).collect();
+                let mut items = tail.into_iter().zip(shown_of).filter(|(_, shows)| *shows).map(|(s, _)| s);
                 if let Some(mut first) = items.next() {
+                    first.extra_ops.extend(steps);
                     for item in items {
                         // A nested span's visual order belongs to its own font only.
                         if item.same_font(&first) {
@@ -1286,7 +1302,7 @@ pub(super) fn interpret(
                     hard_break = true;
                     soft_break = false;
                 }
-                marked.begin(doc, op, i, logical_text, out.len());
+                marked.begin(doc, op, i, logical_text, out.len(), &carry.paragraphs);
             }
             b"EMC" => {
                 marked.end(i, &mut out);

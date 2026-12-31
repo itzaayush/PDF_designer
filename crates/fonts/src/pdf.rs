@@ -506,20 +506,27 @@ fn mac_roman_glyph(cmap: &skrifa::raw::tables::cmap::Cmap, c: char) -> Option<sk
     })
 }
 
-/// The codes (0–255) of a subset simple font whose glyph its embedded sfnt program has: found
-/// by [`simple_glyph`] and, in a TrueType program, with an outline, unless the code shows white
-/// space. A subsetter drops the other glyphs, or leaves them empty, while the font's `/Widths`
-/// may still give every code a width. `None` without a readable sfnt program.
+/// The codes (0–255) of a subset simple font whose glyph its embedded program has. In an sfnt program it is found
+/// by [`simple_glyph`] and, in a TrueType one, has an outline, unless the code shows white
+/// space; Type 1 and bare CFF programs name their glyphs ([`named::Named`]). A subsetter drops the other
+/// glyphs, or leaves them empty, while the font's `/Widths`
+/// may still give every code a width. `None` without a readable program.
 fn codes_with_glyphs(doc: &Document, font: &Dict, unicode: &Unicode, reads: &mut Reads<'_>) -> Option<[u64; 4]> {
     use skrifa::{MetadataProvider as _, raw::TableProvider as _};
     let descriptor = dict(doc, font.get(b"FontDescriptor"))?;
     let nonsymbolic = descriptor_flags(doc, &descriptor) & 32 != 0;
-    for key in [b"FontFile2".as_slice(), b"FontFile3".as_slice()] {
+    for key in [b"FontFile2".as_slice(), b"FontFile3".as_slice(), b"FontFile".as_slice()] {
         let Some(object) = descriptor.get(key) else { continue };
         let object = doc.resolve(object);
         let Object::Stream(stream) = object.as_ref() else { continue };
         let Some(bytes) = reads.decode(stream, MAX_SFNT) else { continue };
-        let Ok(face) = skrifa::FontRef::from_index(&bytes, 0) else { continue };
+        let Ok(face) = skrifa::FontRef::from_index(&bytes, 0) else {
+            let program = if key == b"FontFile" { named::Named::type1(&bytes) } else { named::Named::cff(&bytes) };
+            if let Some(codes) = program.and_then(|program| program.codes(doc, font)) {
+                return Some(codes);
+            }
+            continue;
+        };
         let (charmap, cmap, loca) = (face.charmap(), face.cmap().ok(), face.loca(None).ok());
         let remap_mac = nonsymbolic && cmap.as_ref().is_some_and(has_mac_roman);
         let outlined = |gid: skrifa::GlyphId| {
@@ -724,8 +731,10 @@ impl Reads<'_> {
         // what a stage's limit counts: up to twice the map (#6149).
         let doc = self.doc;
         let parms = stream.dict.get(b"DecodeParms").map(|p| doc.resolve(p));
-        let each = parms.iter().flat_map(|p| p.as_array().map_or_else(|| vec![(**p).clone()], |a| a.iter().map(|p| (*doc.resolve(p)).clone()).collect()));
-        let predicted = each.into_iter().any(|p| p.as_dict().and_then(|d| d.get(b"Predictor")).and_then(|v| doc.resolve(v).as_int()).is_some_and(|v| v >= 10));
+        let each =
+            parms.iter().flat_map(|p| p.as_array().map_or_else(|| vec![(**p).clone()], |a| a.iter().map(|p| (*doc.resolve(p)).clone()).collect()));
+        let predicted =
+            each.into_iter().any(|p| p.as_dict().and_then(|d| d.get(b"Predictor")).and_then(|v| doc.resolve(v).as_int()).is_some_and(|v| v >= 10));
         self.decode(stream, if predicted { 2 * MAX_CID_TO_GID } else { MAX_CID_TO_GID }).filter(|map| map.len() <= MAX_CID_TO_GID)
     }
 }
@@ -1088,7 +1097,7 @@ fn be(b: &[u8]) -> u32 {
 }
 
 fn style_from_name(name: &str) -> (bool, bool) {
-    let name = name.to_ascii_lowercase();
+    let name = crate::font_name::spelled_out(name).to_ascii_lowercase();
     let name = name.split_once('+').map_or(name.as_str(), |(_, n)| n);
     (
         ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| name.contains(s)),
@@ -2218,6 +2227,14 @@ fn unicode_map(doc: &Document, font: &Dict, composite: bool, reads: &mut Reads<'
             out.encoding.extend(symbolic_glyph_texts(doc, font, reads));
             out.encoding.extend(symbolic_mac_roman_texts(doc, font, reads));
         }
+        // Without a base encoding a code draws the glyph the program's own encoding gives it (Table 112): TeX's symbol fonts
+        // have no other, and no ToUnicode either.
+        if base_name.is_none()
+            && !font.contains(b"ToUnicode")
+            && let Some(texts) = named::Named::of(doc, font, reads).and_then(|program| program.texts())
+        {
+            out.encoding = texts;
+        }
         if let Some(Object::Dict(d)) = enc.as_deref()
             && let Some(diffs) = d.get(b"Differences").map(|x| doc.resolve(x)).and_then(|x| x.as_array().cloned())
         {
@@ -2692,6 +2709,7 @@ mod encoding_tests {
     }
 }
 
+mod named;
 mod thai;
 use thai::composite_glyph_maps;
 pub use thai::{ExistingThaiRun, LegacyThaiFont, recovered_thai_map};

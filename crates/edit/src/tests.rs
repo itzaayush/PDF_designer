@@ -8879,6 +8879,85 @@ fn a_one_row_title_keeps_its_centre_when_it_grows_and_when_it_wraps() {
     }
 }
 
+/// What the rows of the first paragraph with `words` in it say after `draft` replaced its text, and where they stand.
+fn rows_after(src: &str, words: &str, draft: &str) -> Vec<(String, [f64; 4])> {
+    let mut doc = text_page(src);
+    let at =
+        |doc: &Document, words: &str| text::text_blocks(doc, 0).unwrap().iter().position(|b| b.text.contains(words)).expect("a paragraph says it");
+    let block = at(&doc, words);
+    text::rewrite_block(&mut doc, 0, block, Some(draft), &text::BlockStyle::default()).unwrap();
+    let doc = reopen(&doc);
+    let start: String = draft.chars().take_while(|c| *c != ' ').collect();
+    let lines = text::text_lines(&doc, 0).unwrap();
+    text::text_blocks(&doc, 0).unwrap()[at(&doc, &start)].lines.iter().map(|i| (lines[*i].text.clone(), lines[*i].rect)).collect()
+}
+
+/// A cell as wide as three columns: its text is far from both sides, in the middle between them. That a row further up
+/// ends where it does says nothing.
+#[test]
+fn text_in_the_middle_of_a_wide_cell_keeps_its_middle() {
+    let src = format!(
+        "BT /F1 12 Tf 73.66 700 Td ({}) Tj ET\n225 590 1 40 re f\n523 590 1 40 re f\n225 590 299 1 re f\n225 630 299 1 re f\n\
+         BT /F1 12 Tf 355.15 605 Td (Europe) Tj ET",
+        "i".repeat(120)
+    );
+    for draft in ["Europe and more", "Europe and then the whole team met again in the large room at the end of the hall"] {
+        for (text, [left, _, right, _]) in rows_after(&src, "Europe", draft) {
+            assert!(((left + right) / 2.0 - 374.5).abs() < 1.0 && left > 226.0 && right < 523.0, "{text:?} stands from {left} to {right}");
+        }
+    }
+}
+
+/// InDesign and TeX end some rows early to make the others even, so a word that had room above says nothing of a break.
+#[test]
+fn a_sentence_flows_on_over_a_row_that_ended_early() {
+    let rows = [
+        "moderate or severe deviations from the desired trajectory. Furthermore,",
+        "more than 30 per cent of these targets have shown no progress",
+        "or, even worse, regression below the 2015 baseline. This assessment",
+        "underscores the urgent need for intensified efforts to ensure the goals",
+        "stay on course and progress towards a sustainable future for all.",
+    ];
+    let src: String = rows.iter().enumerate().map(|(i, row)| format!("BT /F1 12 Tf 72 {} Td ({row}) Tj ET\n", 700.0 - 14.4 * i as f64)).collect();
+    let draft = rows.join("\n").replace("from the", "from on the desk the");
+    let after = rows_after(&src, "moderate", &draft);
+    let widest = after.iter().map(|(_, r)| r[2] - r[0]).fold(0.0, f64::max);
+    let short: Vec<_> = after.iter().rev().skip(1).filter(|(_, r)| r[2] - r[0] < widest * 0.6).collect();
+    assert!(short.is_empty(), "{after:#?}");
+    // A line that was typed stays one, also when the next one starts small.
+    let typed = ["Send it to the office in the main street of the town", "attention: Jane", "phone: 555 1234", "mail: jane at example dot com"];
+    let src: String = typed.iter().enumerate().map(|(i, row)| format!("BT /F1 12 Tf 72 {} Td ({row}) Tj ET\n", 700.0 - 14.4 * i as f64)).collect();
+    let after = rows_after(&src, "attention", &typed.join("\n").replace("Jane", "Jane Doe"));
+    assert_eq!(after.iter().map(|(text, _)| text.trim_end()).collect::<Vec<_>>(), [typed[0], "attention: Jane Doe", typed[2], typed[3]]);
+}
+
+/// A row that fills its column takes a letter a little wider than the one it had: nobody sees a point more at its end, but
+/// everybody sees a word alone in a row of its own.
+#[test]
+fn a_full_row_stays_one_row_when_a_letter_gets_wider() {
+    let row = "iiii ".repeat(33) + "ii";
+    let src = format!("BT /F1 12 Tf 72 700 Td ({row}) Tj ET\nBT /F1 12 Tf 72 640 Td (A text below it) Tj ET");
+    let after = rows_after(&src, "iiii", &row.replacen("iiii", "riii", 1));
+    assert_eq!(after.len(), 1, "{after:?}");
+    // A word more is another matter.
+    assert_eq!(rows_after(&src, "iiii", &row.replacen("iiii", "iiii iiii", 1)).len(), 2);
+}
+
+/// A chart, a box, a coloured bar: text does not grow over what is drawn beside it. A line to write on is no wall.
+#[test]
+fn text_wraps_before_a_drawing_beside_it() {
+    let draft = "Sales grew in every quarter of the year and in all of the countries where we have shops";
+    let bar = "0.8 g 300 660 30 60 re f 0 g\nBT /F1 12 Tf 72 700 Td (Sales grew) Tj ET";
+    for (text, [_, _, right, _]) in rows_after(bar, "Sales", draft) {
+        assert!(right < 300.0, "{text:?} ends at {right}, in the bar");
+    }
+    let line = "300 698 200 0.5 re f\nBT /F1 12 Tf 72 700 Td (Sales grew) Tj ET";
+    assert!(rows_after(line, "Sales", draft).iter().any(|(_, r)| r[2] > 320.0));
+    // A label in front of a bar is not broken for it.
+    let label = "0.8 g 92 695 60 14 re f 0 g\nBT /F1 12 Tf 72 700 Td (Gil) Tj ET";
+    assert_eq!(rows_after(label, "Gil", "Gmm").len(), 1);
+}
+
 /// #9327: on a page where every row is centred and starts at its own left edge, no left edge is the page's, so
 /// editing a row (whatever others sit a few points from its own edge) keeps its centre, run after run.
 #[test]
@@ -11389,6 +11468,23 @@ fn latin_ligature_actual_text_stays_on_its_line() {
     }
 }
 
+/// A command that only sets the pen back shows nothing of what `/ActualText` stands for, unless it is a gap in it.
+#[test]
+fn the_box_of_actual_text_leaves_out_steps_back_to_other_text() {
+    let read = |inside: &str| {
+        let doc = text_page(&format!("BT /F1 12 Tf 72 700 Td (de) Tj /Span <</ActualText <FEFF00660069>>> BDC {inside} EMC ET"));
+        let lines = text::text_lines(&doc, 0).unwrap();
+        lines.iter().find(|l| l.text.contains("fi")).unwrap().rect
+    };
+    let alone = read("30 -14.4 Td (X) Tj");
+    assert!((alone[0] - 102.0).abs() < 0.01 && alone[3] - alone[1] < 20.0, "{alone:?}");
+    for step in ["-30 14.4 Td [-5000] TJ", "-30 0 Td [-5000] TJ"] {
+        assert_eq!(read(&format!("30 -14.4 Td (X) Tj {step}")), alone, "{step}");
+    }
+    // A gap that goes on from the glyph, or up to it, is part of the text.
+    assert!(read("30 -14.4 Td (X) Tj [-500] TJ")[2] > alone[2] + 5.0);
+    assert!(read("30 -14.4 Td [-500] TJ (X) Tj")[2] > alone[2] + 5.0);
+}
 /// #3110: `/ActualText` may come from a named property list (`/Span /MC0 BDC`) looked up in the
 /// page's or the form's `/Properties`, as well as from an inline one.
 #[test]

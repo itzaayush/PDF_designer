@@ -29,6 +29,9 @@ fn with_document(size: egui::Vec2) -> Harness<'static, PdfCraftApp> {
     h
 }
 
+/// Whether the title bar has a button that closes the window. On a Mac the system draws its own.
+const DRAWS_CLOSE: bool = !cfg!(target_os = "macos");
+
 #[test]
 fn the_all_tools_heading_aligns_with_its_list_on_home() {
     let h = harness(egui::vec2(1400.0, 900.0));
@@ -50,9 +53,10 @@ fn the_command_search_and_document_buttons_follow_the_window_edge() {
         h.set_size(egui::vec2(width, 800.0));
         h.run_steps(4);
         let button = |label| h.get_by_role_and_label(Role::Button, label).rect();
-        let (search, preferences, close) = (button("Find tools and commands"), button("Preferences…"), button("Close"));
+        let (search, preferences) = (button("Find tools and commands"), button("Preferences…"));
+        let end = if DRAWS_CLOSE { button("Close").left() } else { width };
         let (print, export, save) = (button("Print…"), button("Export"), button("Save"));
-        assert!(search.right() <= preferences.left() && preferences.right() <= close.left(), "the title bar's end at {width}");
+        assert!(search.right() <= preferences.left() && preferences.right() <= end, "the title bar's end at {width}");
         assert!(search.bottom() <= save.top(), "the deck covers the search: {search:?}, {save:?}");
         assert!(print.right() <= export.left() && export.right() <= save.left());
         assert!((0.0..print.width()).contains(&(width - save.right())), "Save stays at the end of the row at {width}: {save:?}");
@@ -75,7 +79,8 @@ fn at_the_minimum_width_the_menus_the_modes_and_search_stay_reachable() {
         for label in ["Undo", "Redo", "Changes", "More", "Print…", "Export", "Save"] {
             places.push((label, on_the_deck(label).unwrap_or_else(|| panic!("{label} is on the deck"))));
         }
-        for label in ["Home", "Open", "Find tools and commands", "Keyboard shortcuts", "Preferences…", "Close"] {
+        let close = DRAWS_CLOSE.then_some("Close");
+        for label in ["Home", "Open", "Find tools and commands", "Keyboard shortcuts", "Preferences…"].into_iter().chain(close) {
             places.push((label, h.get_by_role_and_label(Role::Group, "Title Bar").get_by_role_and_label(Role::Button, label).rect()));
         }
         for (at, (name, rect)) in places.iter().enumerate() {

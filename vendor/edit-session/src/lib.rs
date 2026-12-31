@@ -54,12 +54,7 @@ pub struct EditSession<T, C> {
 impl<T: Clone, C> EditSession<T, C> {
     /// Begin from a value already validated by the application.
     pub fn new(original: T, context: C) -> Self {
-        Self {
-            preview: original.clone(),
-            original,
-            context,
-            valid: true,
-        }
+        Self { preview: original.clone(), original, context, valid: true }
     }
 
     /// Restore the original preview and clear invalid input, keeping the draft open.
@@ -135,25 +130,14 @@ impl<T: PartialEq, C: PartialEq> EditSession<T, C> {
     /// This comparison is not a lock and is not a distributed transaction.
     pub fn check(&self, live: &T, context: &C) -> Result<(), FinishError> {
         self.check_live(live, context)?;
-        if !self.valid {
-            Err(FinishError::InvalidProposal)
-        } else {
-            Ok(())
-        }
+        if !self.valid { Err(FinishError::InvalidProposal) } else { Ok(()) }
     }
 
     /// Emit at most one change; a no-op emits none, preserving the host's redo stack.
     /// The host still validates and applies the command and handles execution failure.
     pub fn finish(self, live: &T, context: &C) -> Result<Option<Change<T>>, FinishError> {
         self.check(live, context)?;
-        if self.original == self.preview {
-            Ok(None)
-        } else {
-            Ok(Some(Change {
-                before: self.original,
-                after: self.preview,
-            }))
-        }
+        if self.original == self.preview { Ok(None) } else { Ok(Some(Change { before: self.original, after: self.preview })) }
     }
 }
 
