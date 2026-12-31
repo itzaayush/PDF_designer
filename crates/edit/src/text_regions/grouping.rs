@@ -265,7 +265,10 @@ fn opens_with_marker(text: &str) -> bool {
     let letters = text.chars().take_while(char::is_ascii_alphabetic).count();
     // Both runs are ASCII characters, so their length in characters is their length in bytes:
     // the slice below starts on a character boundary.
-    let rest = if digits > 0 {
+    let rest = if digits > 3 {
+        // A year that ends a sentence.
+        return false;
+    } else if digits > 0 {
         &text[digits..]
     } else if letters == 1 {
         &text[1..]

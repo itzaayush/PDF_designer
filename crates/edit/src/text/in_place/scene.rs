@@ -121,6 +121,8 @@ fn sets_white(doc: &Document, resources: &Dict, op: &Op, counted: &mut bool) -> 
 
 /// More paths than this are left where they are.
 const MAX_SHAPES: usize = 20_000;
+/// The edges of a clip slant by less than this, in points, where it cuts the corners of a line.
+pub(super) const MITRE: f64 = 2.0;
 
 #[derive(Default)]
 struct Path {
@@ -128,14 +130,15 @@ struct Path {
     points: Vec<(f64, f64)>,
     at: (f64, f64),
     start: (f64, f64),
-    crooked: bool,
+    /// How far its edges are from running along or across the text, in points.
+    slant: f64,
     clips: bool,
 }
 
 impl Path {
     fn to(&mut self, dir: (f64, f64), p: (f64, f64)) {
         let (a, b) = (to_frame(dir, self.at), to_frame(dir, p));
-        self.crooked |= (a.0 - b.0).abs() > 0.02 && (a.1 - b.1).abs() > 0.02;
+        self.slant = self.slant.max((a.0 - b.0).abs().min((a.1 - b.1).abs()));
         self.points.push(p);
         self.at = p;
     }
@@ -199,11 +202,11 @@ impl Scene {
                         }
                         (b"v" | b"y", _, Some([a, b, c, d]), _) => {
                             path.points.extend([at(a, b), at(c, d)]);
-                            (path.at, path.crooked) = (at(c, d), true);
+                            (path.at, path.slant) = (at(c, d), f64::INFINITY);
                         }
                         (b"c", _, _, Some([a, b, c, d, e, f])) => {
                             path.points.extend([at(a, b), at(c, d), at(e, f)]);
-                            (path.at, path.crooked) = (at(e, f), true);
+                            (path.at, path.slant) = (at(e, f), f64::INFINITY);
                         }
                         _ => {}
                     }
@@ -226,7 +229,7 @@ impl Scene {
                         bounds,
                         shown: clips.fold(drawn, |shown, clip| shared(shown, clip.bounds)),
                         white: now.3,
-                        square: !path.crooked,
+                        square: path.slant <= if paint == b'n' { MITRE } else { 0.02 },
                         filled: matches!(paint, b'f' | b'F' | b'B' | b'b'),
                         stroked,
                         clips: path.clips,

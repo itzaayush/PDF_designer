@@ -9,7 +9,7 @@ use super::super::interp::to_frame;
 use super::super::{HashMap, Object, Op};
 use super::flow::Layout;
 use super::marks::Note;
-use super::scene::{Box4, NOTHING, join, meet};
+use super::scene::{Box4, MITRE, NOTHING, join, meet};
 use super::setting::Around;
 use super::write::{Changes, Move, number};
 
@@ -137,7 +137,8 @@ impl Room<'_> {
             return Some(Shift { bared: self.hiding(&unseen, &[]), ..Shift::default() });
         }
         // The widest gap that is still filled is tried last: the less moves together, the more shows.
-        [2.2, 1.3, 0.6, 0.3].into_iter().find_map(|spare| self.push(&units, down, self.lead * spare)).map(|moved| {
+        [2.2, 1.3, 0.6, 0.3].into_iter().find_map(|spare| self.push(&units, down, self.lead * spare)).map(|mut moved| {
+            self.sides(&units, &mut moved);
             let mut shift = Shift { down, ..Shift::default() };
             let moved: Vec<&Unit> = moved.into_iter().filter_map(|u| units.get(u)).collect();
             let lands: Vec<Box4> = moved.iter().map(|u| u.bounds).map(|b| [b[0], b[1] - down, b[2], b[3] - down]).collect();
@@ -604,6 +605,24 @@ impl Room<'_> {
         clear.then_some(moved)
     }
 
+    /// Adds to `moved` the upright sides of boxes that are drawn line by line, or row by row: they go with the edge, or with
+    /// the piece of the side, that they end at.
+    fn sides(&self, units: &[Unit], moved: &mut BTreeSet<usize>) {
+        let place = |unit: &Unit| {
+            let shape = unit.shapes.first().filter(|_| unit.around && !unit.table)?;
+            self.around.scene.shapes.get(*shape).map(super::scene::Shape::covers)
+        };
+        let mut ends: Vec<Box4> = moved.iter().filter_map(|i| place(units.get(*i)?)).collect();
+        while let Some(end) = ends.pop() {
+            for (i, side) in units.iter().enumerate().filter_map(|(i, unit)| Some((i, place(unit)?))) {
+                let meets = side[2] - side[0] < TOUCH && (side[1] - end[3]).abs() < TOUCH && side[0] > end[0] - TOUCH && side[2] < end[2] + TOUCH;
+                if meets && moved.insert(i) {
+                    ends.push(side);
+                }
+            }
+        }
+    }
+
     /// The clips that go with what they show, or get taller for it.
     fn clips(&self, unseen: &BTreeSet<usize>, shift: &mut Shift) {
         let (scene, down) = (self.around.scene, shift.down);
@@ -660,8 +679,8 @@ impl Room<'_> {
             if moves && own[3] <= self.cut() + self.last().1 * 0.35 {
                 shift.shapes.insert(clip);
             } else if own[1] > bottom - 0.5 && shape.square {
-                // Its bottom edge alone goes down.
-                shift.taller.insert(clip, own[1] + 0.01);
+                // Its bottom edge alone goes down, corners cut off it included.
+                shift.taller.insert(clip, own[1] + ((own[3] - own[1]) / 2.0).min(MITRE));
             }
         }
     }

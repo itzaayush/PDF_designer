@@ -81,6 +81,43 @@ fn white_boxes_on_the_page_are_not_in_the_way() {
     assert!(!shapes(&after).iter().any(hides), "{:?}: {:?}", last.text, covered(&after));
 }
 
+/// A box drawn as some typesetters do: its sides row by row, and every line through a clip with mitred corners.
+fn pieced(tops: &[f64], bottom: f64) -> String {
+    let side = |x: f64, top: f64, low: f64| {
+        let (a, b) = (x - 1.67, x + 1.67);
+        format!(
+            "q {x} {top} m {a} {top} l {a} {} l {x} {} l {b} {} l {b} {top} l W* n 0.5 w {x} {top} m {x} {} l S Q\n",
+            low - 0.96,
+            low - 0.12,
+            low + 0.71,
+            low - 0.25
+        )
+    };
+    let edge = |y: f64| {
+        let (a, b) = (y - 1.67, y + 1.67);
+        format!("q 59.88 {y} m 59.04 {a} l 552.96 {a} l 552.12 {y} l 551.29 {b} l 60.71 {b} l W* n 0.5 w 59.75 {y} m 552.25 {y} l S Q\n")
+    };
+    let lows = tops.iter().skip(1).copied().chain([bottom]);
+    let sides = tops.iter().zip(lows).map(|(top, low)| side(60.0, *top, low) + &side(552.0, *top, low));
+    edge(tops[0]) + &sides.collect::<String>() + &edge(bottom)
+}
+
+#[test]
+fn a_box_drawn_piece_by_piece_stays_closed() {
+    // The paragraph in the first of its rows, and in the only one.
+    for (tops, bottom) in [(&[715.0, 660.0][..], 615.0), (&[715.0][..], 670.0)] {
+        let after = grown(page(&pieced(tops, bottom), ""));
+        let edge = bottom - 14.4;
+        let drawn: Vec<_> = shapes(&after).iter().map(|s| s.covers()).collect();
+        assert!(drawn.iter().any(|b| b[2] - b[0] > 400.0 && (b[1] - edge).abs() < 0.5), "its bottom is at {edge}: {drawn:?}");
+        for x in [60.0, 552.0] {
+            let mut pieces: Vec<_> = drawn.iter().filter(|b| b[2] - b[0] < 2.0 && (b[0] - x).abs() < 1.0).map(|b| (b[3], b[1])).collect();
+            pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let reached = pieces.iter().fold(715.0, |low: f64, (top, bottom)| if *top > low - 0.1 { low.min(*bottom) } else { low });
+            assert!((reached - edge).abs() < 1.0, "the side at {x} goes down to {reached}, not to {edge}: {pieces:?}");
+        }
+    }
+}
 /// White over something is seen, and hides what is under it: it stays white.
 #[test]
 fn a_white_box_on_a_coloured_one_is_a_box() {

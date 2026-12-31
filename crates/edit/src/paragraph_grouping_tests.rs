@@ -542,6 +542,9 @@ fn separates_numbered_entries() {
     // Numbers in a sentence are no numbering.
     let prose = ["It took place in version", "3.2 of the text, and in", "3.5 of the other one too"];
     assert_eq!(rows(&prose), [prose.join("\n")]);
+    // Nor is a year that ends one.
+    let prose = ["The number went up to 330 in May", "2023. It was at 12 in the year", "2016. It will go on from here."];
+    assert_eq!(rows(&prose), [prose.join("\n")]);
 }
 
 /// Rows in Courier, letters 7.2 points wide, 14.4 points apart from `y` down.

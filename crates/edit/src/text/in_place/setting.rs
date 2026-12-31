@@ -158,7 +158,8 @@ impl Around<'_> {
             Align::Right => past[0],
             Align::Center => past[0].min(past[1]),
         };
-        let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, if anchored { right - left } else { right })).collect();
+        let ran_on = |r: usize| align == Align::Left && marked(r).is_none() && self.runs_on(r, widest);
+        let hard: Vec<bool> = (0..par.rows.len()).map(|r| r > 0 && !wraps(r, if anchored { right - left } else { right }) && !ran_on(r)).collect();
         let body = self.body(&hard, size);
         let lead = self.lead(&hard, size);
         let apart = self.apart(&hard, lead, size);
@@ -181,20 +182,36 @@ impl Around<'_> {
     /// this height, the edges of the page.
     fn limits(&self, left: f64, right: f64, cell: Option<[f64; 2]>, size: f64) -> [f64; 2] {
         let pictures = self.scene.pictures.iter().map(|p| p.bounds).filter(|b| self.crosses(b) && b[2] - b[0] < (self.page[2] - self.page[0]) * 0.8);
-        let beside: Vec<[f64; 2]> = self.beside(size).map(|r| [r.start, r.end]).chain(pictures.map(|b| [b[0], b[2]])).collect();
         let [mut low, mut high] = cell.unwrap_or([f64::NEG_INFINITY, f64::INFINITY]);
+        // What is flat is a line to write on, and the text before a near one is a label.
+        let drawn = self.scene.shapes.iter().filter(|s| s.painted() && !s.white).map(super::scene::Shape::covers);
+        let wall = |b: &Box4| b[3] - b[1] > size * 0.3 && (b[0] - left).max(right - b[2]) > size * 8.0;
+        let drawn = drawn.filter(|b| wall(b) && b[0] > low + 1.0 && b[2] < high - 1.0 && self.crosses(b));
+        let beside: Vec<[f64; 2]> = self.beside(size).map(|r| [r.start, r.end]).chain(pictures.chain(drawn).map(|b| [b[0], b[2]])).collect();
         low = beside.iter().filter(|b| b[1] < left + size * 0.3).map(|b| b[1] + size * 0.35).fold(low.max(self.page[0] + 6.0), f64::max);
         high = beside.iter().filter(|b| b[0] > right - size * 0.3).map(|b| b[0] - size * 0.35).fold(high.min(self.page[2] - 6.0), f64::min);
         [low.min(left), high.max(right)]
     }
 
+    /// The text of row `r`.
+    fn row_chars(&self, r: usize) -> impl DoubleEndedIterator<Item = char> + '_ {
+        let clusters = self.par.rows.get(r).map_or(0..0, |row| row.clusters.clone()).filter_map(|c| self.par.clusters.get(c));
+        clusters.filter_map(|c| self.par.text.get(c.text.clone())).flatten().copied()
+    }
+
+    /// Whether a sentence goes on from the row above `r`, though its first word had room there: programs that set all rows
+    /// of a paragraph at once, as InDesign and TeX do, end some early to make the others even.
+    fn runs_on(&self, r: usize, widest: f64) -> bool {
+        let rows = &self.par.rows;
+        let full = |row: &super::read::Row| row.end - row.start > widest * 0.7;
+        let set = rows.len() > 3 && rows.iter().take(rows.len() - 1).all(full);
+        let ended = r > 0 && self.row_chars(r - 1).rfind(|c| !c.is_whitespace()).is_none_or(|c| matches!(c, '.' | '!' | '?' | ':' | ';'));
+        set && !ended && self.row_chars(r).find(|c| !c.is_whitespace()).is_some_and(char::is_lowercase)
+    }
+
     /// Whether the breaks of the paragraph were typed, as the lines of an address are, though each row could have
     /// wrapped at the end of the longest: how likely rows typed one by one look like that, and start as these do.
     fn typed(&self, widest: f64, space: f64) -> bool {
-        let text = |r: usize| {
-            let clusters = self.par.rows.get(r).map_or(0..0, |row| row.clusters.clone()).filter_map(|c| self.par.clusters.get(c));
-            clusters.filter_map(|c| self.par.text.get(c.text.clone())).flatten().copied()
-        };
         let mut odds = 1.0;
         for r in 1..self.par.rows.len() {
             match self.break_mark(r) {
@@ -202,8 +219,8 @@ impl Around<'_> {
                 Some(false) => continue,
                 None => {}
             }
-            let start = text(r).find(|c| c.is_alphanumeric()).unwrap_or(' ');
-            let ended = text(r - 1).filter(|c| !c.is_whitespace()).last().is_some_and(|c| matches!(c, '.' | '!' | '?' | ':'));
+            let start = self.row_chars(r).find(|c| c.is_alphanumeric()).unwrap_or(' ');
+            let ended = self.row_chars(r - 1).rfind(|c| !c.is_whitespace()).is_some_and(|c| matches!(c, '.' | '!' | '?' | ':'));
             odds *= ((space + self.first_word(r).unwrap_or(widest)) / widest.max(1.0)).min(1.0);
             odds *= match start {
                 c if c.is_lowercase() => 0.1,
@@ -305,7 +322,9 @@ impl Around<'_> {
             take(b[0]);
             take(b[2]);
         }
-        let near = left - found[0] < size * 4.0 || found[1] - right < size * 4.0;
+        let (before, after) = (left - found[0], found[1] - right);
+        // Beside one of its sides, or in the middle.
+        let near = before.min(after) < size * 4.0 || (before - after).abs() <= SAME;
         (found.iter().all(|x| x.is_finite()) && near).then_some(found)
     }
 
