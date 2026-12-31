@@ -84,12 +84,12 @@ pub(crate) fn editor_fill(text: Color32) -> Color32 {
 /// interface family's.
 pub(crate) fn source_faces(cx: &impl FacesCx, doc: &pdfcraft_engine::Document, page: usize) -> BTreeMap<String, FontRef> {
     let programs: Vec<_> = doc.text_editor_fonts(page).into_iter().filter(|font| !font.choice_only).collect();
-    let keys = source_face_keys(programs.iter().map(|p| (p.face.as_str(), p.resource.as_str(), p.bytes.as_slice())));
+    let keys = source_face_keys(programs.iter().map(|p| (p.face.as_str(), p.resource.as_str(), p.shown.as_slice())));
     let mut faces = BTreeMap::new();
     for (program, SourceFaceKey { key, chain }) in programs.iter().zip(keys) {
         // The load runs as a job: it takes the face already made, so the program's bytes are copied once, here.
         let state = cx.document_face(&key, || {
-            let face = FaceBytes::new(Arc::from(program.bytes.as_slice()), 0).chain(chain);
+            let face = FaceBytes::new(Arc::from(program.shown.as_slice()), 0).chain(chain);
             move || Some(face)
         });
         if let FaceState::Ready(face) = state {

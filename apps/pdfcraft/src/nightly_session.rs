@@ -162,6 +162,19 @@ mod tests {
         }
     }
 
+    impl Fixture {
+        /// The next session, after the one before it ended. A program another test starts has the lease of that one too,
+        /// until it runs its own code.
+        fn next(&self, version: &str) -> Session {
+            let begin = || Session::begin(Some(&self.0), version, None).unwrap();
+            let again = std::iter::repeat_with(|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                begin()
+            });
+            begin().or_else(|| again.take(500).flatten().next()).expect("the lease is free")
+        }
+    }
+
     #[test]
     fn clean_exit_clears_record_and_unclean_drop_leaves_it() {
         let fixture = Fixture::new();
@@ -170,13 +183,13 @@ mod tests {
         assert!(Session::begin(Some(&fixture.0), "busy", None).unwrap().is_none());
         first.complete().unwrap();
         assert!(!fixture.0.join(RECORD).exists());
-        let dropped = Session::begin(Some(&fixture.0), "dropped", None).unwrap().unwrap();
+        let dropped = fixture.next("dropped");
         drop(dropped);
-        let next = Session::begin(Some(&fixture.0), "next", None).unwrap().unwrap();
+        let next = fixture.next("next");
         assert!(next.previous_unclean());
         next.finish(false).unwrap();
         assert!(fixture.0.join(RECORD).exists());
-        let final_run = Session::begin(Some(&fixture.0), "final", None).unwrap().unwrap();
+        let final_run = fixture.next("final");
         assert!(final_run.previous_unclean());
         final_run.finish(true).unwrap();
         assert!(!fixture.0.join(RECORD).exists());
@@ -188,7 +201,7 @@ mod tests {
         let shared: Shared = Arc::new(Mutex::new(Session::begin(Some(&fixture.0), "quitting", None).unwrap()));
         finish_once(&shared, false);
         assert!(!fixture.0.join(RECORD).exists());
-        let successor = Session::begin(Some(&fixture.0), "successor", None).unwrap().unwrap();
+        let successor = fixture.next("successor");
         let record = std::fs::read(fixture.0.join(RECORD)).unwrap();
         finish_once(&shared, false);
         assert_eq!(std::fs::read(fixture.0.join(RECORD)).unwrap(), record);

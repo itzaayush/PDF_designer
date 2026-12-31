@@ -151,7 +151,7 @@ impl Document {
     /// This is read-only; no source font is installed or exported.
     pub fn text_editor_fonts(&self, page: usize) -> Vec<pdfcraft_edit::text::TextEditorFont> {
         let Some(editor) = self.editor.as_ref() else { return Vec::new() };
-        let mut fonts = pdfcraft_edit::text::text_editor_fonts(&editor.cos, page).unwrap_or_default();
+        let mut fonts = editor.editor_fonts(page);
         crate::full_fonts::complete_choices(&editor.cos, page, &editor.loaded_fonts, &mut fonts);
         fonts
     }

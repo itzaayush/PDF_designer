@@ -1,7 +1,7 @@
 //! The glyphs of font programs that name them: Type 1 (`/FontFile`, as TeX writes) and bare CFF
 //! (`/FontFile3`, as Adobe's programs write).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use pdfcraft_cos::{Dict, Document, Object};
 use skrifa::GlyphId;
@@ -11,7 +11,7 @@ use super::{MAX_SFNT, Reads, glyph_unicode, named_base_table};
 
 /// What a program can draw: its glyphs by name, and the codes its own encoding gives them.
 pub(super) struct Named {
-    names: HashSet<String>,
+    names: HashMap<String, GlyphId>,
     /// The name its own encoding gives each code it has a glyph for. `None` when the program has no encoding.
     own: Option<HashMap<u32, String>>,
 }
@@ -19,7 +19,7 @@ pub(super) struct Named {
 impl Named {
     pub(super) fn type1(program: &[u8]) -> Option<Self> {
         let font = Type1Font::new(program).ok()?;
-        let names = font.glyph_names().map(|(_, name)| name.to_owned()).collect();
+        let names = font.glyph_names().map(|(glyph, name)| (name.to_owned(), glyph)).collect();
         let own = font.encoding().map(|own| encoded(|code| Some((own.map(code)?, own.glyph_name(code)?.to_owned()))));
         Some(Self { names, own })
     }
@@ -28,7 +28,7 @@ impl Named {
         let font = CffFontRef::new_cff(program, 0, None).ok().filter(|font| !font.is_cid())?;
         let name = |sid| font.string(sid).map(|name| String::from_utf8_lossy(name).into_owned());
         let charset = font.charset()?;
-        let names = charset.iter().filter_map(|(_, sid)| name(sid)).collect();
+        let names = charset.iter().filter_map(|(glyph, sid)| Some((name(sid)?, glyph))).collect();
         let named = |glyph: GlyphId| Some((glyph, charset.string_id(glyph).ok().and_then(name)?));
         let own = font.encoding().map(|own| encoded(|code| named(own.map(code)?)));
         Some(Self { names, own })
@@ -53,10 +53,9 @@ impl Named {
         (texts.len() * 2 > own.len()).then_some(texts)
     }
 
-    /// The codes of simple font `font` this program has a glyph for. A code draws the glyph `/Differences` names, else
-    /// the one its base encoding names, else the one the program's own encoding gives it. `None` when no code finds a
-    /// glyph: then the names say nothing about the codes.
-    pub(super) fn codes(&self, doc: &Document, font: &Dict) -> Option<[u64; 4]> {
+    /// The glyphs the codes of simple font `font` draw. A code draws the glyph `/Differences` names, else the one its
+    /// base encoding names, else the one the program's own encoding gives it.
+    pub(super) fn glyphs(&self, doc: &Document, font: &Dict) -> HashMap<u32, GlyphId> {
         let encoding = font.get(b"Encoding").map(|e| doc.resolve(e));
         let (base, differences) = match encoding.as_deref() {
             Some(Object::Name(name)) => (Some(name.clone()), HashMap::new()),
@@ -69,19 +68,28 @@ impl Named {
             '\u{ad}' => '-',
             c => c,
         };
-        let characters: HashSet<char> = self.names.iter().filter_map(|name| glyph_unicode(name)).map(plain).collect();
+        let mut characters: HashMap<char, GlyphId> = HashMap::new();
+        for (character, glyph) in self.names.iter().filter_map(|(name, glyph)| Some((plain(glyph_unicode(name)?), *glyph))) {
+            characters.entry(character).and_modify(|known| *known = glyph.min(*known)).or_insert(glyph);
+        }
         let named = named_base_table(base.as_deref());
         let table = named.unwrap_or(&crate::encodings::STANDARD);
         let drawn = |code: u32| match (differences.get(&code), &self.own) {
-            (Some(name), _) => self.names.contains(name),
-            (None, Some(own)) if named.is_none() => own.contains_key(&code),
+            (Some(name), _) => self.names.get(name).copied(),
+            (None, Some(own)) if named.is_none() => self.names.get(own.get(&code)?).copied(),
             (None, _) => {
-                let character = table.get(code as usize).copied().filter(|c| *c != 0).and_then(char::from_u32);
-                character.is_some_and(|c| characters.contains(&plain(c)))
+                let character = table.get(code as usize).copied().filter(|c| *c != 0).and_then(char::from_u32)?;
+                characters.get(&plain(character)).copied()
             }
         };
+        (0..=255u32).filter_map(|code| Some((code, drawn(code)?))).collect()
+    }
+
+    /// The codes of simple font `font` this program has a glyph for. `None` when no code finds one: then the names say
+    /// nothing about the codes.
+    pub(super) fn codes(&self, doc: &Document, font: &Dict) -> Option<[u64; 4]> {
         let mut bits = [0u64; 4];
-        for code in (0..=255u32).filter(|code| drawn(*code)) {
+        for code in self.glyphs(doc, font).into_keys() {
             if let Some(word) = bits.get_mut(code as usize / 64) {
                 *word |= 1u64 << (code % 64);
             }
@@ -122,7 +130,7 @@ fn differences(doc: &Document, encoding: &Dict) -> HashMap<u32, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use pdfcraft_cos::{Dict, Document, Object, Stream};
 
     use crate::pdf::Metrics;
@@ -139,12 +147,27 @@ mod tests {
             .collect()
     }
 
-    /// A Type 1 program with these glyphs, each 500 wide and blank, whose encoding is `encoding`.
-    fn type1(names: &[&str], encoding: &str) -> Vec<u8> {
-        let glyph = sealed(&[139, 248, 136, 13, 14], 4330);
+    /// A number of a glyph's program.
+    fn number(n: i32) -> Vec<u8> {
+        match n {
+            -107..=107 => vec![(n + 139) as u8],
+            108..=1131 => vec![((n - 108) / 256 + 247) as u8, ((n - 108) % 256) as u8],
+            _ => vec![((-n - 108) / 256 + 251) as u8, ((-n - 108) % 256) as u8],
+        }
+    }
+
+    /// The outline of glyph number `nth`: a box 400 wide, and 100 high for the first, 200 for the next.
+    fn boxed(nth: usize) -> Vec<u8> {
+        let steps = [(0, None), (0, Some(21)), (400, Some(6)), (100 * nth as i32, Some(7)), (-400, Some(6))];
+        steps.into_iter().flat_map(|(n, op)| number(n).into_iter().chain(op)).collect()
+    }
+
+    /// A Type 1 program with these glyphs, each 500 wide and a [`boxed`] one, whose encoding is `encoding`.
+    pub(in crate::pdf) fn type1(names: &[&str], encoding: &str) -> Vec<u8> {
         let mut private =
             format!("dup /Private 8 dict dup begin /lenIV 4 def 2 index /CharStrings {} dict dup begin\n", names.len() + 1).into_bytes();
-        for name in [".notdef"].iter().chain(names) {
+        for (nth, name) in [".notdef"].iter().chain(names).enumerate() {
+            let glyph = sealed(&[number(0), number(500), vec![13], boxed(nth), vec![9, 14]].concat(), 4330);
             private.extend(format!("/{name} {} RD ", glyph.len()).bytes());
             private.extend(&glyph);
             private.extend(b" ND\n");
@@ -173,8 +196,8 @@ mod tests {
         out
     }
 
-    /// A bare CFF program with a, b and a glyph called `odd`, in the standard encoding.
-    fn cff() -> Vec<u8> {
+    /// A bare CFF program with a, b and a glyph called `odd`, [`boxed`] ones, in the standard encoding.
+    pub(in crate::pdf) fn cff() -> Vec<u8> {
         let number = |n: usize| [vec![28], (n as i16).to_be_bytes().to_vec()].concat();
         // The strings the standard names of a and b have, and the first of the program's own.
         let charset: Vec<u8> = [vec![0], [66u16, 67, 391].iter().flat_map(|sid| sid.to_be_bytes()).collect()].concat();
@@ -183,11 +206,18 @@ mod tests {
             [vec![1, 0, 4, 1], index(&[b"Sample".to_vec()]), index(&[top]), index(&[b"odd".to_vec()]), vec![0, 0]].concat()
         };
         let at = head(0, 0).len();
-        [head(at, at + charset.len()), charset, index(&vec![vec![14]; 4])].concat()
+        let glyphs: Vec<Vec<u8>> = (0..4).map(|nth| [boxed(nth), vec![14]].concat()).collect();
+        [head(at, at + charset.len()), charset, index(&glyphs)].concat()
     }
 
-    /// The metrics of a subset font over `program`, which gives every code a width, as its producers do.
+    /// The metrics of a [`subset`].
     fn metrics(file: &str, program: &[u8], encoding: Option<Object>) -> Metrics {
+        let (doc, font) = subset(file, program, encoding);
+        Metrics::from_dict(&doc, &font)
+    }
+
+    /// A subset font over `program`, which gives every code a width, as its producers do.
+    pub(in crate::pdf) fn subset(file: &str, program: &[u8], encoding: Option<Object>) -> (Document, Dict) {
         let mut doc = Document::new_empty();
         let program = doc.add(Object::Stream(Stream::flate(Dict::new(), program)));
         let mut descriptor = Dict::new();
@@ -202,10 +232,10 @@ mod tests {
         if let Some(encoding) = encoding {
             font.set(b"Encoding".to_vec(), encoding);
         }
-        Metrics::from_dict(&doc, &font)
+        (doc, font)
     }
 
-    fn differing(from: i64, names: &[&str]) -> Object {
+    pub(in crate::pdf) fn differing(from: i64, names: &[&str]) -> Object {
         let mut encoding = Dict::new();
         let names = names.iter().map(|name| Object::name(name));
         encoding.set(b"Differences".to_vec(), Object::Array(std::iter::once(Object::Int(from)).chain(names).collect()));

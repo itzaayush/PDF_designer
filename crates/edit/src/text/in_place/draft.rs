@@ -10,7 +10,7 @@ use super::super::{Document, EditError, HashMap, Object};
 use super::flow::{Item, Layout, Typed};
 use super::scene::{Box4, NOTHING, join};
 use super::{Draft, Reading, Source, characters, marks, read, write};
-use crate::text::letters::FaceProgram;
+use crate::text::letters::{FaceProgram, Place};
 
 /// The font a piece of a draft is drawn in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +63,9 @@ pub struct DraftPiece {
     /// How wide its letters are drawn, over what their font says: 1 as they are.
     pub scale: f64,
     pub font: DraftFont,
+    /// The code it has in that font, when that is one of the document's and draws it as one glyph. Only the code tells which
+    /// glyph the page has there: the font can mean something else by it, and nothing by a ligature.
+    pub code: Option<u32>,
     /// It shows nothing: spaces.
     pub blank: bool,
 }
@@ -247,6 +250,7 @@ impl Reading {
     /// The piece `item` is, but for its place, and how its letters stand.
     fn piece(&self, item: &Item, stands: &[Stands]) -> Option<(DraftPiece, Stands)> {
         let par = &self.par;
+        let number = |code: &[u8]| code.iter().fold(0, |number, byte| (number << 8) | u32::from(*byte));
         let typed = |t: &Typed| {
             let show = par.shows.get(t.show)?;
             let font = par.shows.get(t.face)?.font()?;
@@ -256,9 +260,26 @@ impl Reading {
                 (stand.ascent, stand.descent) = (ascent, descent);
             }
             let font = place.map_or_else(|| self.letters.shown_in(&font.resource, &font), |place| self.letters.shown_at(place, &font));
+            let code = match (&t.glyphs[..], &font) {
+                ([glyph], DraftFont::Page(shown)) => match &glyph.place {
+                    Place::Page(name, code) if name == shown => Some(number(code)),
+                    _ => None,
+                },
+                _ => None,
+            };
             let width = if t.blank { t.advance } else { t.width };
             Some((
-                DraftPiece { chars: 0..0, line: show.line, start: 0.0, width, raised: stand.raised, scale: show.state.scale, font, blank: t.blank },
+                DraftPiece {
+                    chars: 0..0,
+                    line: show.line,
+                    start: 0.0,
+                    width,
+                    raised: stand.raised,
+                    scale: show.state.scale,
+                    font,
+                    code,
+                    blank: t.blank,
+                },
                 stand,
             ))
         };
@@ -289,6 +310,10 @@ impl Reading {
                 let shown =
                     text.iter().any(|c| read::joins(*c)).then(whole).flatten().unwrap_or_else(|| self.letters.shown_in(&font.resource, &font));
                 let width = cluster.end - cluster.start;
+                let code = match par.glyphs.get(cluster.glyphs.clone()) {
+                    Some([glyph]) if matches!(shown, DraftFont::Page(_)) => Some(number(&glyph.code)),
+                    _ => None,
+                };
                 Some((
                     DraftPiece {
                         chars: 0..0,
@@ -298,6 +323,7 @@ impl Reading {
                         raised: stand.raised,
                         scale: show.state.scale,
                         font: shown,
+                        code,
                         blank: cluster.blank,
                     },
                     stand,

@@ -14281,6 +14281,22 @@ fn a_draft_shows_letters_from_other_fonts_and_hindi_words_as_they_are_drawn() {
     assert!(letters.pieces.iter().filter(|p| !p.blank).all(|p| matches!(p.font, text::DraftFont::Face(_))), "shaped by a complete font");
 }
 
+/// A page can say that one glyph shows two letters, whatever its font means by it. The draft draws that glyph.
+#[test]
+fn a_draft_keeps_the_glyphs_the_page_has() {
+    let content = "BT /F1 12 Tf 72 700 Td (of) Tj /Span << /ActualText (fi) >> BDC (Z) Tj EMC (ce) Tj ET";
+    let doc = embedded_program_page(content, "ABCDEF+Inter-Regular");
+    let (layout, _) = assert_draft_is_drawn(&doc, 0, "offices");
+    let pieces = layout.letters.unwrap().pieces;
+    let codes: Vec<_> = pieces.iter().map(|p| (p.chars.clone(), p.code)).collect();
+    let code = |c: char| Some(u32::from(c));
+    assert_eq!(codes, [(0..1, code('o')), (1..2, code('f')), (2..4, code('Z')), (4..5, code('c')), (5..6, code('e')), (6..7, code('s'))]);
+    // The q is not of the page.
+    let pieces = assert_draft_is_drawn(&doc, 0, "officeq").0.letters.unwrap().pieces;
+    let q = pieces.last().unwrap();
+    assert_eq!(q.code.is_some(), matches!(q.font, text::DraftFont::Page(_)), "{q:?}");
+}
+
 #[test]
 fn japanese_paragraphs_wrap_between_characters_without_closing_marks_at_a_row_start() {
     if pdfcraft_fonts::document_japanese_font().is_none() {

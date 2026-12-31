@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::blocks::{BlockStyle, TextBlock};
 use super::fallback::MAX_TYPE3_GLYPHS;
 use super::in_place::DraftLetters;
@@ -11,7 +13,9 @@ use super::{DecodeBudget, Dict, Document, EditError, Object, TextLine, TextSessi
 pub struct TextEditorFont {
     pub resource: String,
     pub face: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
+    /// What draws it on the screen, with the glyphs its page has ([`pdfcraft_fonts::pdf::shown_sfnt`]). Often `bytes`.
+    pub shown: Arc<Vec<u8>>,
     /// A selectable replacement, rather than a source/matching preview face. Merely listing
     /// this choice must not reload an open editor's font atlas.
     pub choice_only: bool,
@@ -36,10 +40,13 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
     let mut budget = 32_usize << 20;
     // Every program decoded counts, usable or not, so aliases of one program can't repeat the work.
     let mut decode = DecodeBudget::new(2 * budget, 0);
+    let mut screen = DecodeBudget::new(2 * budget, 0);
     let mut result = Vec::new();
     for (name, font) in fonts.iter().take(128) {
         let Some(font) = doc.dict(font) else { continue };
-        let Some(bytes) = pdfcraft_fonts::pdf::embedded_sfnt_within(doc, &font, &mut decode) else { continue };
+        let copy = pdfcraft_fonts::pdf::embedded_sfnt_within(doc, &font, &mut decode);
+        let shown = pdfcraft_fonts::pdf::shown_instead(doc, &font, copy.as_deref(), &mut screen).map(Arc::new);
+        let Some(bytes) = copy.map(Arc::new).or_else(|| shown.clone()) else { continue };
         if bytes.len() > budget {
             continue;
         }
@@ -47,6 +54,7 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
         result.push(TextEditorFont {
             resource: String::from_utf8_lossy(name).into_owned(),
             face: pdfcraft_fonts::pdf::base_font_name(doc, &font).rsplit('+').next().unwrap_or_default().to_owned(),
+            shown: shown.unwrap_or_else(|| bytes.clone()),
             bytes,
             choice_only: false,
         });
@@ -60,10 +68,12 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
                 continue;
             }
             budget -= full.bytes.len();
+            let bytes = Arc::new(full.bytes.to_vec());
             result.push(TextEditorFont {
                 resource: format!("PCApproved{}", full.name()),
                 face: face.clone(),
-                bytes: full.bytes.to_vec(),
+                shown: bytes.clone(),
+                bytes,
                 choice_only: false,
             });
         }
@@ -73,10 +83,12 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
     if let Some(thai) = pdfcraft_fonts::document_thai_font()
         && thai.bytes.len() <= budget
     {
+        let bytes = Arc::new(thai.bytes.to_vec());
         result.push(TextEditorFont {
             resource: builtin_thai_choice(&fonts),
             face: thai.family.into(),
-            bytes: thai.bytes.to_vec(),
+            shown: bytes.clone(),
+            bytes,
             choice_only: true,
         });
     }

@@ -192,6 +192,8 @@ pub(crate) struct Editor {
     pub(crate) font_check: FontCheckCache,
     /// See [`DraftCache`].
     pub(crate) drafts: DraftCache,
+    /// See [`EditorFontsCache`].
+    pub(crate) editor_fonts: EditorFontsCache,
     /// A signed file that opening appended revisions to (an XFA form's layout, the values from
     /// its data, its open scripts): the file as it was read, which the signatures are validated
     /// against until the user changes something or saves (#2759).
@@ -262,6 +264,21 @@ impl Clone for DraftCache {
     }
 }
 
+/// The fonts of the page whose text is edited, as the editor draws them, read once while the document is unchanged: they
+/// are asked for with every frame.
+#[derive(Default)]
+pub(crate) struct EditorFontsCache(std::sync::Mutex<Option<CachedEditorFonts>>);
+
+/// The document state, the page (0-based) and its fonts.
+type CachedEditorFonts = (pdfcraft_cos::ReadState, usize, Vec<pdfcraft_edit::text::TextEditorFont>);
+
+impl Clone for EditorFontsCache {
+    /// A copy of the document reads for itself.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// The document state, the page (0-based) and its text blocks.
 type CachedTextBlocks = (pdfcraft_cos::ReadState, usize, Arc<Vec<pdfcraft_edit::TextBlock>>);
 
@@ -286,6 +303,17 @@ impl Editor {
         let check = checker.check(text);
         *cache = Some((self.cos.read_state(), page, block, checker));
         Ok(check)
+    }
+
+    /// The fonts of `page` (0-based) as a text editor draws them ([`pdfcraft_edit::text::text_editor_fonts`]).
+    pub(crate) fn editor_fonts(&self, page: usize) -> Vec<pdfcraft_edit::text::TextEditorFont> {
+        let mut cache = self.editor_fonts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, fonts)) = cache.as_ref().filter(|(state, p, _)| *p == page && state.matches(&self.cos)) {
+            return fonts.clone();
+        }
+        let fonts = pdfcraft_edit::text::text_editor_fonts(&self.cos, page).unwrap_or_default();
+        *cache = Some((self.cos.read_state(), page, fonts.clone()));
+        fonts
     }
 
     /// Lays out `text` as the text of paragraph `block` on `page` (both 0-based), without writing it.
