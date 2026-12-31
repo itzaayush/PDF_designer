@@ -541,7 +541,8 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // The structure tree says that the two rows are one paragraph.
             let told = prev.scope == first.scope && super::super::structure::told(first.scope);
             // A row an edit marked as wrapped goes on with the one above it, whatever it starts with.
-            if !told && !first.soft_break && starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
+            let continues = told || first.soft_break;
+            if !continues && starts_list_item(row, &block.rows, rows.get(row_at.saturating_add(1)), lines) {
                 return false;
             }
             let Some(pr) = frame_row_rect(prev_row, lines) else { return false };
@@ -661,14 +662,14 @@ fn group_layout(lines: &[TextLine], mixed: bool) -> Vec<TextBlock> {
             // centred title over its subtitle, still form one region.
             let heading_above = heading_over_body(prev_row, row, rows.get(row_at.saturating_add(1)), gap, lines);
             // OCR lines stay apart: the scan fixes where each one is, so they never rewrap together.
-            (told || !heading_above)
+            (continues || !heading_above)
                 && (!mixed || !(invisible(prev) || invisible(first)))
                 && (mixed || same_style(prev, first))
                 && same_plane(prev, first)
                 // A new family sets every row in one horizontal scale.
                 && same_scale(prev.origin.state.scale, first.origin.state.scale)
                 && aligned
-                && (told || super::super::row_style::compatible(prev_row, row, lines))
+                && (continues || super::super::row_style::compatible(prev_row, row, lines))
                 && gap > first.size.min(prev.size) * 0.8
                 && (gap < max_gap || (told && gap < tol * 4.0))
         });

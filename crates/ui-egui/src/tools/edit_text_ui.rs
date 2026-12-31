@@ -1610,16 +1610,17 @@ mod tests {
 
     /// Two paragraphs, one above the other, close enough that the reach of their edges overlaps.
     fn two_paragraphs() -> Vec<u8> {
-        two_paragraphs_in("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", Vec::new())
+        two_paragraphs_in("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", Vec::new(), "")
     }
 
     /// [`two_paragraphs`] with the first in a font that is in the file, as nearly every program writes them.
     fn two_paragraphs_with_their_font() -> Vec<u8> {
-        two_paragraphs_in_inter("Inter", "TrueType", "/FontFile2", pdfcraft_fonts::INTER_REGULAR)
+        two_paragraphs_in_inter("Inter", "TrueType", "/FontFile2", pdfcraft_fonts::INTER_REGULAR, "")
     }
 
-    /// The first of [`two_paragraphs`] in Inter's letters, which the file has as `program` and calls `name`.
-    fn two_paragraphs_in_inter(name: &str, kind: &str, key: &str, program: &[u8]) -> Vec<u8> {
+    /// The first of [`two_paragraphs`] in Inter's letters, which the file has as `program` and calls `name`, in the colour
+    /// `ink` sets.
+    fn two_paragraphs_in_inter(name: &str, kind: &str, key: &str, program: &[u8], ink: &str) -> Vec<u8> {
         use skrifa::MetadataProvider as _;
         let face = skrifa::FontRef::new(pdfcraft_fonts::INTER_REGULAR).unwrap();
         let (size, at) = (skrifa::instance::Size::new(1000.0), skrifa::instance::LocationRef::default());
@@ -1635,7 +1636,7 @@ mod tests {
              /Descent -241 /CapHeight 727 /StemV 80 {key} 8 0 R >>"
         );
         let file = [format!("<< /Length {0} /Length1 {0} /Subtype /Type1C >>\nstream\n", program.len()).as_bytes(), program, b"\nendstream"].concat();
-        two_paragraphs_in(&font, vec![descriptor.into(), file])
+        two_paragraphs_in(&font, vec![descriptor.into(), file], ink)
     }
 
     /// Inter's letters as a bare CFF program, as InDesign and other programs of Adobe put fonts into a file.
@@ -1698,8 +1699,9 @@ mod tests {
         [head(at, at + charset.len()), charset, index(std::iter::once(vec![14]).chain((32..=126).map(glyph)).collect())].concat()
     }
 
-    fn two_paragraphs_in(font: &str, more: Vec<Vec<u8>>) -> Vec<u8> {
+    fn two_paragraphs_in(font: &str, more: Vec<Vec<u8>>, ink: &str) -> Vec<u8> {
         let streams = [
+            ink,
             "/P BMC BT /F1 12 Tf 20 160 Td (Alpha beta gamma delta epsilon zeta eta theta) Tj ET EMC",
             "/P BMC BT /F2 9 Tf 20 143 Td (Iota kappa lambda mu nu xi omicron pi rho) Tj ET EMC",
         ];
@@ -1820,10 +1822,12 @@ mod tests {
         assert_draft_looks_saved(two_paragraphs_with_their_font());
     }
 
-    /// Also in a font of a kind that only pages use, and that nobody has installed.
+    /// Also in a font of a kind that only pages use, and that nobody has installed, and in the black of printers.
     #[test]
     fn a_draft_in_a_cff_font_looks_as_the_saved_page_does() {
-        assert_draft_looks_saved(two_paragraphs_in_inter("QWERTY+House", "Type1", "/FontFile3", &inter_as_cff()));
+        for ink in ["", "0 0 0 1 k", "/DeviceCMYK cs 0.2 0.1 0 0.8 scn"] {
+            assert_draft_looks_saved(two_paragraphs_in_inter("QWERTY+House", "Type1", "/FontFile3", &inter_as_cff(), ink));
+        }
     }
 
     fn assert_draft_looks_saved(pdf: Vec<u8>) {
@@ -1836,7 +1840,8 @@ mod tests {
         let shade = |x: usize, y: usize| {
             let (x, y) = (x as f64 - drawn.corner[0], y as f64 - drawn.corner[1]);
             let inside = x >= 0.0 && y >= 0.0 && x < drawn.size[0] as f64 && y < drawn.size[1] as f64;
-            if inside { 255 - i32::from(drawn.rgba[(y as usize * drawn.size[0] + x as usize) * 4 + 3]) } else { 255 }
+            let at = (y as usize * drawn.size[0] + x as usize) * 4;
+            if inside { 255 - i32::from(drawn.rgba[at + 3]) + i32::from(drawn.rgba[at]) } else { 255 }
         };
 
         app.session.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: ed.text.clone(), style: ed.style() }).unwrap();

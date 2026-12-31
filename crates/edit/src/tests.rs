@@ -14281,6 +14281,37 @@ fn a_draft_shows_letters_from_other_fonts_and_hindi_words_as_they_are_drawn() {
     assert!(letters.pieces.iter().filter(|p| !p.blank).all(|p| matches!(p.font, text::DraftFont::Face(_))), "shaped by a complete font");
 }
 
+/// The colour of text is what its colour space means by the numbers: all of a spot colour is dark, all of a grey is white.
+/// Text in the inks of a printer says how much of each it has.
+#[test]
+fn the_colour_of_text_is_read_through_its_colour_space() {
+    let spaces = "<< /Black [/Separation /Black /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>] \
+                  /Blue [/Separation /House#20Blue /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 1] /N 1 >>] \
+                  /Odd [/Separation /Odd /DeviceCMYK << /FunctionType 4 >>] >>";
+    let spaces = build(&["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>", spaces])
+        .get(pdfcraft_cos::ObjRef::new(3, 0))
+        .as_ref()
+        .clone();
+    let colour = |set: &str| {
+        let mut doc = text_page(&format!("{set} BT /F1 12 Tf 72 700 Td (Inks) Tj ET"));
+        let page = pdfcraft_model::pages(&doc).remove(0);
+        let mut resources = doc.dict(page.dict.get(b"Resources").unwrap()).unwrap();
+        resources.set(b"ColorSpace".to_vec(), spaces.clone());
+        doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
+        let line = text::text_lines(&doc, 0).unwrap().remove(0);
+        (line.color.map(|v| (v * 100.0).round() as i32), line.inks)
+    };
+    assert_eq!(colour("0 0.2 0 1 k"), ([0; 3], Some([0.0, 0.2, 0.0, 1.0])));
+    assert_eq!(colour("/DeviceCMYK cs 0 0 0 1 scn"), ([0; 3], Some([0.0, 0.0, 0.0, 1.0])));
+    assert_eq!(colour("/Black cs 1 scn"), ([0; 3], Some([0.0, 0.0, 0.0, 1.0])));
+    assert_eq!(colour("/Black cs"), ([0; 3], Some([0.0, 0.0, 0.0, 1.0])), "a spot colour starts with all of it");
+    assert_eq!(colour("/Black cs 0.25 scn"), ([75; 3], Some([0.0, 0.0, 0.0, 0.25])));
+    assert_eq!(colour("/Blue cs 1 scn"), ([0, 0, 100], None));
+    assert_eq!(colour("/Odd cs 1 scn"), ([0; 3], None));
+    assert_eq!(["", "0 g", "0 0 0 1 k 0 g", "/DeviceGray cs", "/DeviceRGB cs 0 0 0 sc"].map(colour), [([0; 3], None); 5]);
+    assert_eq!(["1 g", "/DeviceGray cs 1 sc", "/DeviceRGB cs 1 1 1 scn"].map(colour), [([100; 3], None); 3]);
+}
+
 /// A page can say that one glyph shows two letters, whatever its font means by it. The draft draws that glyph.
 #[test]
 fn a_draft_keeps_the_glyphs_the_page_has() {

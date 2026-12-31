@@ -7,6 +7,9 @@
 //! reads a light ink as black, so Convert colours can be told to leave such a colour as it is
 //! (`keep_unknown_spots`), as it does a pattern.
 
+use std::collections::HashMap;
+
+use pdfcraft_content::Op;
 use pdfcraft_cos::{Dict, Document, Object};
 
 /// A colour space as far as a fill colour needs it.
@@ -271,24 +274,7 @@ pub(crate) fn rgb(space: &Space, values: &[f64]) -> [f64; 3] {
             }
         }
         Space::Tint { inputs, alt, exp } => match exp {
-            Some(f) => {
-                let t = v(0).clamp(f.domain[0], f.domain[1]);
-                let k = if f.n == 1.0 { t } else { t.powf(f.n) };
-                let out: Vec<f64> =
-                    f.c0.iter()
-                        .zip(&f.c1)
-                        .enumerate()
-                        .map(|(j, (a, b))| {
-                            let y = if k.is_finite() { a + k * (b - a) } else { *a };
-                            let y = if y.is_finite() { y } else { 0.0 };
-                            match f.range.get(j).and_then(|r| *r) {
-                                Some([lo, hi]) => y.clamp(lo, hi),
-                                None => y,
-                            }
-                        })
-                        .collect();
-                rgb(alt, &out)
-            }
+            Some(f) => rgb(alt, &tinted(f, v(0))),
             // No usable transform: the darkness of the strongest tint, in the alternate space's ink.
             None => {
                 let t = (0..*inputs).map(v).fold(0.0, f64::max);
@@ -297,6 +283,74 @@ pub(crate) fn rgb(space: &Space, values: &[f64]) -> [f64; 3] {
             }
         },
         Space::Pattern => [0.0, 0.0, 0.0],
+    }
+}
+
+/// The colour in the alternate space that `f` gives for so much of a spot colour.
+fn tinted(f: &Type2, tint: f64) -> Vec<f64> {
+    let t = tint.clamp(f.domain[0], f.domain[1]);
+    let k = if f.n == 1.0 { t } else { t.powf(f.n) };
+    let numbers = f.c0.iter().zip(&f.c1).enumerate().map(|(j, (a, b))| {
+        let y = if k.is_finite() { a + k * (b - a) } else { *a };
+        let y = if y.is_finite() { y } else { 0.0 };
+        match f.range.get(j).and_then(|r| *r) {
+            Some([lo, hi]) => y.clamp(lo, hi),
+            None => y,
+        }
+    });
+    numbers.collect()
+}
+
+/// A fill colour as RGB, and how much of the four inks of a printer it has when it is given in them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Fill {
+    pub(crate) rgb: [f64; 3],
+    pub(crate) inks: Option<[f64; 4]>,
+}
+
+/// The fill colours of a content stream, whose resources have the colour spaces `spaces`. Each is read once.
+pub(crate) struct Fills<'a> {
+    doc: &'a Document,
+    spaces: &'a Dict,
+    known: HashMap<Vec<u8>, Space>,
+}
+
+impl<'a> Fills<'a> {
+    pub(crate) fn new(doc: &'a Document, spaces: &'a Dict) -> Self {
+        Self { doc, spaces, known: HashMap::new() }
+    }
+
+    /// The colour `fill` sets: `g`, `rg` or `k`, or `cs` and the `sc` or `scn` after it.
+    pub(crate) fn of(&mut self, fill: &[Op]) -> Fill {
+        let Some(last) = fill.last() else { return Fill::default() };
+        let numbers: Vec<f64> = last.operands.iter().filter_map(Object::as_f64).collect();
+        let named = fill.iter().find(|op| op.is("cs")).and_then(|op| op.operands.first()).and_then(Object::as_name);
+        let space = match (last.op.as_slice(), named) {
+            (b"cs" | b"sc" | b"scn", Some(name)) => {
+                let read = || space_of(self.doc, &Object::Name(name.to_vec()), self.spaces, 0);
+                self.known.entry(name.to_vec()).or_insert_with(read)
+            }
+            (b"g" | b"rg" | b"k" | b"sc" | b"scn", _) => match numbers.len() {
+                1 => &Space::Gray,
+                3 => &Space::Rgb,
+                4 => &Space::Cmyk,
+                _ => return Fill::default(),
+            },
+            _ => return Fill::default(),
+        };
+        let numbers = match space {
+            _ if !last.is("cs") => numbers,
+            // What a space starts with: black, or all of a spot colour.
+            Space::Cmyk => vec![0.0, 0.0, 0.0, 1.0],
+            Space::Tint { inputs, .. } => vec![1.0; *inputs],
+            _ => Vec::new(),
+        };
+        let inks = match space {
+            Space::Cmyk => numbers.clone().try_into().ok(),
+            Space::Tint { alt, exp: Some(f), .. } if **alt == Space::Cmyk => tinted(f, numbers.first().copied().unwrap_or(0.0)).try_into().ok(),
+            _ => None,
+        };
+        Fill { rgb: rgb(space, &numbers), inks }
     }
 }
 

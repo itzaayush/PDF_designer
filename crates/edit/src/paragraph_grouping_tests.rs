@@ -602,6 +602,19 @@ fn joins_a_run_in_heading_to_its_text() {
     assert_eq!(editor_texts(content), ["Residents who become something else entirely. Only a\nresident may use the terms of this text"]);
 }
 
+/// A row that an edit wrapped goes on with the one above it, also when it starts in a font of another name, as TeX's bold has.
+#[test]
+fn a_row_that_an_edit_wrapped_before_a_bold_word_stays_in_its_paragraph() {
+    let content = "BT /F1 12 Tf 72 700 Td (What is said of it here goes for all that is near to it, and it is ) Tj /F2 12 Tf (called local) Tj ET \
+                   BT /F1 12 Tf 72 660 Td (Another text) Tj ET";
+    let mut doc = page(content, "SFBX1095");
+    let draft = text::text_blocks(&doc, 0).unwrap()[0].editor_text.replace("goes for", "really goes for each one too and");
+    text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
+    let after = text::text_blocks(&reopen(&doc), 0).unwrap();
+    assert_eq!(after.len(), 2, "{:?}", after.iter().map(|b| &b.editor_text).collect::<Vec<_>>());
+    assert!(after[0].editor_text.ends_with("it is \ncalled local"), "{}", after[0].editor_text);
+}
+
 /// A row that wraps before a number is no list item: the edit says that it only wrapped.
 #[test]
 fn a_row_that_wraps_before_a_number_stays_in_its_paragraph() {

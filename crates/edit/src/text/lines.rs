@@ -421,40 +421,6 @@ pub(crate) fn page_dict(doc: &Document, page: usize) -> Result<pdfcraft_model::P
     pdfcraft_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))
 }
 
-fn fill_color(fill: &[Op]) -> [f64; 3] {
-    let Some(op) = fill.iter().rev().find(|op| matches!(op.op.as_slice(), b"g" | b"rg" | b"k" | b"sc" | b"scn")) else {
-        return [0.0, 0.0, 0.0];
-    };
-    let space = match op.op.as_slice() {
-        b"sc" | b"scn" => match op.operands.len() {
-            1 => b"g".as_slice(),
-            3 => b"rg".as_slice(),
-            4 => b"k".as_slice(),
-            _ => return [0.0; 3],
-        },
-        other => other,
-    };
-    match space {
-        b"g" => {
-            let v = op.operands.first().and_then(Object::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
-            [v, v, v]
-        }
-        b"rg" => [
-            op.operands.first().and_then(Object::as_f64).unwrap_or(0.0).clamp(0.0, 1.0),
-            op.operands.get(1).and_then(Object::as_f64).unwrap_or(0.0).clamp(0.0, 1.0),
-            op.operands.get(2).and_then(Object::as_f64).unwrap_or(0.0).clamp(0.0, 1.0),
-        ],
-        b"k" => {
-            let c = op.operands.first().and_then(Object::as_f64).unwrap_or(0.0);
-            let m = op.operands.get(1).and_then(Object::as_f64).unwrap_or(0.0);
-            let y = op.operands.get(2).and_then(Object::as_f64).unwrap_or(0.0);
-            let k = op.operands.get(3).and_then(Object::as_f64).unwrap_or(0.0);
-            [(1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k)]
-        }
-        _ => [0.0, 0.0, 0.0],
-    }
-}
-
 /// The lines of text on a page (0-based), in content order.
 pub fn text_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, EditError> {
     text_lines_in(doc, &page_dict(doc, page)?, true, false, None)
@@ -534,7 +500,7 @@ fn text_lines_in(
                         (s.size - l.size).abs() < 0.01
                             && s.bold == l.bold
                             && s.italic == l.italic
-                            && fill_color(&s.state.fill) == l.color
+                            && s.state.colour.rgb == l.color
                             && same_paint(l, &s.state)
                     }))
                 && near
@@ -580,7 +546,8 @@ fn text_lines_in(
                 bold: s.bold,
                 italic: s.italic,
                 slanted: s.slanted,
-                color: fill_color(&s.state.fill),
+                color: s.state.colour.rgb,
+                inks: s.state.colour.inks,
                 decodable: s.decodable,
                 visual_order: false,
                 face: s.face.clone(),
@@ -864,7 +831,7 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
                     (s.size - l.size).abs() < 0.01
                         && s.bold == l.bold
                         && s.italic == l.italic
-                        && fill_color(&s.state.fill) == l.color
+                        && s.state.colour.rgb == l.color
                         && same_paint(l, &s.state)
                 }))
             && pen.continues(&s, if bt == s.bt { 3.0 } else { 1.5 }).0
@@ -906,7 +873,8 @@ fn add_shown(lines: &mut Vec<TextLine>, last: &mut Option<Pen>, s: Shown, stream
             bold: s.bold,
             italic: s.italic,
             slanted: s.slanted,
-            color: fill_color(&s.state.fill),
+            color: s.state.colour.rgb,
+            inks: s.state.colour.inks,
             decodable: s.decodable,
             visual_order: false,
             face: s.face.clone(),
